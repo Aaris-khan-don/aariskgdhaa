@@ -216,10 +216,8 @@ namespace Aaris.MapReview
                 // 41.7 ms at 120 Hz. Allow timing noise around that step.
                 // This vote only spaces background work. Keep the old
                 // threshold if the display rate is unavailable.
-                float slack = pacedBudget * .42f;
-                if (displayPeriod > 0f)
-                    slack = System.Math.Min(slack, System.Math.Max(pacedBudget * .10f, displayPeriod * .8f));
-                if (dt >= pacedBudget + slack && dt < LongHitchSeconds) missedPresent = true;
+                if (dt >= AarisMobileStreamingFrameGate.LateInterval(pacedBudget, displayPeriod) &&
+                    dt < LongHitchSeconds) missedPresent = true;
                 if (dt > budget * 1.35f) slowFrames++;
                 // Count a long load as one ordinary frame for the clustered
                 // test. Keep the outlier-resistant counters independent.

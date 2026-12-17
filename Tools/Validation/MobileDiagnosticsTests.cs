@@ -38,6 +38,7 @@ static class AarisMobileStreamingFrameGate
     public static int Requests, PeriodicSignals;
     public static float PacedSeconds = 1f / 30f;
     public static float RefreshSeconds;
+    /* LATE_INTERVAL */
     public static float CurrentPacedFrameBudgetSeconds() => PacedSeconds;
     public static bool WorldWorkReserved => false;
     public static int SevereSignals, DistrictHolds;
@@ -1524,6 +1525,20 @@ static class MobileDiagnosticsTests
 
     private static void TestSparseGroundStalls()
     {
+        // A monitor can change modes while the same 30 FPS cap remains
+        // active. Only the new rate's misses may delay background work.
+        var changing = new Pressure();
+        for (int i = 0; i < 300; i++)
+            changing.Observe(1f / 30f + (i % 30 == 0 ? 1f / 90f : 0f), 1f / 30f, false, 1f / 90f);
+        Require(changing.SpaceBackgroundWork, "No pacing before display switch");
+        for (int i = 0; i < 170; i++)
+        {
+            changing.Observe(1f / 30f + (i % 30 == 0 ? 1f / 120f : 0f), 1f / 30f, false, 1f / 120f);
+            Require(!changing.SpaceBackgroundWork, "Old mode's votes survived display switch");
+        }
+        for (int i = 0; i < 130; i++)
+            changing.Observe(1f / 30f + (i % 30 == 0 ? 1f / 120f : 0f), 1f / 30f, false, 1f / 120f);
+        Require(changing.SpaceBackgroundWork && !changing.Heavy, "No clean 120 Hz recovery");
         var p = new Pressure();
         // A minute of smooth play, then one missed refresh every two
         // seconds for two minutes. All other frames stay at 30 fps.

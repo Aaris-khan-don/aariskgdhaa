@@ -198,6 +198,19 @@ internal static class StreamingAdmissionTests
         Frame(622);
         AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
         Check(AarisMobileStreamingFrameGate.RefreshSeconds == 0f, "Stale refresh rate on unavailable display");
+
+        Configure(refreshHz: 90);
+        for (int i = 1; i <= 120; i++)
+        {
+            Frame(i, i % 2 == 0 ? 4f / 90 : 3f / 90);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        }
+        Check(AarisMobileStreamingFrameGate.LimitViewPrefetch, "Missed repeated 90 Hz delays");
+        Screen.resolution = new Resolution { refreshRateRatio = new RefreshRate { value = 120 } };
+        Frame(121, 1f / 30f);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch && Screen.reads == 2,
+            "Reused frame debt at a different panel rate and identical target");
     }
 
     private static void SustainedTurn()
@@ -1810,6 +1823,32 @@ internal static class StreamingAdmissionTests
 
     private static void RepeatedMisses()
     {
+        foreach (int display in new[] { 120, 144, 165, 90, 60 })
+        {
+            Configure(refreshHz: display);
+            float refresh = 1f / display;
+            float budget = ((display + 29) / 30) * refresh;
+            for (int frame = 1; frame <= 40; frame++)
+            {
+                Frame(frame, budget + (frame % 2 == 0 ? .40f * refresh : 0f));
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            }
+            Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch, "Jitter blocked prefetch at " + display);
+            for (int frame = 41; frame <= 60; frame++)
+            {
+                Frame(frame, budget + (frame % 2 == 0 ? refresh : 0f));
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            }
+            Check(AarisMobileStreamingFrameGate.LimitViewPrefetch,
+                "Alternating lost refreshes did not slow speculative work at " + display);
+            for (int frame = 61; frame <= 100; frame++)
+            {
+                Frame(frame, budget);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            }
+            Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch && Screen.reads == 1,
+                "Stale pressure or repeated display queries at " + display);
+        }
         Configure();
         for (int frame = 1; frame <= 60; frame++)
         {

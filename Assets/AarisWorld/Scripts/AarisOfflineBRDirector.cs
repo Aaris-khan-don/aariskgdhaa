@@ -5498,7 +5498,7 @@ namespace Aaris.MapReview
             {
                 searchLook = contactSearch.Look(now, toward, avoidanceHandedness);
                 if (carriedGun != null && now >= reloadUntil && !groundWindowVaultActive &&
-                    approach != Approach.Patient)
+                    approach != Approach.Patient && capsule.isGrounded)
                 {
                     desired = contactSearch.CheckSide(now, spatialSlot, approach == Approach.Cautious);
                     checkingSide = desired.sqrMagnitude > .01f;
@@ -6158,7 +6158,7 @@ namespace Aaris.MapReview
         {
             if (!IsAlive || !AarisTacticalSoundQueue.Finite(origin)) return;
             if (now >= investigateUntil) reactionAt = now + (loud ? .18f : .28f);
-            contactSearch.Hear(origin, now < investigateUntil);
+            contactSearch.Hear(origin, now < investigateUntil, now);
             lastKnownPosition = origin;
             investigateUntil = Mathf.Max(investigateUntil, now + (loud ? 5f : 2.5f));
             lastThreatAt = now;

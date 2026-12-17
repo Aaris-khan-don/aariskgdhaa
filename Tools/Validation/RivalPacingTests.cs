@@ -472,7 +472,7 @@ internal sealed class RivalPacingTests
             Check(search.AtContact(2.3f) && !search.AtContact(3f), "lost the arrival margin");
             Check(search.CheckSide(10.15f, 0, false) == default &&
                 search.CheckSide(10.35f, 1, true) == default, "no observation pause");
-            search.Hear(forward * 8.3f, true);
+            search.Hear(forward * 8.3f, true, 10.38f);
             Check(search.Look(10.4f, forward, -hand).x * hand > 0, "missed observed exit");
             Check(search.CheckSide(10.4f, 0, false).x * hand > 0f, "stepped away from likely exit");
             float slow = search.CheckSide(10.65f, 3, true).magnitude;
@@ -480,17 +480,30 @@ internal sealed class RivalPacingTests
                 "cautious rival rushed search");
             Check(search.CheckSide(10.9f, 0, false) == default, "drift during second look");
             search.BlockStep();
-            search.Hear(forward * 9.2f, true);
+            search.Hear(forward * 9.2f, true, 10.7f);
             Check(search.CheckSide(10.75f, 0, false) == default, "repeated a blocked step");
             Check(search.Look(11.3f, forward * -1f, -hand).x * hand < 0, "sweep drifted with turn");
-            search.Hear(forward * 9.8f, true);
+            search.Hear(forward * 9.8f, true, 11.8f);
             Check(search.Look(12f, forward, -hand) == forward, "ignored moving footsteps");
             Check(search.CheckSide(12.6f, 3, false).x * hand < 0, "new clue kept blocked side");
-            search.Hear(forward * 9.8f, false);
+            search.Hear(forward * 9.8f, false, 13f);
             Check(search.Look(13f, forward, hand) == forward, "expired contact reused the sweep");
             search.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), 2f);
             search.Look(15, forward, -hand);
             Check(search.Look(15.4f, forward, -hand).x * hand < 0, "stale movement tracked");
+
+            foreach (string cue in new[] { "crossing", "teleport", "expired", "late", "vertical" })
+            {
+                var audio = new ContactSearch();
+                audio.Hear(forward * 3, false, 20f);
+                Vector3 delta = cue == "vertical" ? new Vector3(0, 2, 0) :
+                    new Vector3(hand * (cue == "teleport" ? 7f : 2f), 0, 0);
+                audio.Hear(forward * 3 + delta, true, cue == "expired" ? 21.8f : 20.4f);
+                float arrival = cue == "late" || cue == "expired" ? 22f : 20.5f;
+                audio.Look(arrival, forward, -hand);
+                float movement = audio.CheckSide(arrival + .4f, 0, false).x * hand;
+                Check(cue == "crossing" ? movement > 0 : movement < 0, "audio hint " + cue);
+            }
 
             var step = new CombatStep();
             Check(step.Choose(10, 6, hand) == hand, "initial side");
@@ -505,17 +518,20 @@ internal sealed class RivalPacingTests
             // A repeated nearby sound may change the remembered point, but
             // cannot keep restarting the step or turn it into a circle.
             var scan = new ContactSearch();
-            scan.Hear(forward * 5f, false);
+            scan.Hear(forward * 5f, false, 0f);
             Vector3 total = default;
             for (int i = 0; i < 5 * hz; ++i)
             {
                 float now = i / (float)hz;
-                scan.Hear(forward * (5f + (i % 2) * .2f), true);
+                scan.Hear(forward * (5f + (i % 2) * .2f), true, now);
                 scan.Look(now, forward, 1f);
                 total += scan.CheckSide(now, 2, false) * (1f / hz);
             }
             Check(total.x >= .5f && total.x < .75f && total.z == 0f && total.y == 0f,
                 "Repeated footsteps changed the size of the check at " + hz);
+            Check(scan.Look(9f, forward * -1f, 1f) == forward &&
+                scan.Look(9.45f, forward * -1f, 1f).x > 0f && scan.CheckSide(9.45f, 2, false) == default,
+                "Long search froze on one side or repeated the step at " + hz);
         }
     }
 

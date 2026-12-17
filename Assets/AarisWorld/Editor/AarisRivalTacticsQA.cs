@@ -924,6 +924,25 @@ namespace Aaris.MapReview.Editor
                 var box = wall.AddComponent<BoxCollider>(); box.size = new Vector3(6f, 4f, .3f);
                 Physics.SyncTransforms();
                 Check(!selection(), "60m rifle perception remains blocked by real wall");
+                var health = shooter.AddComponent<AarisOfflineHealth>();
+                Set(health, "current", 200f);
+                Set(bot, "health", health);
+                Set(bot, "nextCoverQuery", 10f);
+                var hear = Bound<Action<Vector3, float, bool>>(bot, "HearPlayer");
+                Vector3 noise = Origin + Vector3.forward * 4f;
+                hear(noise, 1f, true);
+                hear(noise + Vector3.right * .25f, 1.2f, false);
+                Check(Mathf.Abs((float)Field(Bot, "reactionAt").GetValue(bot) - 1.18f) < .001f &&
+                    (float)Field(Bot, "investigateUntil").GetValue(bot) == 6f,
+                    "A footstep neither restarts the reaction nor erases a louder clue");
+                target.transform.position += Vector3.right;
+                Physics.SyncTransforms();
+                Check(!selection() && (Vector3)Field(Bot, "lastKnownPosition").GetValue(bot) ==
+                    noise + Vector3.right * .25f, "A moving hidden target cannot steer a heard location");
+                hear(noise, 7f, false);
+                Check(Mathf.Abs((float)Field(Bot, "reactionAt").GetValue(bot) - 7.28f) < .001f,
+                    "An expired investigation enforces a fresh listening delay");
+                target.transform.position = Origin + Vector3.forward * 60f;
                 box.enabled = false; Physics.SyncTransforms();
                 Set(bot, "carriedGun", null);
                 Check(!selection(), "Unarmed actor cannot reserve distant player threat slot");

@@ -107,6 +107,14 @@ namespace Aaris.MapReview.Editor
             var first = ((Array)Read("minutes")).GetValue(0);
             Require((int)first.GetType().GetField("overBudget", Hidden).GetValue(first) == 1,
                 "THIRTY_THREE_MS_MISCLASSIFIED_ACROSS_CADENCE_CHANGE");
+            var cadence = Bind<Action<float, float>>("SetCaptureCadence");
+            cadence(1f / 30f, 1f / 120f);
+            record(37f); record(1000f / 24f);
+            cadence(1f / 60f, 1f / 120f);
+            record(17f); record(25f); record(100f);
+            first = ((Array)Read("minutes")).GetValue(0);
+            Require((int)first.GetType().GetField("shortLate", Hidden).GetValue(first) == 2,
+                "SHORT_LATE_FRAMES_LOST_OR_DOUBLE_COUNTED");
             record(249f); record(250f); record(500f); record(1000f); record(33f); record(800f);
             first = ((Array)Read("minutes")).GetValue(0);
             Require((int)Read("longestStallRun") == 3 &&
@@ -119,8 +127,9 @@ namespace Aaris.MapReview.Editor
             // Warm delegates/counter access before the allocation measurement.
             for (int i = 0; i < 32; i++) record(21f);
             start(120);
-            Require((float)Read("previousBudgetMs") == 0f, "PREVIOUS_CAPTURE_TARGET_LEAKED");
-            budget.SetValue(overlay, 1000f / 60f);
+            Require((float)Read("previousBudgetMs") == 0f && (float)Read("previousLateMs") == 0f,
+                "PREVIOUS_CAPTURE_TARGET_LEAKED");
+            cadence(1f / 60f, 1f / 120f);
             using (var allocation = new AarisCombatSoakAllocationScope())
             {
                 // Construction proves a retained positive allocation and a
