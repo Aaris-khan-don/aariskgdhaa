@@ -18,6 +18,46 @@ namespace Aaris.MapReview.Editor
             return layout;
         }
 
+        private static void VerifyRegisteredRooms(AarisWeaponLootWorld world, AarisOfflineTacticalHUD hud)
+        {
+            var guns = (AarisWeaponSpec[])Read(world, "choices");
+            var candidates = (Array)Read(world, "candidates");
+            var gloo = new Dictionary<int, object>();
+            foreach (object site in (System.Collections.IEnumerable)Read(hud, "medicalSites"))
+            {
+                int index = (int)Read(site, "compoundCandidate");
+                if (index >= 0 && Read(site, "kind").ToString() == "GlooCanister") gloo.Add(index, site);
+            }
+            var used = new HashSet<int>();
+            int saved = 0, added = 0;
+            var plan = world.CompoundPlan;
+            for (int i = 0; i < plan.HomeCount; i++)
+            {
+                var home = plan.GetHome(i);
+                object layout = Call(world, "RoomsFor", home.Origin);
+                if (layout == null) continue;
+                var rooms = (Array)Read(layout, "rooms");
+                if (home.IsRuntime) added += rooms.Length;
+                else saved += rooms.Length;
+                foreach (object room in rooms)
+                {
+                    int index = (int)Read(room, "gunIndex");
+                    Vector3 gun = (Vector3)Read(room, "gun"), wall = (Vector3)Read(room, "gloo");
+                    object candidate = candidates.GetValue(index);
+                    Require(used.Add(index) && guns[index] != null && guns[index].Valid &&
+                        guns[index].category != "Pistol" && (string)Read(candidate, "origin") == home.Origin &&
+                        new Vector3((float)Read(candidate, "x"), (float)Read(candidate, "y"),
+                            (float)Read(candidate, "z")) == gun, "ROOM_PRIMARY_MISSING_" + home.Origin);
+                    Require(gloo.TryGetValue(index, out object site) && (Vector3)Read(site, "position") == wall &&
+                        (Vector2)Read(site, "compoundOffset") == new Vector2(wall.x - gun.x, wall.z - gun.z) &&
+                        (wall - gun).sqrMagnitude > 1f, "ROOM_GLOO_MISSING_" + home.Origin);
+                }
+            }
+            Require(saved == 175 && added == world.RuntimeCompoundCount * 2 && gloo.Count == used.Count,
+                "ROOM_REGISTRATION_MISMATCH_" + saved + "_" + added + "_" + gloo.Count);
+            Debug.Log("ROOM_REGISTRATION_PASS saved=" + saved + " expansion=" + added + " pairs=" + used.Count);
+        }
+
         // Run only in a disposable, hydrated -batchmode -nographics project.
         // Check the real island and all expansion prefabs at rotated test poses.
         public static void RunRoomLoot()

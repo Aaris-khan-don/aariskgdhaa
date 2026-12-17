@@ -153,6 +153,7 @@ namespace Aaris.MapReview.Editor
             }
             finally { Object.Destroy(unrelated); }
             report.runtimeCompoundPacks = receipts;
+            VerifyRegisteredRooms(world, tactical);
         }
 
         private static AarisCompoundLootPlan.Home SelectActualRuntimeHome()
