@@ -8,6 +8,15 @@ namespace Aaris.MapReview
     [DefaultExecutionOrder(20), DisallowMultipleComponent, RequireComponent(typeof(CharacterController))]
     public sealed class AarisThirdPersonPlayer : MonoBehaviour
     {
+#if UNITY_EDITOR && ENABLE_MONO
+        // First ground frame after a drop. Keep private member names compiler checked.
+        internal static readonly string[] GroundEntryMethods =
+        {
+            nameof(ReadInput), nameof(IntegratePlanarStep), nameof(CheckFooting),
+            nameof(HasWalkableGroundWithinStep)
+        };
+#endif
+
         [SerializeField] private Camera followCamera;
         [SerializeField] private Transform leftArm, rightArm, leftLeg, rightLeg;
         [SerializeField] private float walkSpeed = 4.2f, runSpeed = 6.5f;

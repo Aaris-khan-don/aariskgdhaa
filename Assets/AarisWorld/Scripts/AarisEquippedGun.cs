@@ -171,6 +171,20 @@ namespace Aaris.MapReview
         public string ModelResource => spec != null ? spec.modelResource : null;
         public AarisWeaponSpec Spec => spec;
 
+        // Only the local player's first pickup uses this dormant root.
+        // No weapon, ammunition, random roll or firing authority exists yet.
+        internal const int PreparationSteps = 3;
+        internal void PrepareEffects(int step)
+        {
+            if (Configured || gameObject.activeSelf) return;
+            switch (step)
+            {
+                case 0: EnsureMuzzleFlash(); break;
+                case 1: EnsureCasingVisual(); break;
+                case 2: EnsureTracer(); break;
+            }
+        }
+
         public void Configure(AarisWeaponSpec weapon, uint matchSeed) =>
             Configure(new AarisWeaponState(weapon, matchSeed ^ 0x7F4A7C15u));
 
@@ -375,7 +389,14 @@ namespace Aaris.MapReview
 
         private void EnsureMuzzleFlash()
         {
-            if (muzzleFlashRenderer != null || spec == null) return;
+            // Use the actual barrel length even if the flare was prepared
+            // before the match selected a weapon.
+            float z = spec != null ? spec.presentationLengthMetres * .62f : 0f;
+            if (muzzleFlashRenderer != null)
+            {
+                muzzleFlashTransform.localPosition = new Vector3(0f, 0f, z);
+                return;
+            }
             Material material = MuzzleFlashMaterial();
             if (material == null) return;
             GameObject flash = new GameObject("Aaris Pooled Muzzle Flash",
@@ -384,8 +405,7 @@ namespace Aaris.MapReview
             flash.layer = gameObject.layer;
             flash.name = "Aaris Pooled Muzzle Flash";
             flash.transform.SetParent(transform, false);
-            flash.transform.localPosition =
-                new Vector3(0f, 0f, spec.presentationLengthMetres * 0.62f);
+            flash.transform.localPosition = new Vector3(0f, 0f, z);
             flash.transform.localRotation = Quaternion.identity;
             // A disabled visual is also included in bounds QA and culling.
             // Never leave a 1.7-unit mesh at the default unit scale.
@@ -539,10 +559,27 @@ namespace Aaris.MapReview
 
         private void EnsureCasingVisual()
         {
-            if (casingRenderer != null || spec == null) return;
-            bool shotgun = spec.category == "Shotgun";
+            bool shotgun = spec != null && spec.category == "Shotgun";
             Material material = CasingMaterial(shotgun);
             if (material == null) return;
+            Vector3 size = shotgun ? new Vector3(.009f, .024f, .009f) : new Vector3(.006f, .015f, .006f);
+            if (casingRenderer != null)
+            {
+                // Preparation starts with brass. A shotgun must change all
+                // ten casings, including those used by later automatic shots.
+                if (casingRenderer.sharedMaterial != material || casingTransform.localScale != size)
+                {
+                    casingTransform.name = shotgun ? "Aaris Pooled Shotgun Shell" : "Aaris Pooled Brass Casing";
+                    casingTransform.localScale = size;
+                    casingRenderer.sharedMaterial = material;
+                    foreach (var shell in shellTrail)
+                    {
+                        shell.pose.localScale = size;
+                        shell.renderer.sharedMaterial = material;
+                    }
+                }
+                return;
+            }
             GameObject casing = new GameObject(
                 shotgun ? "Aaris Pooled Shotgun Shell" : "Aaris Pooled Brass Casing",
                 typeof(MeshFilter), typeof(MeshRenderer));
@@ -551,9 +588,7 @@ namespace Aaris.MapReview
             casing.transform.SetParent(transform, false);
             casing.transform.localPosition = Vector3.zero;
             casing.transform.localRotation = Quaternion.identity;
-            casing.transform.localScale = shotgun
-                ? new Vector3(0.009f, 0.024f, 0.009f)
-                : new Vector3(0.006f, 0.015f, 0.006f);
+            casing.transform.localScale = size;
             casingRenderer = casing.GetComponent<Renderer>();
             casingTransform = casing.transform;
             casingRenderer.sharedMaterial = material;

@@ -132,6 +132,16 @@ namespace Aaris.MapReview
     [DisallowMultipleComponent, DefaultExecutionOrder(-80)]
     public sealed class AarisWeaponLootWorld : MonoBehaviour
     {
+#if UNITY_EDITOR && ENABLE_MONO
+        // The first reachable starter may arrive while the player is already
+        // turning. Prepare the code, leaving all real physics queries live.
+        internal static readonly string[] GroundEntryMethods =
+        {
+            nameof(StreamNearby), nameof(EnsureStarterLoot), nameof(TryFindDropSpot),
+            nameof(HasClearPickupPath), nameof(ReserveDrop), nameof(CommitPickup)
+        };
+#endif
+
         // Stay inside the 55m authored collider activation range, so loot
         // floors and occluding walls are live before pickup validation.
         private const float ActivationMetres = 50f;
