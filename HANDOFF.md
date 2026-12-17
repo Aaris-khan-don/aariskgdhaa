@@ -1,3 +1,11 @@
+## 17 December 2026 | Android stalls during island traversal
+
+[PR #286](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/286) merged to main at `537b65482c2057f34c2c71908b84c31699ddc840` from `6def56cdc24324674c93fabd0b7b7d3a0282fd9c`. Nine PR workflows passed. The selected Codespace fast-forwarded cleanly and matched the tested tree, with all 2,020 LFS payloads present.
+
+The active-frame replay reached critical relief after 8 seconds at 2 FPS (previously 24) and 9 seconds at 1 FPS (previously no decision in 32 seconds). Severe pressure holds predicted work and allows mandatory district waits to overlap with physics reservations. A critical wide ground view can skip the most distant building groups. Flight, scopes, near detail, cover and physics remain available.
+
+Unity 6000.3.26f1 passed diagnostics, the 3,000-row capture and the 180-second compact HUD soak with 100 spawned rivals, five scope tiers and seven weapon/scope checks. The Linux Editor compiler also checked the Android conditional C# paths against Editor references. The isolated start and open views went from 65 to 13 and 43 to 16 eligible building material slots respectively. Hardware draw counts and FPS remain unmeasured. The next device comparison is in [Docs/ANDROID_STALL_RECOVERY.md](https://github.com/sundamunda299-rok/Unity-Game-Aris/blob/537b65482c2057f34c2c71908b84c31699ddc840/Docs/ANDROID_STALL_RECOVERY.md). No player package or release was produced.
+
 ## 16 December 2026 | Unstick outdoor patrols on the saved island
 
 [PR #285](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/285) merged to main at `b6d9ca3e01c89512a7084c525b05a3c731c5426d` from `e2f2e0414f6c2c692f577ceec3f15ef3f1dccad9`. The selected Codespace fast-forwarded cleanly to the same tree. Five applicable PR workflows and eight main workflows passed.
