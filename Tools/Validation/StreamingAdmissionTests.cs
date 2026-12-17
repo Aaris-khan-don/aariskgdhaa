@@ -1015,6 +1015,7 @@ internal static class StreamingAdmissionTests
             AarisMobileStreamingFrameGate.BeginBudgetFrame();
             ReadGesture();
             Check(!AarisMobileStreamingFrameGate.IsInteractionFrame, "Slow pan blocked due work");
+            Check(AarisMobileStreamingFrameGate.CameraTurning, "Slow pan lost the forest recovery hold");
             if (AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) pans++;
             else Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
                 "Near scene blocked by pan spacing");
@@ -1041,6 +1042,7 @@ internal static class StreamingAdmissionTests
         Frame(Time.frameCount + 1);
         AarisMobileStreamingFrameGate.BeginBudgetFrame();
         ReadGesture();
+        Check(!AarisMobileStreamingFrameGate.CameraTurning, "Stale camera pan held back terrain");
         Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Right lift left a stale fence");
     }
 

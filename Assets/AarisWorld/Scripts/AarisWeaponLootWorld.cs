@@ -453,7 +453,7 @@ namespace Aaris.MapReview
         private bool TryRecycleConsumedVisual(AarisWeaponPickup pickup)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            return pickup != null && pickup.IsConsumed &&
+            return pickup != null && pickup.IsConsumed && pickup.HasFloorModel &&
                 TryRecycleLootVisualAndroid(pickup, Time.unscaledTime);
 #else
             return false;
@@ -604,17 +604,15 @@ namespace Aaris.MapReview
             SetRoomCandidate(home.SecondIndex, 1, layout.ammo);
             SetRoomCandidate(home.ThirdIndex, 2, layout.medical);
             layout.rooms[0].gunIndex = home.FirstIndex;
-            uint seed = matchSeed ^ unchecked((uint)(home.FirstIndex + 1) * 2654435761u);
-            AarisWeaponSpec previous = choices[home.FirstIndex];
+            uint seed = layout.weaponSeed;
+            AarisWeaponSpec first = choices[home.FirstIndex], second = null, previous = first;
             for (int i = 1; i < layout.rooms.Length; i++)
             {
                 int slot = nextRoomIndex++;
                 SetRoomCandidate(slot, i + 2, layout.rooms[i].gun);
                 layout.rooms[i].gunIndex = slot;
-                // Mix close-range and rifle options inside larger homes.
-                var gun = AarisCompoundLootPlan.SelectPrimary(default, ref seed);
-                if (gun != null && gun == previous)
-                    gun = AarisWeaponCatalog.Get(gun.id == "SMG" ? "AssaultRifle" : "SMG") ?? gun;
+                var gun = AarisCompoundLootPlan.SelectRoomPrimary(first, second, previous, ref seed);
+                if (i == 1) second = gun;
                 choices[slot] = previous = gun;
             }
 
@@ -848,7 +846,7 @@ namespace Aaris.MapReview
                 for (int z = firstZ; z <= lastZ; z++)
                     if (candidateCells.TryGetValue(CandidateCellKey(x, z), out List<int> cell))
                         nearbyCandidateIndices.AddRange(cell);
-            // Preserve the original candidate spawn priority exactly.
+            // Stable baseline for all cells before giving the closest room priority.
             nearbyCandidateIndices.Sort();
         }
 
@@ -1266,7 +1264,11 @@ namespace Aaris.MapReview
         }
 
         private AarisDroppedWeapon CreateDropped(AarisWeaponState state,
-            Vector3 point, Quaternion rotation, bool protectOwner, bool deferVisual = false)
+            Vector3 point, Quaternion rotation, bool protectOwner, bool deferVisual = false) =>
+            ReserveDrop(state, point, rotation, protectOwner, deferVisual, immediateTransfer: false);
+
+        private AarisDroppedWeapon ReserveDrop(AarisWeaponState state, Vector3 point,
+            Quaternion rotation, bool protectOwner, bool deferVisual, bool immediateTransfer)
         {
             if (state == null || state.Spec == null ||
                 dropped.Count >= MaximumDroppedLoot) return null;
@@ -1291,7 +1293,10 @@ namespace Aaris.MapReview
                 root.transform.SetParent(transform, false);
                 root.transform.SetPositionAndRotation(point, rotation);
                 var pickup = root.AddComponent<AarisWeaponPickup>();
-                if (!pickup.Initialize(state, id))
+                // The verified starter only exists for the duration of this
+                // synchronous transaction. Other drops need full visuals.
+                bool ready = immediateTransfer ? pickup.BindNewPickup(state, id) : pickup.Initialize(state, id);
+                if (!ready)
                 {
                     Destroy(root);
                     return null;
@@ -1523,6 +1528,10 @@ namespace Aaris.MapReview
                 return false;
             }
 
+            // A pickup instantiates or rebinds a held weapon. Keep other
+            // optional integrations off this frame, even on a pool hit.
+            AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Loot, tailFrames: 0);
             AarisWeaponState exchanged = null;
             bool installed = automatic
                 ? inventory.TryAutoPickup(pickup.State)
@@ -1710,6 +1719,7 @@ namespace Aaris.MapReview
             {
                 nextStarterRetryAt = now + 0.5f;
                 EnsureStarterLoot(playerPosition);
+                if (starterLootSettled) return;
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (farCount > 0 && RetireDeferredPickup(playerPosition, now))
@@ -1846,6 +1856,67 @@ namespace Aaris.MapReview
                 Destroy(pickup.gameObject);
         }
 
+        // Upstairs and expansion guns live at the tail of the authored list.
+        // Promote just one local floor point, leaving the remaining cells in
+        // order. Re-evaluate on each streaming step, even within the same cell.
+        private int PrioritizeRoom(Vector3 position, float now)
+        {
+            int best = -1;
+            float nearest = 12f * 12f;
+            for (int j = 0; j < nearbyCandidateIndices.Count; ++j)
+            {
+                int index = nearbyCandidateIndices[j];
+                var c = candidates[index];
+                if (c.roomFloor == null || consumed[index] || now < nextCandidateProbeAt[index] ||
+                    IsCurrentlyActive(index) || !c.roomFloor.enabled) continue;
+                float dx = c.x - position.x, dz = c.z - position.z, dy = c.y - position.y;
+                float distance = dx * dx + dz * dz + dy * dy;
+                if (Mathf.Abs(dy) > 1.8f) distance += 36f;
+                if (distance >= nearest) continue;
+                nearest = distance;
+                best = j;
+            }
+            if (best < 0) return -1;
+            int selected = nearbyCandidateIndices[best];
+            if (best != 0)
+            {
+                nearbyCandidateIndices.RemoveAt(best);
+                nearbyCandidateIndices.Insert(0, selected);
+            }
+            return selected;
+        }
+
+        // Release at most one distant planned visual for a physically valid
+        // room. Never displace a dropped gun, an inventory transaction or a
+        // nearby model. The 12/24 m split prevents bouncing at the threshold.
+        private int FindRoomReplacement(Vector3 position)
+        {
+            int victim = -1;
+            float farthest = 24f * 24f;
+            for (int j = 0; j < active.Count; ++j)
+            {
+                var pickup = active[j];
+                if (pickup == null || pickup == manualPickup || !pickup.CanRetireForRoom) continue;
+                float distance = (pickup.transform.position - position).sqrMagnitude;
+                if (distance <= farthest) continue;
+                farthest = distance;
+                victim = j;
+            }
+            return victim;
+        }
+
+        private bool FreeRoomSlot(Vector3 position, float now)
+        {
+            int victim = FindRoomReplacement(position);
+            if (victim < 0) return false;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.GroundLoot, due: true)) return true;
+#endif
+            RetireFarPickupAt(victim, active[victim], now, 0);
+            return true; // Build on a later frame, after the native teardown fence.
+        }
+
         private bool StreamNearby(Vector3 playerPosition, float now)
         {
             // Reserve one of the existing 40 live-model slots for a reachable
@@ -1854,10 +1925,15 @@ namespace Aaris.MapReview
             // fallback entirely on dense settlements.
             int streamLimit = MaximumActiveLoot -
                 (!starterLootSettled && allowInitialAutoPickup && !inventory.HasAnyGun ? 1 : 0);
-            if (active.Count >= streamLimit) return false;
+            CollectNearbyCandidateIndices(playerPosition);
+            int priorityRoom = PrioritizeRoom(playerPosition, now);
+            if (active.Count >= streamLimit && priorityRoom < 0) return false;
             float loadSquared = ActivationMetres * ActivationMetres;
             int buildAttempts = 0;
             int modelBuildBudget = MaximumBuildAttemptsPerFrame;
+            // On the final glide a cold FBX, its finish and colliders can
+            // consume the whole frame. Do not integrate a second model then.
+            if (!HasLandingAuthority) modelBuildBudget = 1;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Keep both build slots on healthy frames; when Android is already
             // CPU/GPU pressured, use at most one native model integration per
@@ -1882,7 +1958,7 @@ namespace Aaris.MapReview
                 if (now < record.nextVisualAttemptAt) continue;
                 float dist = (record.position - playerPosition).sqrMagnitude;
                 if (dist > loadSquared) continue;
-                if (active.Count >= streamLimit) return false;
+                if (active.Count >= streamLimit) break;
                 if (buildAttempts >= modelBuildBudget) return true;
 #if UNITY_ANDROID && !UNITY_EDITOR
                 if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.GroundLoot, due: true)) return true;
@@ -1917,10 +1993,9 @@ namespace Aaris.MapReview
             // even when all nearby candidates overlap new scenery.
             int alternateProbeBudget = 3;
             Terrain[] terrains = cachedTerrains;
-            CollectNearbyCandidateIndices(playerPosition);
             foreach (int i in nearbyCandidateIndices)
             {
-                if (active.Count >= streamLimit) return false;
+                if (active.Count >= streamLimit && i != priorityRoom) return false;
                 if (choices[i] == null || consumed[i] || now < nextCandidateProbeAt[i]) continue;
                 var c = candidates[i];
                 float dx = c.x - playerPosition.x, dz = c.z - playerPosition.z;
@@ -1940,7 +2015,9 @@ namespace Aaris.MapReview
                 if (!TryResolveNearCandidate(c, i, terrains,
                     ref alternateProbeBudget, out Vector3 spot, out Vector3 normal))
                 {
-                    nextCandidateProbeAt[i] = now + RetryDelaySeconds;
+                    // A local room can still be waiting for its collider or
+                    // another actor to step away. Keep the exact floor point.
+                    nextCandidateProbeAt[i] = now + (c.roomFloor != null ? .65f : RetryDelaySeconds);
                     continue;
                 }
                 // Skip a resolved floor that RefreshPickups would immediately
@@ -1950,6 +2027,9 @@ namespace Aaris.MapReview
                     nextCandidateProbeAt[i] = now + 0.33f;
                     continue;
                 }
+                if (active.Count >= streamLimit && i == priorityRoom && buildAttempts == 0)
+                    return FreeRoomSlot(playerPosition, now);
+                if (active.Count >= streamLimit) return false;
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // Preserve planned pickup and starter state if admission
                 // is deferred to a later render frame.
@@ -2069,9 +2149,8 @@ namespace Aaris.MapReview
             var spec = AarisWeaponCatalog.Select(ref rng, false);
             if (spec == null) return;
             var state = new AarisWeaponState(spec, matchSeed ^ 0x4F67A2C1u);
-            AarisMobileStreamingFrameGate.ProtectInteraction(
-                AarisMobileStreamingFrameGate.FrameActivity.Loot, tailFrames: 0);
-            var starter = CreateDropped(state, point, rotation, protectOwner: false);
+            var starter = ReserveDrop(state, point, rotation, protectOwner: false,
+                deferVisual: false, immediateTransfer: true);
             if (starter == null)
             {
                 TryLastResortStarterEquip();

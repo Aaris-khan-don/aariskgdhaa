@@ -39,6 +39,8 @@ namespace Aaris.MapReview.Editor
                 var rooms = (Array)Read(layout, "rooms");
                 if (home.IsRuntime) added += rooms.Length;
                 else saved += rooms.Length;
+                var roles = new HashSet<string>();
+                string previous = null;
                 foreach (object room in rooms)
                 {
                     int index = (int)Read(room, "gunIndex");
@@ -48,6 +50,10 @@ namespace Aaris.MapReview.Editor
                         guns[index].category != "Pistol" && (string)Read(candidate, "origin") == home.Origin &&
                         new Vector3((float)Read(candidate, "x"), (float)Read(candidate, "y"),
                             (float)Read(candidate, "z")) == gun, "ROOM_PRIMARY_MISSING_" + home.Origin);
+                    string id = guns[index].id;
+                    Require(previous != id && (roles.Count >= 3 || roles.Add(id)),
+                        "ROOM_PRIMARY_REPEAT_" + home.Origin);
+                    previous = id;
                     Require(gloo.TryGetValue(index, out object site) && (Vector3)Read(site, "position") == wall &&
                         (Vector2)Read(site, "compoundOffset") == new Vector2(wall.x - gun.x, wall.z - gun.z) &&
                         (wall - gun).sqrMagnitude > 1f, "ROOM_GLOO_MISSING_" + home.Origin);
@@ -86,9 +92,53 @@ namespace Aaris.MapReview.Editor
                 foreach (var home in expansion) added += VerifyRoomPoints(world, home, terrains, ref checks);
                 Require(saved == 175 && expansion.Count == 18 && added == 36,
                     "Room totals changed " + saved + "/" + added);
+                VerifyRoomPriority(world, houses[0].GetComponent<MeshCollider>());
                 Debug.Log("ROOM_LOOT_PASS saved=" + saved + " expansion=" + added + " placements=" + checks);
             }
             finally { Object.DestroyImmediate(root); }
+        }
+
+        private static void VerifyRoomPriority(AarisWeaponLootWorld world, MeshCollider floor)
+        {
+            var type = typeof(AarisWeaponLootWorld).Assembly.GetType("Aaris.MapReview.AarisLootCandidate", true);
+            var candidates = Array.CreateInstance(type, 5);
+            var indices = (List<int>)Read(world, "nearbyCandidateIndices");
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                var c = Activator.CreateInstance(type);
+                Set(c, "roomFloor", floor);
+                // The first is directly overhead. The next two are consumed
+                // and waiting on a floor probe. The fourth is already visible.
+                Set(c, "x", i == 4 ? 3f : 0f);
+                Set(c, "y", i == 0 ? 3f : 0f);
+                candidates.SetValue(c, i);
+                indices.Add(i);
+            }
+            Set(world, "candidates", candidates);
+            Set(world, "consumed", new[] { false, true, false, false, false });
+            Set(world, "nextCandidateProbeAt", new[] { 0f, 0f, 10f, 0f, 0f });
+            var visuals = new AarisWeaponPickup[5];
+            Set(world, "candidateVisuals", visuals);
+            var active = (List<AarisWeaponPickup>)Read(world, "active");
+            for (int j = 0; j < 40; j++)
+            {
+                var go = new GameObject("Room priority fixture");
+                go.transform.SetParent(world.transform, false);
+                go.transform.position = Vector3.right * (j < 4 ? 45f - j : 10f);
+                var pickup = go.AddComponent<AarisWeaponPickup>();
+                Set(pickup, "candidateIndex", j == 0 ? -1 : j);
+                if (j == 1) Set(pickup, "reserved", true);
+                if (j == 2) Set(world, "manualPickup", pickup);
+                if (j == 3) visuals[3] = pickup;
+                active.Add(pickup);
+            }
+            Require((int)Call(world, "PrioritizeRoom", Vector3.zero, 1f) == 4 &&
+                indices[0] == 4, "NEAR_ROOM_LOST_PRIORITY");
+            Require((int)Call(world, "FindRoomReplacement", Vector3.zero) == 3, "ROOM_EVICTION_UNSAFE");
+            active[3].transform.position = Vector3.right * 24f;
+            Require((int)Call(world, "FindRoomReplacement", Vector3.zero) == -1, "ROOM_EVICTED_NEARBY");
+            Require((int)Call(world, "PrioritizeRoom", Vector3.zero, 11f) == 2,
+                "ROOM_RETRY_LOST_PRIORITY");
         }
 
         private static int VerifyRoomPoints(AarisWeaponLootWorld world, AarisArchitecturalTraversal home,

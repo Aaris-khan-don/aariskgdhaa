@@ -137,6 +137,24 @@ namespace Aaris.MapReview
             return AarisWeaponCatalog.Get(tier[role]) ?? AarisWeaponCatalog.Get(BasicPrimaryIds[0]);
         }
 
+        // Spend each basic role once before repeating. On a fourth
+        // room a repeated role must still differ from the adjacent room.
+        internal static AarisWeaponSpec SelectRoomPrimary(AarisWeaponSpec first,
+            AarisWeaponSpec second, AarisWeaponSpec previous, ref uint seed)
+        {
+            int start = PreferredPrimary(false, ref seed);
+            int direction = AarisWeaponRandom.Next01(ref seed) < .5f ? 1 : 2;
+            AarisWeaponSpec fallback = null;
+            for (int i = 0; i < BasicPrimaryIds.Length; i++)
+            {
+                var spec = AarisWeaponCatalog.Get(BasicPrimaryIds[(start + i * direction) % BasicPrimaryIds.Length]);
+                if (spec == null || spec == previous) continue;
+                if (spec != first && spec != second) return spec;
+                if (fallback == null) fallback = spec;
+            }
+            return fallback ?? previous;
+        }
+
         private static AarisWeaponSpec[] ResolvePrimaries(string[] ids)
         {
             var specs = new AarisWeaponSpec[ids.Length];

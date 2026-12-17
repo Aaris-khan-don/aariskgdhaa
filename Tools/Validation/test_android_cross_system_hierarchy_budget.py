@@ -92,8 +92,12 @@ class HierarchyAdmission(unittest.TestCase):
         self.assertIn("TrySpawnMedicalCase(site, out bool deferredByBudget)", scan)
         self.assertIn("else if (deferredByBudget)", scan)
         self.assertIn("medicalSpawnCursor--;", scan)
-        self.assertLess(scan.index("medicalSpawnCursor--;"),
-                        scan.index("else site.retry = now + 5f;"))
+        blocked = scan.index("else if (deferredByBudget)")
+        rewind = scan.index("medicalSpawnCursor--;", blocked)
+        retry = scan.index("else if (site.compoundCandidate >= 0) site.retry = now + .65f;")
+        self.assertLess(rewind, retry)
+        self.assertIn("return;", scan[rewind:retry])
+        self.assertLess(retry, scan.index("else site.retry = now + 5f;"))
         self.assertIn("private const int MaxMedicalVisuals = 8;", MEDICAL)
 
     def test_settlement_gates_placement_not_native_tree_scans(self):

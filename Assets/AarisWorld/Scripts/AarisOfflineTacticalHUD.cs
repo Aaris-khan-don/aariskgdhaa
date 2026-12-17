@@ -1325,6 +1325,10 @@ namespace Aaris.MapReview
                     medicalSpawnCursor--;
                     return;
                 }
+                // House floors may be waking just as the player enters.
+                // Retry them on the next local scan, without increasing the
+                // probe budget or polling unreachable outdoor points faster.
+                else if (site.compoundCandidate >= 0) site.retry = now + .65f;
                 else site.retry = now + 5f;
                 // Spread floor/overlap queries and new hierarchies across
                 // rendered frames. Resume at the same authored slot order.

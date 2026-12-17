@@ -127,6 +127,15 @@ class Cases {
    Check(choices[0]!=choices[3]&&choices[0]!=choices[6]&&choices[3]!=choices[6],
     "first three neighbouring ordinary homes use distinct primaries");
    Check(choices[12]!=choices[15],"neighbouring premium anchors use distinct primaries");
+   for(int i=0;i<slots.Length;i+=3){
+    var first=choices[i];
+    var second=AarisCompoundLootPlan.SelectRoomPrimary(first,null,first,ref seed);
+    var third=AarisCompoundLootPlan.SelectRoomPrimary(first,second,second,ref seed);
+    var fourth=AarisCompoundLootPlan.SelectRoomPrimary(first,second,third,ref seed);
+    Check(second!=null&&third!=null&&fourth!=null,"empty room");
+    Check(second!=first&&third!=second&&third!=first&&fourth!=third,"room variety");
+    if(i>=12)Check(fourth!=second&&fourth!=first,"premium home repeats basic role");
+   }
    for(int i=0;i<slots.Length;i+=3)
     Check(choices[i]!=null&&choices[i+1]==null&&choices[i+2]==null,"preserve primary, ammo and healing roles");
   }

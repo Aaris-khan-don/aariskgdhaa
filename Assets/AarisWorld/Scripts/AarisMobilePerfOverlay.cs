@@ -42,6 +42,17 @@ namespace Aaris.MapReview
         private ProfilerRecorder mainThreadRecorder, gcAllocRecorder, drawsRecorder, batchesRecorder, setPassRecorder;
         private ProfilerRecorder renderThreadRecorder, gpuRecorder;
         private HitchSample[] hitches = Array.Empty<HitchSample>();
+        private AarisThirdPersonPlayer capturePlayer;
+        private AarisOfflineDrop captureDrop;
+        private ViewSample previousView;
+        private int previousViewFrame = -1;
+        private struct ViewSample
+        {
+            internal Vector3 position;
+            internal short heading;
+            internal byte phase; // Zero is unavailable. Store DropPhase + 1.
+            internal bool terrainSide;
+        }
         private struct HitchSample
         {
             internal int sample, unityFrame, activity, streamingWork;
@@ -49,6 +60,7 @@ namespace Aaris.MapReview
             internal float durationMs, cpuMainMs, cpuRenderMs;
             internal AarisMobileStreamingFrameGate.Work peakWork;
             internal float peakWorkMs;
+            internal ViewSample view;
         }
         private int hitchCount, stallRun, longestStallRun;
         private int drawCount, batchCount, setPassCount, gcCount;
@@ -252,6 +264,29 @@ namespace Aaris.MapReview
             return sortedFramesMs[index];
         }
 
+        // Delta time observed in Update describes the preceding frame. Take
+        // the pose after both camera owners have finished their LateUpdate.
+        private void LateUpdate()
+        {
+            if (!capturing || !captureStarted || capturePausedAt >= 0f) return;
+            var player = AarisBattleHUD.InputPlayer;
+            if (player == null || player.AimCamera == null) return;
+            if (player != capturePlayer)
+            {
+                capturePlayer = player;
+                captureDrop = player.GetComponent<AarisOfflineDrop>();
+            }
+            if (captureDrop == null) return;
+            previousView = new ViewSample
+            {
+                position = player.transform.position,
+                heading = (short)(Mathf.RoundToInt(player.AimCamera.transform.eulerAngles.y) % 360),
+                phase = (byte)((int)captureDrop.Phase + 1),
+                terrainSide = player.TerrainSideHitFrame == Time.frameCount
+            };
+            previousViewFrame = Time.frameCount;
+        }
+
         private void StartCapture(int seconds)
         {
             // The writer reads this fixed buffer after capture. Never mutate it
@@ -270,6 +305,9 @@ namespace Aaris.MapReview
             captureFrames = captureStalls = captureLongStalls = hitchCount = 0;
             stallRun = longestStallRun = 0;
             previousBudgetMs = previousLateMs = 0f;
+            previousViewFrame = -1;
+            capturePlayer = null;
+            captureDrop = null;
             drawCount = batchCount = setPassCount = gcCount = 0;
             drawTotal = batchTotal = setPassTotal = gcTotal = 0d;
             gcPeak = -1;
@@ -376,7 +414,8 @@ namespace Aaris.MapReview
                     activity = (int)AarisMobileStreamingFrameGate.PreviousFrameActivity,
                     streamingWork = AarisMobileStreamingFrameGate.PreviousFrameWorkMask,
                     peakWork = AarisMobileStreamingFrameGate.PreviousPeakWork,
-                    peakWorkMs = AarisMobileStreamingFrameGate.PreviousPeakWorkMs
+                    peakWorkMs = AarisMobileStreamingFrameGate.PreviousPeakWorkMs,
+                    view = previousViewFrame == Time.frameCount - 1 ? previousView : default
                 };
             }
         }
@@ -524,6 +563,10 @@ namespace Aaris.MapReview
                     (AarisMobileStreamingFrameGate.FrameActivity)hitch.activity, hitch.streamingWork,
                     hitch.draws >= 0 ? hitch.draws.ToString(CultureInfo.InvariantCulture) : "n/a",
                     hitch.setPasses >= 0 ? hitch.setPasses.ToString(CultureInfo.InvariantCulture) : "n/a");
+                if (hitch.view.phase != 0)
+                    report.AppendFormat(CultureInfo.InvariantCulture, ", {0} at {1:F1}/{2:F1}/{3:F1}, yaw {4}{5}",
+                        (AarisOfflineDrop.DropPhase)(hitch.view.phase - 1), hitch.view.position.x, hitch.view.position.y,
+                        hitch.view.position.z, hitch.view.heading, hitch.view.terrainSide ? ", terrain side" : "");
                 if (hitch.peakWorkMs > 0f)
                     report.AppendFormat(CultureInfo.InvariantCulture, ", longest measured {0} {1:F2} ms",
                         hitch.peakWork, hitch.peakWorkMs);
@@ -560,8 +603,9 @@ namespace Aaris.MapReview
         private static void WriteHitchRows(TextWriter writer, HitchSample[] samples, int count)
         {
             var names = Enum.GetNames(typeof(AarisMobileStreamingFrameGate.Work));
+            var phases = Enum.GetNames(typeof(AarisOfflineDrop.DropPhase));
             var digits = new char[64]; // Enough for a finite float in fixed-point notation.
-            writer.WriteLine("sample,unity_frame,interval_ms,cpu_main_latest_ms,cpu_render_latest_ms,gc_bytes,activity_mask,streaming_mask,draws,setpasses,peak_work,peak_work_ms");
+            writer.WriteLine("sample,unity_frame,interval_ms,cpu_main_latest_ms,cpu_render_latest_ms,gc_bytes,activity_mask,streaming_mask,draws,setpasses,peak_work,peak_work_ms,player_x,player_y,player_z,camera_yaw,drop_phase,terrain_side_hit");
             for (int i = 0; i < count; i++)
             {
                 ref HitchSample sample = ref samples[i];
@@ -582,6 +626,17 @@ namespace Aaris.MapReview
                     WriteTime(sample.peakWorkMs, false);
                 }
                 else writer.Write(','); // Both fields empty when only admission was observed.
+                if (sample.view.phase == 0) writer.Write(",,,,,,");
+                else
+                {
+                    writer.Write(',');
+                    WriteTime(sample.view.position.x);
+                    WriteTime(sample.view.position.y);
+                    WriteTime(sample.view.position.z);
+                    WriteInteger(sample.view.heading);
+                    writer.Write(phases[sample.view.phase - 1]);
+                    writer.Write(sample.view.terrainSide ? ",1" : ",0");
+                }
                 writer.WriteLine();
             }
 
@@ -786,8 +841,18 @@ namespace Aaris.MapReview
             {
                 if (GUI.Button(new Rect(14f, 193f, 70f, 30f), "2 min")) StartCapture(120);
                 if (GUI.Button(new Rect(90f, 193f, 70f, 30f), "20 min")) StartCapture(1200);
+                // A 20 second warmup can miss ejection and most of a drop.
+                if (GUI.Button(new Rect(166f, 193f, 72f, 30f), "60s now"))
+                {
+                    StartCapture(60);
+                    if (capturing)
+                    {
+                        captureStartsAt = nextCaptureSampleAt = Time.unscaledTime;
+                        captureEndsAt = captureStartsAt + 60f;
+                    }
+                }
                 if (captureReport.Length > 0 &&
-                    GUI.Button(new Rect(166f, 193f, 110f, 30f), "Copy report"))
+                    GUI.Button(new Rect(244f, 193f, 110f, 30f), "Copy report"))
                     GUIUtility.systemCopyBuffer = captureReport;
             }
         }

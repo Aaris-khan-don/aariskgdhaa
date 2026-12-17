@@ -49,6 +49,7 @@ namespace Aaris.MapReview
         private float centeredUntil, treeRecoveryUntil;
         private Vector3 priorViewArm;
         private float treeStep;
+        internal int TerrainSideHitFrame { get; private set; } = -1;
         private Quaternion spawnRotation;
         private Quaternion leftArmRest, rightArmRest, leftLegRest, rightLegRest;
         private float yaw, pitch = 12f, verticalVelocity, gait, lastGrounded = -10f, jumpUntil = -10f;
@@ -529,6 +530,9 @@ namespace Aaris.MapReview
                 AarisMobileStreamingFrameGate.ProtectInteraction(
                     AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
 #endif
+            // A deliberate swipe always has the normal on-foot response.
+            if (yawStep * yawStep + pitchStep * pitchStep > .01f)
+                aerialCameraHandoffUntil = -10f;
             yaw += yawStep;
             pitch = Mathf.Clamp(pitch - pitchStep,
                 minLookPitch, maxLookPitch);
@@ -1163,6 +1167,8 @@ namespace Aaris.MapReview
             if (length < 0.01f) return target;
             if (!CameraBlocked(pivot, delta, length, out RaycastHit hit)) return target;
             float allowed = Mathf.Clamp(hit.distance - wallGap, 0f, length);
+            bool terrainSide = Mathf.Abs(hit.normal.y) < .35f && hit.collider is TerrainCollider;
+            if (terrainSide) TerrainSideHitFrame = Time.frameCount;
             // A trunk grazing the shoulder can pull the view forward by
             // several metres in one frame. Only on a large, sideways terrain
             // hit while walking or turning, try one step towards the centre.
@@ -1170,8 +1176,7 @@ namespace Aaris.MapReview
             // A second graze on the way back to the shoulder can cost only
             // 86 cm, still a visible snap even after avoiding the first hit.
             if (length - allowed > .5f && inwardCameraStep.sqrMagnitude > .0001f &&
-                Vector3.Dot(inwardCameraStep, hit.normal) > .05f &&
-                Mathf.Abs(hit.normal.y) < .35f && hit.collider is TerrainCollider)
+                Vector3.Dot(inwardCameraStep, hit.normal) > .05f && terrainSide)
             {
                 Vector3 shifted = delta + inwardCameraStep;
                 if (!CameraBlocked(pivot, shifted, shifted.magnitude, out _))
@@ -1184,7 +1189,7 @@ namespace Aaris.MapReview
             // trunk. Pull in along the previous view while the new ray is
             // blocked. Test that shorter arm from the CURRENT pivot too.
             // The old camera position is never assumed safe after movement.
-            if (treeStep > 0f && hit.collider is TerrainCollider && Mathf.Abs(hit.normal.y) < .35f)
+            if (treeStep > 0f && terrainSide)
             {
                 treeRecoveryUntil = Time.unscaledTime + .45f;
                 float oldLength = priorViewArm.magnitude;
@@ -1414,7 +1419,12 @@ namespace Aaris.MapReview
             Vector3 carried = followCamera.transform.position + travel;
             Vector3 next = instant ? wanted : Vector3.SmoothDamp(
                 carried, wanted, ref cameraVelocity,
-                landingHandoff ? .14f : 0.07f, Mathf.Infinity, recoilDt);
+                landingHandoff ? .21f : 0.07f, Mathf.Infinity, recoilDt);
+            // At touchdown the glide rig is several metres behind the hip
+            // orbit. Bound only its recentering, before the wall sweep. Never
+            // cap player travel, collision avoidance or an active aim input.
+            if (landingHandoff)
+                next = Vector3.MoveTowards(carried, next, 21f * Mathf.Min(.05f, recoilDt));
             // Sweep the position this frame will actually render. A clear
             // orbit target can still leave the smoothed camera behind a wall
             // during a turn. A collision also stops the spring pushing into it.
@@ -1493,7 +1503,7 @@ namespace Aaris.MapReview
             lastMouse = Input.mousePosition;
             // Start the normal locomotion immediately. Only the shared camera
             // eases out of the wider glide framing on a real touchdown.
-            aerialCameraHandoffUntil = blendLandingCamera ? Time.unscaledTime + .28f : -10f;
+            aerialCameraHandoffUntil = blendLandingCamera ? Time.unscaledTime + .48f : -10f;
             if (!blendLandingCamera) PlaceCamera(true);
         }
 

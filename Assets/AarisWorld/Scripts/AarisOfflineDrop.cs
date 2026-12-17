@@ -402,6 +402,15 @@ namespace Aaris.MapReview
                 {
                     if (sampleHeight && (!reliableHeight || height <= autoDeployHeight))
                         canopyRequested = true;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    // The loot and terrain streamers run before this controller.
+                    // Reserve the next deployment tick while still in freefall,
+                    // reusing the last altimeter reading without an extra cast.
+                    if (!canopyRequested && !sampleHeight && Time.time + dt * 1.5f >= nextHeightSample &&
+                        sampledGroundClearance <= autoDeployHeight + Mathf.Max(0f, -downwardSpeed) * (.10f + dt))
+                        AarisMobileStreamingFrameGate.ProtectInteraction(
+                            AarisMobileStreamingFrameGate.FrameActivity.Drop, 1);
+#endif
                     if (canopyRequested) OpenCanopy();
                 }
                 if (phase == DropPhase.Freefall || phase == DropPhase.Opening ||
@@ -693,7 +702,17 @@ namespace Aaris.MapReview
             if (IsUnderCanopy && downwardSpeed < -0.1f && Time.time >= nextContactSample)
             {
                 nextContactSample = Time.time + 0.10f;
-                if (TryGetDistanceToSupport(out float height, 1.25f) && height <= 0.48f)
+                bool hasSupport = TryGetDistanceToSupport(out float height, 1.25f);
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // Give the landing pose and the first motor update priority
+                // over model integration. A missed contact or water recovery
+                // cannot keep renewing the reservation at zero altitude.
+                if (hasSupport && height > .48f && height <= .48f - downwardSpeed * .14f)
+                    AarisMobileStreamingFrameGate.ProtectInteraction(
+                        AarisMobileStreamingFrameGate.FrameActivity.Drop,
+                        Mathf.Clamp(Mathf.CeilToInt(.12f / Time.deltaTime), 1, 15));
+#endif
+                if (hasSupport && height <= 0.48f)
                 {
                     if (noGroundContactSince < 0f) noGroundContactSince = Time.time;
                     if (TryNativeTerrainTouchdown(beforeMove)) return;
