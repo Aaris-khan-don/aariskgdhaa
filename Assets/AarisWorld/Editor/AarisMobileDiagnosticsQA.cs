@@ -228,6 +228,15 @@ namespace Aaris.MapReview.Editor
                 Require(tile.treeDistance == 510f && tile.treeBillboardDistance == 85f &&
                     tile.detailObjectDistance == 68f && tile.basemapDistance == 48f &&
                     tile.heightmapPixelError == 16f, "Temporary critical limits missing");
+                Call(ground, "SetGroundRangeTier", 2);
+                Require(tile.treeDistance == 240f && tile.treeBillboardDistance == 40f &&
+                    tile.detailObjectDistance == 20f, "Wide ground limits missing");
+                Call(ground, "SetGroundRangeTier", 1);
+                Require(tile.treeDistance == 360f && tile.treeBillboardDistance == 55f &&
+                    tile.detailObjectDistance == 28f, "Intermediate ground range missing");
+                Call(ground, "SetGroundRangeTier", 0);
+                Require(tile.treeDistance == 510f && tile.treeBillboardDistance == 85f &&
+                    tile.detailObjectDistance == 68f, "Scope range did not recover");
                 Require(Mathf.Approximately(tile.treeLODBiasMultiplier, .75f),
                     "SpeedTree LOD budget missing");
                 Call(ground, "SetPressureWithRecovery", true, false, false);

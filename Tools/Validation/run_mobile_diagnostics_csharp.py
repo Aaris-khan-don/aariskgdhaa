@@ -41,7 +41,7 @@ def fixture_source():
     world_frame = "\n".join(signature + "{" + braced(runtime, signature) + "}"
                             for signature in (
                                 "private void ObserveWorldFrame(float dt)",
-                                "private void UpdateDistantProxies()",
+                                "private void UpdateGroundView()",
                                 "private void LateUpdate()",
                                 "internal static int ScopedVegetationTier(float zoom, float verticalFov, float aspect,\n            int currentTier)",
                                 "internal static float ScopedVegetationDistance(float wideView, float authored, int tier)",
