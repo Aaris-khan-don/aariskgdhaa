@@ -832,6 +832,7 @@ namespace Aaris.MapReview
             // nearby colliders, supplies and vehicle work.
             if (airborne) flightResolutionUntil = now + LandingRenderGraceSeconds;
             bool flightResolution = now < flightResolutionUntil;
+            bool holdGrowth = worldPressure.RecoveryBlocked || AarisMobileStreamingFrameGate.CameraTurning;
             if (worldBudget == null)
             {
                 if (!flightResolution && !worldPressure.Heavy)
@@ -841,13 +842,13 @@ namespace Aaris.MapReview
                     // pressure history is not permission to overlap a shot,
                     // asset integration or physics catch-up in THIS frame.
                     if (temporaryWorldBudget == null) return;
-                    if (worldPressure.RecoveryBlocked || !TryClaimWorldBudgetWork(true))
+                    if (holdGrowth || !TryClaimWorldBudgetWork(true))
                     {
                         worldPressure.DeferRecovery();
                         return;
                     }
-                    temporaryWorldBudget.Restore();
-                    temporaryWorldBudget = null;
+                    if (temporaryWorldBudget.TryFinishTemporaryProfile()) temporaryWorldBudget = null;
+                    else worldPressure.DeferRecovery();
                     return;
                 }
                 // Intermittent misses can shed distant detail and shadows
@@ -888,15 +889,16 @@ namespace Aaris.MapReview
                     gpuFrameTimeTotalMs >= timingSamples * (1000d / 30d);
                 limitedView = worldPressure.LimitGroundTarget(cpuBusy, gpuBusy);
             }
-            bool settling = budget.SettlingTarget(dt, worldPressure.RecoveryBlocked);
+            bool settling = budget.SettlingTarget(dt, holdGrowth);
             bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, limitedView,
                 severeScale, worldPressure.Critical) ||
-                (!settling && !worldPressure.RecoveryBlocked && TryClaimWorldBudgetWork(true));
+                (!settling && !holdGrowth && TryClaimWorldBudgetWork(true));
             if (!allowRecovery) worldPressure.DeferRecovery();
             // Relief and the active flight cap remain immediate even while
             // recovery of a different property is waiting for its frame.
             budget.SetPressureWithRecovery(pressure, allowRecovery, worldPressure.Critical);
-            budget.SetResolutionPressureWithRecovery(worldPressure.Severe, limitedView, allowRecovery, severeScale);
+            budget.SetResolutionPressureWithRecovery(worldPressure.Severe, limitedView,
+                allowRecovery && !budget.TerrainRecoveryPending, severeScale);
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.
@@ -1199,8 +1201,9 @@ namespace Aaris.MapReview
             // Bring them back separately from growing the target or tree range.
             // Flight, zoom and an unknown camera always restore immediately.
             bool hideDistant = worldPressure.Severe && wide;
+            bool holdGrowth = worldPressure.RecoveryBlocked || AarisMobileStreamingFrameGate.CameraTurning;
             if (wide && !hideDistant && AarisChunkHlodGroup.Limited &&
-                (worldPressure.RecoveryBlocked || worldBudgetWorkFrame == Time.frameCount ||
+                (holdGrowth || worldBudgetWorkFrame == Time.frameCount ||
                  (worldBudget ?? temporary)?.TargetSettling == true ||
                  (temporary != null && temporary.GroundRangeTier > 0) || !TryClaimWorldBudgetWork(true)))
             {
@@ -1214,7 +1217,7 @@ namespace Aaris.MapReview
             // recovery waits for a separate frame from terrain or target growth.
             if (wide && tier < temporary.GroundRangeTier)
             {
-                if (worldPressure.RecoveryBlocked || temporary.TargetSettling ||
+                if (holdGrowth || temporary.TargetSettling ||
                     worldBudgetWorkFrame == Time.frameCount ||
                     !TryClaimWorldBudgetWork(true))
                 {
@@ -1223,7 +1226,7 @@ namespace Aaris.MapReview
                 }
                 tier = temporary.GroundRangeTier - 1;
             }
-            temporary.SetGroundRangeTier(tier);
+            temporary.SetGroundRangeTier(tier, paceGrowth: wide);
         }
 
         private void LateUpdate()
@@ -1260,7 +1263,8 @@ namespace Aaris.MapReview
             bool recovering = vegetationRecoveryPending || (appliedBusyView && !busy) ||
                 (appliedHighView && !highView) || (appliedCriticalView && !critical);
             bool allowRecovery = !recovering ||
-                (!worldPressure.RecoveryBlocked && TryClaimWorldBudgetWork(true));
+                (!worldBudget.TerrainRecoveryPending && !worldPressure.RecoveryBlocked &&
+                    !AarisMobileStreamingFrameGate.CameraTurning && TryClaimWorldBudgetWork(true));
             if (!allowRecovery) worldPressure.DeferRecovery();
             scopedVegetationTier = desired;
             vegetationRecoveryPending = false;

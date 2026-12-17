@@ -371,7 +371,8 @@ namespace Aaris.MapReview
         private float msaaSettleRemaining;
         private float appliedLod, appliedShadows, appliedScale, baseScale;
         private bool heavy, criticalTerrain, vegetationLimited;
-        private bool ownsTemporaryGround;
+        private bool ownsTemporaryGround, releasingVegetation, groundRangePending;
+        internal bool TerrainRecoveryPending { get; private set; }
         internal bool TargetSettling => msaaSettleRemaining > 0f;
         internal int GroundRangeTier { get; private set; }
 
@@ -421,10 +422,9 @@ namespace Aaris.MapReview
 
         // Ground-only phones start at authored distances. A flight preview
         // and the permanent profile must keep their own vegetation settings.
-        internal void SetGroundRangeTier(int tier)
+        internal void SetGroundRangeTier(int tier, bool paceGrowth = false)
         {
-            if (vegetationLimited && (!ownsTemporaryGround || tier == GroundRangeTier)) return;
-            GroundRangeTier = tier;
+            if (vegetationLimited && (!ownsTemporaryGround || (tier == GroundRangeTier && !groundRangePending))) return;
             float trees = tier == 2 ? BusyTrees : tier == 1 ? WideTrees : WideTrees * MaxScopeMultiplier;
             float details = tier == 2 ? 20f : tier == 1 ? BusyDetails : WideDetails * MaxScopeMultiplier;
             float billboards = tier == 2 ? 40f : tier == 1 ? 55f : 85f;
@@ -433,25 +433,65 @@ namespace Aaris.MapReview
                 // Write each property at most once even on first admission.
                 LimitVegetation(trees, details, billboards);
                 ownsTemporaryGround = true;
+                GroundRangeTier = tier;
                 return;
             }
+            // Keep the old tier until the entire transition is complete.
+            // Renewed pressure must also contract any tiles grown so far.
+            groundRangePending = SetVegetation(trees, details, billboards,
+                paceGrowth && tier < GroundRangeTier && tiles.Length > 1);
+            if (!groundRangePending) GroundRangeTier = tier;
+        }
+
+        // Return true if this step grew a tile. A separate final step
+        // restores the render target, shadows and global quality settings.
+        private bool SetVegetation(float trees, float details, float billboards, bool paceGrowth,
+            bool releaseTile = false)
+        {
             for (int i = 0; i < tiles.Length; ++i)
             {
                 ref Tile tile = ref tiles[i];
                 Terrain t = tile.terrain;
                 if (t == null) continue;
-                // A different system can take ownership of one property
-                // without preventing the others from following the camera.
+                bool grew = releaseTile && RestoreGeometry(ref tile, t);
+                // Each property has its own owner. A newer value on one
+                // property cannot prevent the rest of this tile recovering.
                 float range = Mathf.Min(tile.trees, trees);
                 if (range != tile.appliedTrees && Mathf.Approximately(t.treeDistance, tile.appliedTrees))
+                {
+                    grew |= range > tile.appliedTrees;
                     t.treeDistance = tile.appliedTrees = range;
+                }
                 range = Mathf.Min(tile.details, details);
                 if (range != tile.appliedDetails && Mathf.Approximately(t.detailObjectDistance, tile.appliedDetails))
+                {
+                    grew |= range > tile.appliedDetails;
                     t.detailObjectDistance = tile.appliedDetails = range;
+                }
                 range = Mathf.Min(tile.billboards, billboards);
                 if (range != tile.appliedBillboards && Mathf.Approximately(t.treeBillboardDistance, tile.appliedBillboards))
+                {
+                    grew |= range > tile.appliedBillboards;
                     t.treeBillboardDistance = tile.appliedBillboards = range;
+                }
+                if (paceGrowth && grew) return true;
             }
+            return false;
+        }
+
+        // Temporary flight and ground profiles own their own vegetation.
+        // Retire that range a tile at a time after the landing grace period.
+        // Teardown and a forced switch to the permanent profile use Restore.
+        internal bool TryFinishTemporaryProfile()
+        {
+            if (tiles.Length > 1 && SetVegetation(float.PositiveInfinity,
+                float.PositiveInfinity, float.PositiveInfinity, true, releaseTile: true))
+            {
+                releasingVegetation = true;
+                return false;
+            }
+            Restore();
+            return true;
         }
 
         private void LimitVegetation(float trees, float details, float billboards)
@@ -482,7 +522,7 @@ namespace Aaris.MapReview
         internal bool NeedsRecovery(bool pressure, bool severe, bool flight, float severeScale = .65f,
             bool critical = false)
         {
-            if ((heavy && !pressure) || (criticalTerrain && !critical)) return true;
+            if (TerrainRecoveryPending || (heavy && !pressure) || (criticalTerrain && !critical)) return true;
             if (!severe && reducedMsaa && pipeline != null && pipeline.msaaSampleCount == 1) return true;
             float scale = ResolutionFor(severe, flight, severeScale);
             // A newer controller owns a mismatched target. Do not reserve
@@ -495,33 +535,56 @@ namespace Aaris.MapReview
 
         internal void SetPressureWithRecovery(bool value, bool allowRecovery, bool critical)
         {
-            if (heavy == value && criticalTerrain == critical) return;
+            if (releasingVegetation)
+            {
+                // Pressure returned halfway through a release. Reapply the
+                // original cap without recapturing partially restored ranges.
+                releasingVegetation = false;
+                TerrainRecoveryPending = true;
+                if (ownsTemporaryGround)
+                {
+                    groundRangePending = true;
+                    SetGroundRangeTier(GroundRangeTier);
+                }
+                else if (vegetationLimited) SetVegetation(HighTrees, HighDetails, float.PositiveInfinity, false);
+            }
+            if (heavy == value && criticalTerrain == critical && !TerrainRecoveryPending) return;
             if (!allowRecovery && ((heavy && !value) || (criticalTerrain && !critical))) return;
-            bool changeTreeLod = criticalTerrain != critical;
             bool changePasses = heavy != value;
             heavy = value;
             criticalTerrain = critical;
-            // Even a small display already at its resolution floor can shed
-            // distant terrain layers and patches. Keep the near surface and
-            // simulation data intact. Restore only on an admitted frame.
             float baseLimit = critical ? 48f : heavy ? 72f : normalBaseDistance;
             float errorFloor = critical ? 16f : heavy ? 12f : normalPixelError;
+            TerrainRecoveryPending = false;
+            // Tree LOD, the terrain basemap and patch density are native
+            // changes too. Reduce all tiles immediately under load. Admit
+            // only one tile's growth, including after interrupted recovery.
+            bool grew = false;
             for (int i = 0; i < tiles.Length; i++)
             {
                 ref Tile tile = ref tiles[i];
                 Terrain terrain = tile.terrain;
                 if (terrain == null) continue;
-                // The island's SpeedTrees use LODGroups. Billboard distance
-                // alone does not select their lower-poly meshes. Tighten
-                // only tree LODs during persistent overload, leaving the
-                // camera, buildings, character and collision shapes alone.
-                if (changeTreeLod && tile.treeLod > CriticalTreeLod &&
-                    Mathf.Approximately(terrain.treeLODBiasMultiplier, tile.appliedTreeLod))
-                    tile.appliedTreeLod = terrain.treeLODBiasMultiplier = critical ? CriticalTreeLod : tile.treeLod;
-                if (Mathf.Approximately(terrain.basemapDistance, tile.appliedBase))
-                    tile.appliedBase = terrain.basemapDistance = Mathf.Min(tile.baseDistance, baseLimit);
-                if (Mathf.Approximately(terrain.heightmapPixelError, tile.appliedError))
-                    tile.appliedError = terrain.heightmapPixelError = Mathf.Max(tile.pixelError, errorFloor);
+                float lod = critical ? Mathf.Min(tile.treeLod, CriticalTreeLod) : tile.treeLod;
+                float distance = Mathf.Min(tile.baseDistance, baseLimit);
+                float error = Mathf.Max(tile.pixelError, errorFloor);
+                bool setLod = lod != tile.appliedTreeLod &&
+                    Mathf.Approximately(terrain.treeLODBiasMultiplier, tile.appliedTreeLod);
+                bool setBase = distance != tile.appliedBase &&
+                    Mathf.Approximately(terrain.basemapDistance, tile.appliedBase);
+                bool setError = error != tile.appliedError &&
+                    Mathf.Approximately(terrain.heightmapPixelError, tile.appliedError);
+                bool growth = (setLod && lod > tile.appliedTreeLod) ||
+                    (setBase && distance > tile.appliedBase) || (setError && error < tile.appliedError);
+                if (growth && (!allowRecovery || grew))
+                {
+                    TerrainRecoveryPending = true;
+                    continue;
+                }
+                if (setLod) tile.appliedTreeLod = terrain.treeLODBiasMultiplier = lod;
+                if (setBase) tile.appliedBase = terrain.basemapDistance = distance;
+                if (setError) tile.appliedError = terrain.heightmapPixelError = error;
+                grew |= growth;
             }
             if (!changePasses) return;
             if (Mathf.Approximately(QualitySettings.lodBias, appliedLod))
@@ -603,19 +666,40 @@ namespace Aaris.MapReview
             if (resize) pipeline.renderScale = appliedScale = target;
         }
 
+        private static bool RestoreGeometry(ref Tile tile, Terrain t)
+        {
+            bool changed = false;
+            if (tile.appliedTreeLod < tile.treeLod &&
+                Mathf.Approximately(t.treeLODBiasMultiplier, tile.appliedTreeLod))
+            {
+                t.treeLODBiasMultiplier = tile.appliedTreeLod = tile.treeLod;
+                changed = true;
+            }
+            if (tile.appliedBase != tile.baseDistance && Mathf.Approximately(t.basemapDistance, tile.appliedBase))
+            {
+                t.basemapDistance = tile.appliedBase = tile.baseDistance;
+                changed = true;
+            }
+            if (tile.appliedError != tile.pixelError && Mathf.Approximately(t.heightmapPixelError, tile.appliedError))
+            {
+                t.heightmapPixelError = tile.appliedError = tile.pixelError;
+                changed = true;
+            }
+            return changed;
+        }
+
         internal void Restore()
         {
             SetResolutionPressure(false, false);
             if (Mathf.Approximately(QualitySettings.lodBias, appliedLod)) QualitySettings.lodBias = savedLod;
             if (pipeline != null && Mathf.Approximately(pipeline.shadowDistance, appliedShadows))
                 pipeline.shadowDistance = savedShadows;
-            foreach (Tile tile in tiles)
+            for (int i = 0; i < tiles.Length; ++i)
             {
+                ref Tile tile = ref tiles[i];
                 Terrain t = tile.terrain;
                 if (t == null) continue;
-                if (tile.appliedTreeLod < tile.treeLod &&
-                    Mathf.Approximately(t.treeLODBiasMultiplier, tile.appliedTreeLod))
-                    t.treeLODBiasMultiplier = tile.treeLod;
+                RestoreGeometry(ref tile, t);
                 if (tile.appliedTrees < tile.trees && Mathf.Approximately(t.treeDistance, tile.appliedTrees))
                     t.treeDistance = tile.trees;
                 if (tile.appliedDetails < tile.details && Mathf.Approximately(t.detailObjectDistance, tile.appliedDetails))
@@ -623,10 +707,6 @@ namespace Aaris.MapReview
                 if (tile.appliedBillboards < tile.billboards &&
                     Mathf.Approximately(t.treeBillboardDistance, tile.appliedBillboards))
                     t.treeBillboardDistance = tile.billboards;
-                if (Mathf.Approximately(t.basemapDistance, tile.appliedBase))
-                    t.basemapDistance = tile.baseDistance;
-                if (Mathf.Approximately(t.heightmapPixelError, tile.appliedError))
-                    t.heightmapPixelError = tile.pixelError;
             }
         }
     }

@@ -16,11 +16,13 @@ namespace Aaris.MapReview
 
         internal readonly Room[] rooms;
         internal readonly MeshCollider floor;
+        internal readonly uint weaponSeed;
         internal Vector3 ammo, medical, armor;
 
-        private AarisRoomLoot(MeshCollider collider, int count)
+        private AarisRoomLoot(MeshCollider collider, int count, uint seed)
         {
             floor = collider;
+            weaponSeed = seed ^ 0xBA5EBA11u;
             rooms = new Room[count];
         }
 
@@ -39,7 +41,7 @@ namespace Aaris.MapReview
 
             float rise = traversal.UpperRoomRise(out bool insideStairs);
             int perFloor = partition > 0f ? 2 : 1;
-            var plan = new AarisRoomLoot(collider, perFloor * (rise > 0f ? 2 : 1));
+            var plan = new AarisRoomLoot(collider, perFloor * (rise > 0f ? 2 : 1), seed);
             Vector3 right = traversal.transform.right, forward = traversal.transform.forward;
             for (int i = 0; i < plan.rooms.Length; i++)
             {
@@ -56,16 +58,32 @@ namespace Aaris.MapReview
                 }
                 if (maxX - minX < 3.4f || maxZ - minZ < 1.2f) return null;
 
-                // Two separated pairs. Randomise the long and short axes
-                // independently so a doorway never dictates the first weapon.
                 Vector3 basePoint = center + Vector3.up * (i >= perFloor ? rise : 0f);
-                bool reverse = AarisWeaponRandom.Next01(ref seed) < .5f;
-                float side = reverse ? -1f : 1f;
-                float span = Mathf.Min(1.6f, (maxX - minX - 3.4f) * .5f);
-                float x = (reverse ? maxX : minX) + side * span * AarisWeaponRandom.Next01(ref seed);
-                float other = (reverse ? minX : maxX) - side * span * AarisWeaponRandom.Next01(ref seed);
+                // Only the entry room needs two supply clusters. The other
+                // rooms can use the whole clear floor, including its centre.
+                float x, other;
                 float z = Mathf.Lerp(minZ, maxZ, AarisWeaponRandom.Next01(ref seed));
                 float z2 = Mathf.Lerp(minZ, maxZ, AarisWeaponRandom.Next01(ref seed));
+                float side = AarisWeaponRandom.Next01(ref seed) < .5f ? -1f : 1f;
+                if (i == 0)
+                {
+                    // Split the spare width randomly. Keep a 3.4 m gap for
+                    // ammo and medicine even when both rolls meet in the middle.
+                    float split = Mathf.Lerp(minX, maxX - 3.4f, AarisWeaponRandom.Next01(ref seed));
+                    float left = Mathf.Lerp(minX, split, AarisWeaponRandom.Next01(ref seed));
+                    float rightEdge = Mathf.Lerp(split + 3.4f, maxX, AarisWeaponRandom.Next01(ref seed));
+                    x = side > 0f ? left : rightEdge;
+                    other = side > 0f ? rightEdge : left;
+                }
+                else
+                {
+                    x = Mathf.Lerp(minX, maxX, AarisWeaponRandom.Next01(ref seed));
+                    other = Mathf.Lerp(minX, maxX, AarisWeaponRandom.Next01(ref seed));
+                    // A bounded fallback keeps 1.7 m of separation even in
+                    // the narrowest stair-side strip. No random retry loop.
+                    if ((x - other) * (x - other) + (z - z2) * (z - z2) < 1.7f * 1.7f)
+                        other = x < (minX + maxX) * .5f ? maxX : minX;
+                }
                 Vector3 gun = basePoint + right * x + forward * z;
                 Vector3 gloo = basePoint + right * other + forward * z2;
                 plan.rooms[i] = new Room { gun = gun, gloo = gloo };

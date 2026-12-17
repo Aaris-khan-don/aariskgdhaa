@@ -87,6 +87,7 @@ namespace Aaris.MapReview
         public AarisWeaponSpec Spec => state != null ? state.Spec : null;
         public AarisWeaponState State => state;
         public bool IsConsumed => consumed;
+        internal bool CanRetireForRoom => candidateIndex >= 0 && !reserved && !consumed;
         public bool TryReserve()
         {
             if (reserved || consumed || state == null) return false;
@@ -106,13 +107,23 @@ namespace Aaris.MapReview
         // Non-negative = baked match node; negative = a player-dropped gun.
         public int CandidateIndex => candidateIndex;
 
-        public bool Initialize(AarisWeaponState gunState, int index)
+        internal bool HasFloorModel => model != null;
+
+        // The landing fallback commits or rolls back before the next render.
+        // It needs a reservable pickup, but only the held FBX will ever draw.
+        internal bool BindNewPickup(AarisWeaponState gunState, int index)
         {
             if (gunState == null || gunState.Spec == null ||
                 !gunState.Spec.Valid) return false;
             state = gunState; // Immutable readonly snapshot, no mutable ammo alias.
             candidateIndex = index;
             reserved = consumed = false;
+            return true;
+        }
+
+        public bool Initialize(AarisWeaponState gunState, int index)
+        {
+            if (!BindNewPickup(gunState, index)) return false;
             GameObject prefab = AarisWeaponCatalog.ModelFor(state.Spec);
             if (prefab == null)
             {

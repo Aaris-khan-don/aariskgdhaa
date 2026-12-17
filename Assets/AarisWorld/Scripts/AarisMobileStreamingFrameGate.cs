@@ -84,6 +84,10 @@ namespace Aaris.MapReview
         internal static int MeasuredBudgetDueProgressAdmissions { get; private set; }
         internal static int MeasuredBudgetSpeculativeProgressAdmissions { get; private set; }
 
+        // Even a slow swipe changes the visible forest every frame. Hold
+        // quality increases without reserving the frame against due pickups.
+        internal static bool CameraTurning => timingFrame == Time.frameCount &&
+            (activity & FrameActivity.Turn) != 0;
         internal static FrameActivity PreviousFrameActivity => priorActivity;
         internal static int PreviousFrameWorkMask => priorWorkMask;
 

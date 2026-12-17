@@ -133,6 +133,7 @@ class AarisWeaponPickup {
     public int candidateIndex;
     public AarisWeaponState state;
     public Transform model = new Transform();
+    public bool HasFloorModel => model != null;
     public Renderer[] modelRenderers = { new Renderer() };
     public float nextBeaconVisibilityCheck;
     public Camera beaconObserver;
@@ -171,6 +172,11 @@ class IdlePool {
 
     static void Run() {
         var pool = NewPool();
+        var immediate = Pickup();
+        immediate.consumed = true;
+        immediate.model = null;
+        Require(!pool.TryRecycleConsumedVisual(immediate) && pool.idleLootVisuals.Count == 0,
+            "A one-frame landing reservation must never enter the visual pool");
         var live = Pickup();
         Require(pool.TryRecycleFarVisualAndroid(live, 0f) && !live.gameObject.activeSelf,
             "Ordinary far visual did not enter the bounded inactive pool");

@@ -32,7 +32,7 @@ static class AarisMobileStreamingFrameGate
     public static int RetiredAdditiveSceneCount;
     public static bool Constrained;
     public static bool IsConstrainedDevice() => Constrained;
-    public static bool Available = true, Claimed;
+    public static bool Available = true, Claimed, CameraTurning;
     public static bool ContinuationAvailable = true;
     public static bool UnusedAssetCleanupInProgress;
     public static int Requests, PeriodicSignals;
@@ -437,6 +437,65 @@ static class MobileDiagnosticsTests
             }
         }
 
+        private static void TestLandingAndForestRecovery()
+        {
+            var pipeline = new UniversalRenderPipelineAsset();
+            var tiles = new Terrain[4];
+            for (int i = 0; i < tiles.Length; ++i)
+                tiles[i] = new Terrain { treeDistance = 850f, detailObjectDistance = 145f,
+                    treeBillboardDistance = 175f, basemapDistance = 500f, heightmapPixelError = 3f };
+            var budget = new AarisMobileWorldBudget(pipeline, tiles, true);
+            budget.SetPressureWithRecovery(true, true, true);
+            budget.SetResolutionPressure(false, true);
+            for (int i = 0; i < 4; ++i)
+            {
+                budget.SetPressureWithRecovery(true, true, false);
+                Require(budget.TerrainRecoveryPending == (i < 3), "Lost pending terrain level");
+                budget.SetPressureWithRecovery(true, false, false);
+                for (int j = 0; j < 4; ++j)
+                    Require(j <= i ? tiles[j].treeLODBiasMultiplier == 1f && tiles[j].basemapDistance == 72f :
+                        tiles[j].treeLODBiasMultiplier == .75f && tiles[j].basemapDistance == 48f,
+                        "Tree mesh detail returned in a burst or on a denied frame");
+            }
+            Require(!budget.TryFinishTemporaryProfile() && tiles[0].treeDistance == 850f &&
+                tiles[1].treeDistance == 280f, "Landing released all tiles together");
+            budget.SetPressureWithRecovery(true, false, true);
+            foreach (var tile in tiles)
+                Require(tile.treeDistance == 280f && tile.treeLODBiasMultiplier == .75f, "Interrupted landing relief");
+            tiles[2].detailObjectDistance = 7f;
+            for (int i = 0; i < 4; ++i)
+            {
+                Require(!budget.TryFinishTemporaryProfile() && pipeline.renderScale == .8f,
+                    "Render target grew with the forest");
+                for (int j = 0; j < 4; ++j)
+                    Require(tiles[j].treeDistance == (j <= i ? 850f : 280f) &&
+                        tiles[j].basemapDistance == (j <= i ? 500f : 48f) &&
+                        tiles[j].heightmapPixelError == (j <= i ? 3f : 16f) &&
+                        tiles[j].treeLODBiasMultiplier == (j <= i ? 1f : .75f), "Preview grew more than one tile");
+            }
+            Require(budget.TryFinishTemporaryProfile() && pipeline.renderScale == 1f &&
+                tiles[2].detailObjectDistance == 7f, "Lost the target or an external detail owner");
+            var ground = new AarisMobileWorldBudget(pipeline, tiles);
+            ground.SetGroundRangeTier(2);
+            ground.SetGroundRangeTier(1, true);
+            Require(tiles[0].treeDistance == 360f && tiles[1].treeDistance == 240f, "Temporary range burst");
+            ground.SetGroundRangeTier(2, true);
+            Require(tiles[0].treeDistance == 240f, "Range did not contract on renewed pressure");
+            ground.SetGroundRangeTier(0);
+            foreach (var tile in tiles) Require(tile.treeDistance == 510f, "Scope growth was delayed");
+            ground.Restore();
+
+            var f = new WorldFrameFixture(true);
+            f.temporaryWorldBudget.SetResolutionPressure(false, true);
+            AarisMobileStreamingFrameGate.CameraTurning = true;
+            for (int frame = 1; frame <= 45; frame++) f.Tick(frame);
+            Require(f.temporaryWorldBudget != null && f.androidPipeline.renderScale == .8f,
+                "Slow swipe resized the world target");
+            AarisMobileStreamingFrameGate.CameraTurning = false;
+            f.Tick(46);
+            Require(f.temporaryWorldBudget == null, "Stopped camera did not release temporary quality");
+        }
+
         private static void TestTreeDetail()
         {
             var pipeline = new UniversalRenderPipelineAsset();
@@ -772,6 +831,7 @@ static class MobileDiagnosticsTests
         {
             TestTerrainProfile();
             TestTreeDetail();
+            TestLandingAndForestRecovery();
             TestDeferredTiers();
             TestSparseGroundAdmission();
             TestTemporaryGroundBudget();

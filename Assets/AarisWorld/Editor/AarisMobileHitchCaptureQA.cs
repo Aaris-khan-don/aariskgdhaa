@@ -77,11 +77,13 @@ namespace Aaris.MapReview.Editor
                 report.csv = path; report.csvRows = lines.Length - 1;
                 Require(report.csvRows == report.retainedLongCaptureIntervals, "CSV_DROPPED_HITCH_SAMPLES");
                 Require(lines[0].Contains("cpu_main_latest_ms") && lines[0].Contains("activity_mask"), "MISSING_TIMING_OR_EVENT_ATTRIBUTION");
-                Require(lines[0].EndsWith(",peak_work,peak_work_ms", StringComparison.Ordinal) &&
-                    lines[1].EndsWith(",,", StringComparison.Ordinal) &&
-                    lines[2].EndsWith(",LeafPool,8.125", StringComparison.Ordinal), "INVALID_WORK_TIMING_EXPORT");
+                Require(lines[0].EndsWith(",peak_work,peak_work_ms,player_x,player_y,player_z,camera_yaw,drop_phase,terrain_side_hit", StringComparison.Ordinal) &&
+                    lines[1].EndsWith(",,,,,,,,", StringComparison.Ordinal) &&
+                    lines[2].EndsWith(",LeafPool,8.125,-513.500,15.375,-136.750,359,Gliding,0", StringComparison.Ordinal) &&
+                    lines[3].EndsWith(",-513.500,15.375,-136.750,359,Landed,1", StringComparison.Ordinal),
+                    "INVALID_WORK_TIMING_OR_CAMERA_EXPORT");
                 for (int i = 1; i < lines.Length; i++)
-                    Require(lines[i].Split(',').Length == 12, "INVALID_CAPTURE_COLUMN_COUNT");
+                    Require(lines[i].Split(',').Length == 18, "INVALID_CAPTURE_COLUMN_COUNT");
                 Finish(true, "COMPLETE_20MS_INTERVAL_CAPTURE");
             }
             catch (Exception ex) { Finish(false, ex.GetBaseException().ToString()); }
@@ -157,8 +159,20 @@ namespace Aaris.MapReview.Editor
             duration.SetValue(firstRow, 0f);
             duration.SetValue(secondRow, 8.125f);
             work.SetValue(secondRow, Enum.Parse(work.FieldType, "LeafPool"));
+            FieldInfo viewField = firstRow.GetType().GetField("view", Hidden);
+            object view = viewField.GetValue(secondRow);
+            var viewType = view.GetType();
+            viewType.GetField("position", Hidden).SetValue(view, new Vector3(-513.5f, 15.375f, -136.75f));
+            viewType.GetField("heading", Hidden).SetValue(view, (short)359);
+            viewType.GetField("phase", Hidden).SetValue(view, (byte)((int)AarisOfflineDrop.DropPhase.Gliding + 1));
+            viewField.SetValue(secondRow, view);
+            object thirdRow = samples.GetValue(2);
+            viewType.GetField("phase", Hidden).SetValue(view, (byte)((int)AarisOfflineDrop.DropPhase.Landed + 1));
+            viewType.GetField("terrainSide", Hidden).SetValue(view, true);
+            viewField.SetValue(thirdRow, view);
             samples.SetValue(firstRow, 0);
             samples.SetValue(secondRow, 1);
+            samples.SetValue(thirdRow, 2);
             MethodInfo gcReader = typeof(AarisMobilePerfOverlay).GetMethod("ReadGcAllocatedBytes", BindingFlags.Static | BindingFlags.NonPublic);
             long unavailable = (long)gcReader.Invoke(null, new object[] { default(Unity.Profiling.ProfilerRecorder) });
             report.unsupportedGcCounterReportedUnavailable = unavailable == -1;
