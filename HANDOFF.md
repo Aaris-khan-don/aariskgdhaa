@@ -1,3 +1,7 @@
+## 17 December 2026 | Walking performance review in progress
+
+Baseline main dd9b5d0a8ef7db32e732620b4f8ecc1a6aca74d3. Unity 6000.3.26f1 loaded TerrainDemoScene with four terrain tiles. A seeded ground route covered 179.9 m over 2,400 simulation steps with 100 rivals. The first Android source tests identified lost background pacing on recurrent missed frames outside the constrained startup profile. The candidate passes the 30, 45 and 60 FPS replay and all 100 dormant actors receive turns within 27 contended frames. Rendering comparisons and validation are in progress. The Linux CPU renderer cannot establish on-device FPS. No APK build requested or started.
+
 ## 17 December 2026 | Hero stance and ground contact
 
 [PR #296](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/296) merged into main at dd9b5d0a8ef7db32e732620b4f8ecc1a6aca74d3. The reviewed head was e228d4e27ee4e7c1d1e067d845d021bd82f4960b on 993fb73a446d7b81e79a96f3736ec837a9acd84b. The merged Git tree matches the tested tree b6740b8da8e141eefd07751cd32c611c82fffbfb. Verified the selected Codespace fast-forwarded to main with a clean detached checkout. The canonical SSH alias was unavailable, so the fetch and verification used the public canonical HTTPS URL without changing the configured remote or any credentials. Its five changed files are byte-identical to the Editor test copy.
