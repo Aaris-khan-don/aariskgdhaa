@@ -124,11 +124,17 @@ namespace Aaris.MapReview.Editor
                     (medical - receipt.Medical).sqrMagnitude < .0001f,
                     "RUNTIME_PACK_DID_NOT_USE_FINAL_PLACED_ENTRY_TRANSFORM_" + receipt.Origin);
                 int[] slots = { home.FirstIndex, home.SecondIndex, home.ThirdIndex };
-                Vector3[] positions = { primary, ammo, medical };
+                // The receipt is still the immutable doorway anchor. Recompute
+                // the expected room coordinates independently of registration.
+                object layout = MakeRoomPlan(traversal, receipt.Origin, (uint)Read(world, "matchSeed"));
+                var rooms = (Array)Read(layout, "rooms");
+                Vector3[] positions = { (Vector3)Read(rooms.GetValue(0), "gun"),
+                    (Vector3)Read(layout, "ammo"), (Vector3)Read(layout, "medical") };
                 for (int n = 0; n < slots.Length; n++)
                 {
                     object candidate = candidates.GetValue(slots[n]);
-                    Require(candidate != null && (string)Read(candidate, "origin") == receipt.Origin &&
+                    Require(candidate != null && (MeshCollider)Read(candidate, "roomFloor") == placed.GetComponent<MeshCollider>() &&
+                        (string)Read(candidate, "origin") == receipt.Origin &&
                         (string)Read(candidate, "kind") == "indoor" &&
                         (new Vector3((float)Read(candidate, "x"), (float)Read(candidate, "y"),
                             (float)Read(candidate, "z")) - positions[n]).sqrMagnitude < .0001f,
@@ -147,6 +153,7 @@ namespace Aaris.MapReview.Editor
             }
             finally { Object.Destroy(unrelated); }
             report.runtimeCompoundPacks = receipts;
+            VerifyRegisteredRooms(world, tactical);
         }
 
         private static AarisCompoundLootPlan.Home SelectActualRuntimeHome()

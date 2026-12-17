@@ -46,7 +46,8 @@ class VehicleSessionSuspension(unittest.TestCase):
         self.assertIn("!match.IsFinished", warmup)
         for boundary in ("AarisLootDocument.LoadForAndroidAsync()",
                          "AarisWeaponCatalog.LoadForMatchAsync()",
-                         "AppendNativeTreeCoverBatched(allCandidates, true)"):
+                         "AppendNativeTreeCoverBatched(allCandidates, true)",
+                         "PrepareRoomLayouts(true)"):
             self.assertIn("yield return " + boundary + ";\n"
                           "            if (!CanPrepareAndroidLoot()) yield break;", warmup)
         pickup = loot.split("public void RequestPickup()", 1)[1].split(

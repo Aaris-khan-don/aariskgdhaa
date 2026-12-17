@@ -11,6 +11,7 @@ namespace Aaris.MapReview
         public string kind, origin;
         public float x, y, z;
         public int slot;
+        [NonSerialized] internal MeshCollider roomFloor;
     }
 
     [Serializable]
@@ -196,7 +197,11 @@ namespace Aaris.MapReview
         private AarisWeaponSpec[] choices;
         public AarisCompoundLootPlan CompoundPlan { get; private set; }
         public bool CompoundPlanUnavailable { get; private set; }
-        private int authoredCandidateCount;
+        private int authoredCandidateCount, nextRoomIndex, additionalRoomCount;
+        private readonly Dictionary<string, AarisRoomLoot> roomPlans =
+            new Dictionary<string, AarisRoomLoot>(112, StringComparer.Ordinal);
+        internal AarisRoomLoot RoomsFor(string origin) =>
+            roomPlans.TryGetValue(origin, out var result) ? result : null;
         private AarisSettlementExpansion runtimeCompoundSource;
         public int RuntimeCompoundCapacity => AarisCompoundLootPlan.MaximumRuntimeHomes;
         public int RuntimeCompoundCount => CompoundPlan != null ? CompoundPlan.RuntimeHomeCount : 0;
@@ -548,6 +553,8 @@ namespace Aaris.MapReview
             StartCoroutine(CompleteAndroidInitialization(allCandidates));
 #else
             AppendNativeTreeCover(allCandidates);
+            var rooms = PrepareRoomLayouts(false);
+            while (rooms.MoveNext()) { }
             CompleteInitialization(allCandidates);
 #endif
         }
@@ -560,14 +567,72 @@ namespace Aaris.MapReview
             // publish half-populated candidates or cell indexes to Update.
             yield return AppendNativeTreeCoverBatched(allCandidates, true);
             if (!CanPrepareAndroidLoot()) yield break;
+            yield return PrepareRoomLayouts(true);
+            if (!CanPrepareAndroidLoot()) yield break;
             CompleteInitialization(allCandidates);
         }
 #endif
 
+        private IEnumerator PrepareRoomLayouts(bool timeSlice)
+        {
+            // Persistent colliders are available before any district visuals.
+            // Snapshot once, then spread layout math over aircraft frames.
+            const string prefix = "__AarisPersistentCover_";
+            var routes = FindObjectsByType<AarisArchitecturalTraversal>(FindObjectsSortMode.None);
+            if (timeSlice) yield return null;
+            for (int i = 0; i < routes.Length; i++)
+            {
+                if (timeSlice && i > 0 && i % 8 == 0) yield return null;
+                var route = routes[i];
+                if (route == null || route.gameObject.scene != gameObject.scene) continue;
+                string key = route.name;
+                if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                string origin = key.Substring(prefix.Length);
+                var layout = AarisRoomLoot.Create(route, origin, matchSeed);
+                if (layout == null || roomPlans.ContainsKey(origin)) continue;
+                roomPlans.Add(origin, layout);
+                additionalRoomCount += layout.rooms.Length - 1;
+            }
+        }
+
+        private void ApplyRoomPlan(AarisCompoundLootPlan.Home home, AarisRoomLoot layout)
+        {
+            if (layout == null || home.SecondIndex < 0 || home.ThirdIndex < 0) return;
+            // Copy the three shared JSON anchors into this match. Keep home
+            // identity, premium classification and minimap/rally centres fixed.
+            SetRoomCandidate(home.FirstIndex, 0, layout.rooms[0].gun);
+            SetRoomCandidate(home.SecondIndex, 1, layout.ammo);
+            SetRoomCandidate(home.ThirdIndex, 2, layout.medical);
+            layout.rooms[0].gunIndex = home.FirstIndex;
+            uint seed = matchSeed ^ unchecked((uint)(home.FirstIndex + 1) * 2654435761u);
+            AarisWeaponSpec previous = choices[home.FirstIndex];
+            for (int i = 1; i < layout.rooms.Length; i++)
+            {
+                int slot = nextRoomIndex++;
+                SetRoomCandidate(slot, i + 2, layout.rooms[i].gun);
+                layout.rooms[i].gunIndex = slot;
+                // Mix close-range and rifle options inside larger homes.
+                var gun = AarisCompoundLootPlan.SelectPrimary(default, ref seed);
+                if (gun != null && gun == previous)
+                    gun = AarisWeaponCatalog.Get(gun.id == "SMG" ? "AssaultRifle" : "SMG") ?? gun;
+                choices[slot] = previous = gun;
+            }
+
+            void SetRoomCandidate(int index, int slot, Vector3 point)
+            {
+                if (index < authoredCandidateCount) candidates[index] = new AarisLootCandidate();
+                FillRuntimeCandidate(candidates[index], home.Origin, slot, point);
+                candidates[index].roomFloor = layout.floor;
+            }
+        }
+
         private void CompleteInitialization(List<AarisLootCandidate> allCandidates)
         {
             authoredCandidateCount = allCandidates.Count;
-            candidates = new AarisLootCandidate[authoredCandidateCount +
+            nextRoomIndex = authoredCandidateCount + AarisCompoundLootPlan.MaximumRuntimeHomes * 3;
+            int extraRooms = additionalRoomCount +
+                AarisCompoundLootPlan.MaximumRuntimeHomes * (AarisRoomLoot.MaxRooms - 1);
+            candidates = new AarisLootCandidate[authoredCandidateCount + extraRooms +
                 AarisCompoundLootPlan.MaximumRuntimeHomes * 3];
             allCandidates.CopyTo(candidates, 0);
             // Reserve the small mutable tail once. No resize or new candidate
@@ -635,6 +700,11 @@ namespace Aaris.MapReview
             }
             CompoundPlan = new AarisCompoundLootPlan(candidates);
             CompoundPlan.ApplyWeapons(choices, ref rng);
+            for (int i = 0; i < CompoundPlan.AuthoredHomeCount; i++)
+            {
+                var home = CompoundPlan.GetHome(i);
+                ApplyRoomPlan(home, RoomsFor(home.Origin));
+            }
             selected = 0;
             for (int i = 0; i < choices.Length; i++) if (choices[i] != null) selected++;
             IndexPlannedCandidates();
@@ -659,16 +729,20 @@ namespace Aaris.MapReview
             candidateCells.Clear();
             for (int i = 0; i < candidates.Length; i++)
             {
-                if (choices[i] == null) continue;
-                var c = candidates[i];
-                long key = CandidateCellKey(CandidateCell(c.x), CandidateCell(c.z));
-                if (!candidateCells.TryGetValue(key, out List<int> cell))
-                {
-                    cell = new List<int>(8);
-                    candidateCells.Add(key, cell);
-                }
-                cell.Add(i);
+                if (choices[i] != null) IndexWeapon(i);
             }
+        }
+
+        private void IndexWeapon(int i)
+        {
+            var c = candidates[i];
+            long key = CandidateCellKey(CandidateCell(c.x), CandidateCell(c.z));
+            if (!candidateCells.TryGetValue(key, out List<int> cell))
+            {
+                cell = new List<int>(8);
+                candidateCells.Add(key, cell);
+            }
+            cell.Add(i);
         }
 
         internal bool TryRegisterRuntimeCompound(AarisSettlementExpansion source, int receiptIndex)
@@ -684,20 +758,24 @@ namespace Aaris.MapReview
             if (first < 0 || first + 2 >= candidates.Length) return false;
             AarisWeaponSpec primary = AarisCompoundLootPlan.SelectPrimary(default, ref rng);
             if (primary == null || !CompoundPlan.TryAppendRuntimeHome(receipt,
-                first, first + 1, first + 2, out _)) return false;
+                first, first + 1, first + 2, out int homeIndex)) return false;
             FillRuntimeCandidate(candidates[first], receipt.Origin, 0, receipt.Primary);
             FillRuntimeCandidate(candidates[first + 1], receipt.Origin, 1, receipt.Ammo);
             FillRuntimeCandidate(candidates[first + 2], receipt.Origin, 2, receipt.Medical);
             choices[first] = primary;
-            // Only this newly ready primary enters the weapon grid. Pending,
-            // skipped or rejected house positions were never indexed at all.
-            long key = CandidateCellKey(CandidateCell(receipt.Primary.x), CandidateCell(receipt.Primary.z));
-            if (!candidateCells.TryGetValue(key, out List<int> cell))
+            Transform placed = source.transform.Find(receipt.Origin);
+            if (placed != null && placed.TryGetComponent(out AarisArchitecturalTraversal traversal))
             {
-                cell = new List<int>(8);
-                candidateCells.Add(key, cell);
+                var layout = AarisRoomLoot.Create(traversal, receipt.Origin, matchSeed);
+                if (layout != null)
+                {
+                    roomPlans[receipt.Origin] = layout;
+                    ApplyRoomPlan(CompoundPlan.GetHome(homeIndex), layout);
+                    for (int i = 1; i < layout.rooms.Length; i++)
+                        IndexWeapon(layout.rooms[i].gunIndex);
+                }
             }
-            cell.Add(first);
+            IndexWeapon(first);
             nearbyCandidateCellsCached = false;
             nextRefresh = 0f;
             if (player != null && player.TryGetComponent<AarisOfflineTacticalHUD>(out var tactical))
@@ -967,6 +1045,9 @@ namespace Aaris.MapReview
                     continue;
                 float difference = Mathf.Abs(candidate.point.y - expectedGround);
                 if (difference >= closestHeight) continue;
+                // Wait for the real house collider. Terrain, a player or a
+                // staircase near this point cannot impersonate the room slab.
+                if (c.roomFloor != null && (candidate.collider != c.roomFloor || difference > .10f)) continue;
                 floor = candidate;
                 closestHeight = difference;
                 foundFloor = true;
@@ -982,6 +1063,7 @@ namespace Aaris.MapReview
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                     return false;
                 if (roof.collider is TerrainCollider) return false;
+                if (c.roomFloor != null && roof.collider != c.roomFloor) return false;
                 if (roof.distance < 1.05f) return false; // unusably low roof
             }
             else if (!(floor.collider is TerrainCollider))
@@ -1005,7 +1087,20 @@ namespace Aaris.MapReview
             }
 
             Vector3 center = floor.point + Vector3.up * 0.43f;
-            if (Physics.CheckCapsule(center + Vector3.down * .05f,
+            if (c.roomFloor != null && player != null)
+            {
+                // A player can land on a room slot before its turn to stream.
+                // Exclude only that player's body, as for dropped supplies.
+                // A saturated buffer cannot prove that the space is clear.
+                int count = Physics.OverlapCapsuleNonAlloc(center + Vector3.down * .05f,
+                    center + Vector3.up * .25f, .19f, dropBlockers,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                if (count >= dropBlockers.Length) return false;
+                for (int i = 0; i < count; i++)
+                    if (dropBlockers[i] != null && !dropBlockers[i].transform.IsChildOf(player))
+                        return false;
+            }
+            else if (Physics.CheckCapsule(center + Vector3.down * .05f,
                 center + Vector3.up * .25f, .19f,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return false; // no inside-wall or furniture placement
@@ -1026,6 +1121,9 @@ namespace Aaris.MapReview
             out Vector3 spot, out Vector3 normal)
         {
             if (TryResolve(candidate, terrains, out spot, out normal)) return true;
+            // Room loot retains its exact spot when blocked temporarily.
+            // Never relocate an upstairs weapon to a courtyard or another room.
+            if (candidate.roomFloor != null) return false;
             bool relocateIndoor = candidate.kind == "indoor";
 
             uint hash = matchSeed ^ (unchecked((uint)(index + 1)) * 2654435761u);

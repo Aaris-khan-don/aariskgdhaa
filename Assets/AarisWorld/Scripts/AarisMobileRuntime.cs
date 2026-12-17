@@ -1264,24 +1264,29 @@ namespace Aaris.MapReview
             if (!allowRecovery) worldPressure.DeferRecovery();
             scopedVegetationTier = desired;
             vegetationRecoveryPending = false;
-            // Retain a denied recovery so the next frame retries, but never
-            // delay contraction when the scope closes or pressure increases.
-            if (allowRecovery)
-            {
-                appliedHighView = highView;
-                appliedBusyView = busy;
-                appliedCriticalView = critical;
-            }
+            // Remember contractions even if another range could not grow.
+            // Otherwise a second overload midway through a recovery can
+            // leave all four tiles permanently shortened when it clears.
+            // Pending growth is tracked per target below.
+            appliedHighView = highView;
+            appliedBusyView = busy;
+            appliedCriticalView = critical;
+            // A single recovery used to expand all four terrain tiles at
+            // once on descent and after pressure cleared in a dense forest.
+            // Give one tile the growth slot. Shrinks still apply to every tile,
+            // and a skipped or externally controlled tile cannot block the rest.
+            bool grewTile = false;
             for (int i = 0; i < mobileFoliageTiles.Length; i++)
             {
                 Terrain tile = mobileFoliageTiles[i];
                 if (tile == null) continue;
+                bool allowGrowth = allowRecovery && !grewTile;
                 float trees = ScopedVegetationDistance(AarisMobileWorldBudget.WideTrees, originalTreeDistances[i], desired);
                 // Preserve the narrow view's visibility. Only trim the wide
                 // view, leaving collision data and baked trees untouched.
                 if (desired == 0 && (busy || highView))
                     trees = Mathf.Min(trees, busy ? AarisMobileWorldBudget.BusyTrees : AarisMobileWorldBudget.HighTrees);
-                if (!allowRecovery)
+                if (!allowGrowth)
                 {
                     vegetationRecoveryPending |= trees > appliedTreeDistances[i];
                     trees = Mathf.Min(trees, appliedTreeDistances[i]);
@@ -1289,6 +1294,7 @@ namespace Aaris.MapReview
                 if (!Mathf.Approximately(trees, appliedTreeDistances[i]) &&
                     Mathf.Approximately(tile.treeDistance, appliedTreeDistances[i]))
                 {
+                    grewTile |= trees > appliedTreeDistances[i];
                     tile.treeDistance = trees;
                     appliedTreeDistances[i] = trees;
                 }
@@ -1296,7 +1302,7 @@ namespace Aaris.MapReview
                 // wind, native colliders and the existing scoped view.
                 float billboards = Mathf.Min(originalBillboardDistances[i],
                     desired == 0 && (busy || highView) ? (critical ? 40f : 55f) : 85f);
-                if (!allowRecovery)
+                if (!allowGrowth)
                 {
                     vegetationRecoveryPending |= billboards > appliedBillboardDistances[i];
                     billboards = Mathf.Min(billboards, appliedBillboardDistances[i]);
@@ -1304,6 +1310,7 @@ namespace Aaris.MapReview
                 if (!Mathf.Approximately(billboards, appliedBillboardDistances[i]) &&
                     Mathf.Approximately(tile.treeBillboardDistance, appliedBillboardDistances[i]))
                 {
+                    grewTile |= billboards > appliedBillboardDistances[i];
                     tile.treeBillboardDistance = billboards;
                     appliedBillboardDistances[i] = billboards;
                 }
@@ -1311,7 +1318,7 @@ namespace Aaris.MapReview
                 if (desired == 0 && (busy || highView))
                     details = Mathf.Min(details, highView ? AarisMobileWorldBudget.HighDetails :
                         critical ? 20f : AarisMobileWorldBudget.BusyDetails);
-                if (!allowRecovery)
+                if (!allowGrowth)
                 {
                     vegetationRecoveryPending |= details > appliedDetailDistances[i];
                     details = Mathf.Min(details, appliedDetailDistances[i]);
@@ -1319,6 +1326,7 @@ namespace Aaris.MapReview
                 if (!Mathf.Approximately(details, appliedDetailDistances[i]) &&
                     Mathf.Approximately(tile.detailObjectDistance, appliedDetailDistances[i]))
                 {
+                    grewTile |= details > appliedDetailDistances[i];
                     tile.detailObjectDistance = details;
                     appliedDetailDistances[i] = details;
                 }

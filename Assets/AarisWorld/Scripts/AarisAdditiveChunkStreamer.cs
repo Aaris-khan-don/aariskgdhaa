@@ -451,11 +451,14 @@ namespace Aaris.MapReview
                 ? spatialIndex.Query(current.x, current.z, exitMargin) : -1;
             int count = nearby >= 0 ? nearby : chunks.Length;
 #if UNITY_ANDROID && !UNITY_EDITOR && UNITY_6000_0_OR_NEWER
-            // XZ alone would classify every building under the plane as urgent.
-            // Suppress only new candidates. Completion, staging and retirement
-            // of already-owned scenes continue through their normal fences.
+            // Crossing a district in the plane never predicts a stop, even
+            // on a fast phone. After ejection healthy devices can load ahead.
+            // Keep the high-altitude hold under pressure until the 200 m
+            // approach. Existing scenes still finish and retire normally.
             if (offlineDrop != null && offlineDrop.ShouldDeferDistrictDetail &&
-                AarisMobileStreamingFrameGate.IsConstrainedDevice())
+                (offlineDrop.IsRidingAircraft || constrainedDevice || memoryPressure ||
+                 AarisMobileStreamingFrameGate.DistrictPrefetchHeld ||
+                 AarisAndroidThermalGovernor.ModerateThermalPressure))
                 count = 0;
 #endif
             for (int ordinal = 0; ordinal < count; ordinal++)

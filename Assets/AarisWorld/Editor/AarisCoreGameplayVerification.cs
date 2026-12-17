@@ -156,6 +156,12 @@ namespace Aaris.MapReview.Editor
         {
             var motor = typeof(AarisThirdPersonPlayer);
             var step = motor.GetField("inwardCameraStep", Private);
+            var retreat = motor.GetField("treeStep", Private);
+            var previousArm = motor.GetField("priorViewArm", Private);
+            var recovery = motor.GetField("treeRecoveryUntil", Private);
+            object savedRetreat = retreat.GetValue(player);
+            object savedArm = previousArm.GetValue(player);
+            object savedRecovery = recovery.GetValue(player);
             var until = motor.GetField("centeredUntil", Private);
             var spring = motor.GetField("cameraVelocity", Private);
             var clearance = (Func<Vector3, Vector3, Vector3, float, Vector3>)motor.GetMethod("CameraClearanceStep", Private)
@@ -218,6 +224,14 @@ namespace Aaris.MapReview.Editor
                 step.SetValue(player, shortStep);
                 Check(Vector3.Distance(resolve(pivot, returning), returning + shortStep) < .002f,
                     "A sub-metre graze during shoulder recovery still takes a clear inward step");
+                step.SetValue(player, Vector3.zero);
+                previousArm.SetValue(player, shifted - pivot);
+                retreat.SetValue(player, 14f / 60f);
+                Vector3 pulled = resolve(pivot, target);
+                Check(Vector3.Distance(pulled, Vector3.MoveTowards(shifted, pivot, 14f / 60f)) < .002f &&
+                    !Physics.SphereCast(pivot, .18f, (pulled - pivot).normalized, out _,
+                        Vector3.Distance(pivot, pulled) + .08f, Physics.DefaultRaycastLayers,
+                        QueryTriggerInteraction.Ignore), "Turning into a tree retracts along the clear previous arm");
                 step.SetValue(player, inward);
                 blocker.transform.SetPositionAndRotation(pivot + (shifted - pivot) * .75f,
                     Quaternion.LookRotation(arm));
@@ -228,6 +242,9 @@ namespace Aaris.MapReview.Editor
             finally
             {
                 step.SetValue(player, savedStep);
+                retreat.SetValue(player, savedRetreat);
+                previousArm.SetValue(player, savedArm);
+                recovery.SetValue(player, savedRecovery);
                 spring.SetValue(player, savedSpring);
                 until.SetValue(player, savedUntil);
             }

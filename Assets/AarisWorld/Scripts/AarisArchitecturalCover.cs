@@ -123,6 +123,44 @@ namespace Aaris.MapReview
             return null;
         }
 
+        // Read the baked home solids even when the nearby-collider streamer
+        // has temporarily disabled this house. No world queries or mesh reads.
+        internal bool TryGetRoomFloor(out Vector3 center, out float width, out float depth, out float partition)
+        {
+            center = default;
+            width = depth = partition = 0f;
+            if (!ValidCount(shapes)) return false;
+            BoxShape slab = shapes[0];
+            Transform root = transform;
+            Vector3 scale = root.lossyScale;
+            width = slab.size.x * scale.x;
+            depth = slab.size.z * scale.z;
+            if (!(width >= 5.5f && depth >= 7.6f && Mathf.Abs(slab.size.y * scale.y - .7f) < .02f))
+                return false;
+            center = root.TransformPoint(slab.center + Vector3.up * (slab.size.y * .5f));
+            for (int i = 1; i < shapes.Length; i++)
+            {
+                BoxShape wall = shapes[i];
+                // The breached masonry house has an uncovered strip down
+                // one side. Limit the footprint to its actual ceiling slab.
+                if (wall.size.z >= slab.size.z && wall.size.x < slab.size.x &&
+                    wall.size.x >= slab.size.x * .7f && wall.size.y * scale.y < .25f &&
+                    Mathf.Abs((wall.center.y - slab.center.y) * scale.y - 3.47f) < .04f)
+                {
+                    center += root.right * ((wall.center.x - slab.center.x) * scale.x);
+                    width = wall.size.x * scale.x;
+                }
+                float z = (wall.center.z - slab.center.z) * scale.z;
+                if (Mathf.Abs(z - depth * .12f) < .02f && wall.size.y * scale.y > 2.9f &&
+                    wall.size.x * scale.x > 1f && wall.size.z * scale.z < .35f)
+                {
+                    partition = z;
+                    break;
+                }
+            }
+            return true;
+        }
+
         public int ShapeCount => shapes != null ? shapes.Length : 0;
         internal bool HasPreparedShapes => prepared != null && prepared.Length > 0;
 

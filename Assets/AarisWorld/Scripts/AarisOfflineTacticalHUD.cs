@@ -55,7 +55,9 @@ namespace Aaris.MapReview
         private readonly List<MedicalSite> medicalSites = new List<MedicalSite>(80);
         private const int RuntimeMedicalCapacity = AarisCompoundLootPlan.MaximumRuntimeHomes * 2;
         private readonly MedicalSite[] runtimeMedicalSites = CreateRuntimeMedicalSlots();
-        private int runtimeMedicalSlotsUsed;
+        private readonly MedicalSite[] runtimeGlooSites =
+            CreateRuntimeMedicalSlots(AarisCompoundLootPlan.MaximumRuntimeHomes * AarisRoomLoot.MaxRooms);
+        private int runtimeMedicalSlotsUsed, runtimeGlooSlotsUsed;
         public int RuntimeMedicalCompoundCount => runtimeMedicalSlotsUsed / 2;
         private readonly List<MedicalSite> activeMedicalSites = new List<MedicalSite>(MaxMedicalVisuals);
         private bool medicalSitesLoaded, medicalCandidatesCached;
@@ -675,6 +677,7 @@ namespace Aaris.MapReview
 #endif
                 AarisCompoundLootPlan.Home home = plan.GetHome(i);
                 int firstSite = medicalSites.Count;
+                AarisRoomLoot layout = compoundLootWorld.RoomsFor(home.Origin);
                 if (home.IsRuntime)
                 {
                     if (!AppendRuntimeCompoundSupplies(home)) return false;
@@ -682,17 +685,30 @@ namespace Aaris.MapReview
                 else
                 {
                     if (home.SecondIndex >= 0)
-                        medicalSites.Add(new MedicalSite { position = home.Center,
+                        medicalSites.Add(new MedicalSite { position = layout?.ammo ?? home.Center,
                             kind = AarisSupplyKind.Ammo, compoundCandidate = home.SecondIndex,
                             rounds = home.IsPremium ? 48 : 30 });
                     if (home.ThirdIndex >= 0)
-                        medicalSites.Add(new MedicalSite { position = home.Center,
+                        medicalSites.Add(new MedicalSite { position = layout?.medical ?? home.Center,
                             kind = AarisSupplyKind.Medkit, compoundCandidate = home.ThirdIndex });
                     if (home.IsPremium)
-                        medicalSites.Add(new MedicalSite { position = home.Center,
+                        medicalSites.Add(new MedicalSite { position = layout?.armor ?? home.Center,
                             kind = (i & 1) == 0 ? AarisSupplyKind.VestKit : AarisSupplyKind.Helmet,
                             compoundCandidate = home.FirstIndex, premiumArmor = true,
-                            compoundOffset = new Vector2(.70f, .55f) });
+                            compoundOffset = layout == null ? new Vector2(.70f, .55f) :
+                                RoomOffset(layout.armor, layout.rooms[0].gun) });
+                }
+                if (layout != null)
+                {
+                    foreach (var room in layout.rooms)
+                    {
+                        var site = home.IsRuntime ? runtimeGlooSites[runtimeGlooSlotsUsed++] : new MedicalSite();
+                        site.position = room.gloo;
+                        site.kind = AarisSupplyKind.GlooCanister;
+                        site.compoundCandidate = room.gunIndex;
+                        site.compoundOffset = RoomOffset(room.gloo, room.gun);
+                        medicalSites.Add(site);
+                    }
                 }
                 // The index has reserved capacity for all eighteen eventual
                 // runtime homes. Insert only this ready pack at its final pose.
@@ -715,9 +731,12 @@ namespace Aaris.MapReview
             return true;
         }
 
-        private static MedicalSite[] CreateRuntimeMedicalSlots()
+        private static Vector2 RoomOffset(Vector3 point, Vector3 gun) =>
+            new Vector2(point.x - gun.x, point.z - gun.z);
+
+        private static MedicalSite[] CreateRuntimeMedicalSlots(int capacity = RuntimeMedicalCapacity)
         {
-            var slots = new MedicalSite[RuntimeMedicalCapacity];
+            var slots = new MedicalSite[capacity];
             for (int i = 0; i < slots.Length; i++) slots[i] = new MedicalSite();
             return slots;
         }
@@ -1159,7 +1178,8 @@ namespace Aaris.MapReview
             }
             if (medicalSiteIndex == null)
             {
-                int reservedCount = medicalSites.Count + RuntimeMedicalCapacity - runtimeMedicalSlotsUsed + RoofCapacity;
+                int reservedCount = medicalSites.Count + RuntimeMedicalCapacity - runtimeMedicalSlotsUsed +
+                    runtimeGlooSites.Length - runtimeGlooSlotsUsed + RoofCapacity;
                 if (medicalSites.Capacity < reservedCount) medicalSites.Capacity = reservedCount;
                 medicalSiteIndex = new AarisChunkSpatialIndex(reservedCount, 64d);
             }
@@ -1273,6 +1293,11 @@ namespace Aaris.MapReview
                 float candidateDistanceSquared = dx * dx + dz * dz;
                 if (candidateDistanceSquared > MedicalActivationMetres * MedicalActivationMetres)
                     continue;
+                // An upstairs pickup directly overhead must not lock out a
+                // usable case on this floor. Leave open-ground Y (unresolved
+                // until the physics probe) out of the preliminary ranking.
+                if (site.compoundCandidate >= 0 || site.rooftop)
+                    candidateDistanceSquared += FloorPenalty(site.position.y - playerPosition.y);
                 // A full pool must still admit a materially nearer pack. Far
                 // source-order entries can otherwise hide a player's next home
                 // indefinitely while remaining inside the 56m retention band.
@@ -1309,6 +1334,9 @@ namespace Aaris.MapReview
             medicalSpawnCursor = -1;
         }
 
+        private static float FloorPenalty(float height) =>
+            Mathf.Abs(height) > 1.8f ? 36f : 0f;
+
         private int FindMedicalReplacement(Vector3 playerPosition, float candidateDistanceSquared)
         {
             float furthestSquared = AarisMedicalSupplyAdmission.ReplacementThresholdSquared(candidateDistanceSquared);
@@ -1318,7 +1346,7 @@ namespace Aaris.MapReview
                 MedicalSite retained = activeMedicalSites[i];
                 if (retained.visual == null) continue;
                 Vector3 delta = retained.visual.transform.position - playerPosition;
-                float squared = delta.x * delta.x + delta.z * delta.z;
+                float squared = delta.x * delta.x + delta.z * delta.z + FloorPenalty(delta.y);
                 AarisMedicalSupplyAdmission.ConsiderFarthest(squared, i, ref furthestSquared, ref replacement);
             }
             return replacement;
@@ -1520,7 +1548,8 @@ namespace Aaris.MapReview
             if (activeMedicalSites.Count >= MaxMedicalVisuals)
             {
                 Vector3 delta = spot - transform.position;
-                replacementIndex = FindMedicalReplacement(transform.position, delta.x * delta.x + delta.z * delta.z);
+                replacementIndex = FindMedicalReplacement(transform.position,
+                    delta.x * delta.x + delta.z * delta.z + FloorPenalty(delta.y));
                 if (replacementIndex < 0) return false;
             }
             for (int i = medicalVisualPool.Count - 1; i >= 0; i--)
