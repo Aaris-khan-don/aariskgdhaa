@@ -287,8 +287,8 @@ namespace Aaris.MapReview
             ReconcileOneLoadedChunk();
 
 #if UNITY_ANDROID && !UNITY_EDITOR
-            bool deferSpeculative = AarisAndroidThermalGovernor.SuspendSpeculativePrefetch ||
-                AarisMobileStreamingFrameGate.DistrictPrefetchHeld;
+            bool deferSpeculative = AarisAndroidThermalGovernor.SuspendSpeculativePrefetch;
+            deferSpeculative |= AarisMobileStreamingFrameGate.DistrictPrefetchHeld;
 #if UNITY_6000_0_OR_NEWER
             bool memoryPressure = AarisAndroidMemoryPressure.RecentPressure;
             deferSpeculative |= memoryPressure;

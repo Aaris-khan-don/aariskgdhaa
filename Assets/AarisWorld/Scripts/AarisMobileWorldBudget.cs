@@ -93,7 +93,7 @@ namespace Aaris.MapReview
 
         internal struct Pressure
         {
-            private float elapsed, cappedElapsed, burstElapsed, pacedBudget;
+            private float elapsed, cappedElapsed, burstElapsed, pacedBudget, stallRemainder;
             private const float LongHitchSeconds = .250f;
             private float presentElapsed, lastExcess, secondExcess, thirdExcess;
             private int longFrames, clusteredWindows, consecutiveStalls;
@@ -139,6 +139,7 @@ namespace Aaris.MapReview
                 elapsed = cappedElapsed = burstElapsed = 0f;
                 presentElapsed = lastExcess = secondExcess = thirdExcess = 0f;
                 longFrames = clusteredWindows = consecutiveStalls = 0;
+                stallRemainder = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
                 recurringWindows = slowWindows = healthyWindows = hotMissWindows = slowGroundWindows = 0;
                 severeHistory = severeSamples = windowsAfterResize = 0;
@@ -223,7 +224,13 @@ namespace Aaris.MapReview
                 // of consecutive stalls. Keep the full dwell time and all
                 // existing recovery thresholds. No single stall can qualify.
                 consecutiveStalls = hitch ? System.Math.Min(2, consecutiveStalls + 1) : 0;
-                if (elapsed < 1f || (frames < 6 && consecutiveStalls < 2)) return;
+                // Two 750 ms presents leave half a second toward the next
+                // window. Keep only that fractional time, never extra votes
+                // or credit toward a healthy window after the run ends.
+                if (consecutiveStalls < 2) stallRemainder = 0f;
+                float observed = elapsed + stallRemainder;
+                if (observed < 1f || (frames < 6 && consecutiveStalls < 2)) return;
+                stallRemainder = consecutiveStalls >= 2 && observed < 2f ? observed - 1f : 0f;
                 // A 60 Hz frame alternating between 16 and 33 ms can stutter
                 // even above 30 FPS. Ignore a steady 30 on a faster display.
                 if (onTime * 2 >= frames) misses = System.Math.Max(misses, longPresents);
