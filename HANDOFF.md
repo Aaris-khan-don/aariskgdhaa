@@ -1,3 +1,13 @@
+## 17 December 2026 | Android frame pacing, AI and pooled visuals
+
+[PR #288](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/288) merged to main at `02864a5a639bd9da84fe1bee0e891c11295ffad2` from `3912b8eb9d70b53b34254518477c5806dba368b4`. The selected Codespace fast-forwarded to the same tree and remained clean. All 2,020 LFS payloads matched SHA-256. All 16 applicable PR workflows passed. The branch-specific historical gunplay workflow was skipped. All 20 main workflows passed.
+
+The streaming gate remembers distinct large frame misses after debt repayment. The dormant heap checks time after the first costly turn and gives late work a bounded 1–5 ms catch-up allowance. The next expensive remote turn can wait, while close warp wakes retain priority. Audio and impacts share one surface scan. Dense supply rays reuse expanded storage. Recycled contacts get fresh ground probes. Finger rotation uses a clamped arc with a fallback.
+
+Unity 6000.3.26f1 passed a five-minute full-scene run, 100 initial rivals, 18,001 measured frames, five scope tiers, seven weapon checks, crowded supply cover and clustered pickup. Headless P95/P99/max were 16.737/16.762/20.835 ms. Raw mean GC allocation was 160.7 B/frame. Also passed short rig return, VFX, diagnostics, 3,000 hitch samples, contact lifecycle, subject/contact shader variants, 21 software island views, Android-conditional script compilation, 25 C# fixtures and 1,426 repository tests. In the separate studio rifle distance check the base and candidate each measured 808 foreground pixels, below the 1,215-pixel threshold. Four preceding rifle photos matched byte for byte. Keep the distance gate intact and investigate its reference framing separately.
+
+Pending evidence is a repeatable sustained Snapdragon 680 / Adreno 610 device capture across warm play, drops and restarts. No handset, APK or device FPS claim. See the PR for the controlled comparisons and limits.
+
 ## 17 December 2026 | Wide ground views and rival search bursts
 
 [PR #287](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/287) merged to main at `7148eeb852654925659c005e7fdf554cf28393c1` from `b781132acddaa4c248c4d45aec942b4bb28f9645`. The selected Codespace fast-forwarded to the same tested tree with a clean checkout and all 2,020 LFS payloads. All nine applicable PR workflows and twelve main workflows passed. The legacy gunplay job applies only to its listed branches.
