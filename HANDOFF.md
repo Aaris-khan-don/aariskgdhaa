@@ -1,3 +1,13 @@
+## 17 December 2026 | PR #303 merged and synchronized
+
+Main ab8da76aaecf59edbf7b8473e85aae7727ebbdd4 includes reviewed head 833cf2369ce9b65c7c2af2a7f3bfddc3fd2a0863 from base 43f0cc11ed63f665d9c67e07359f1f200efbe348. The existing checkout was fast-forwarded to the merged main revision. HEAD and the published revision match, the working tree is clean, and all 2,020 Git LFS file hashes matched.
+
+Camera retraction now sweeps the previous arm from the current pivot. Ejection eases into the new framing. Android admits one terrain tile expansion per available frame and suppresses new flyover loads. Each residential room rolls a gun and a separate Gloo pickup. Keep the collector exclusion when a player reaches a room before its loot streams. Other colliders still block the spot.
+
+Unity 6000.3.26f1 headless validation passed 133 core checks and 5,800 placement checks across eight seeds. In Play Mode all 175 island and 36 placed expansion rooms registered both items. A controlled repeat of a previously blocked pickup collected the upstairs SMG, downstairs Battle Rifle and both Gloo canisters. Earlier camera and drop comparisons found 14 to zero jumps above 0.5 metres during eight standing turns. The compact HUD 100-rival run before the final pickup overlap correction passed 180 seconds and 10,800 intervals. Android and standalone game script compilations passed, along with mobile diagnostics and required PR checks.
+
+Remaining evidence gap is real device rendering, thermal behavior and frame pacing. Occasional slow touchdown frames remained in the Editor. No Android package build was requested or started.
+
 ## 17 December 2026 | PR #303 in validation
 
 Base 43f0cc11ed63f665d9c67e07359f1f200efbe348. Ready branch fix/room-loot-and-camera-pacing at 5c2da24947ca4059eabd514b7bf4155f6b27bb16. Changes cover the tree camera, aircraft exit, terrain recovery and per-room weapons and Gloo canisters. Eight seeds passed 5,800 placement checks in Unity 6000.3.26f1 across 83 island homes and 18 rotated expansion prefabs. Mobile diagnostics passed the interrupted recovery case.
