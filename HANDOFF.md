@@ -1,3 +1,11 @@
+## 18 December 2026 | PR #306 merged and synchronized
+
+Main b192c8a3f701d7b41ce11999e644798b52806831 contains reviewed head cd5040b5b6c5eb78e057b892917cf35df1025212 on base c9c752dc26cf98423e3d91afd2f95fbcb0dc8a72. The main tree matches 73a73411d7ecef16ef38e0496d822f1d9eb1f6d6. Nine PR checks passed, two were skipped, and all eight push workflows succeeded. The existing checkout was fast-forwarded safely. HEAD and origin main match, the working tree is clean, all seven files matched SHA-256 and all 2,020 LFS payloads matched sizes and hashes.
+
+The final code passed 149 Unity 6000.3.26f1 gameplay checks and a separate uninstrumented 60-second combat test with 100 rivals, 180 accepted shots and 3,601 frames. Headless frame p99 was 16.730 ms and max was 17.902 ms. The earlier 180-second sample before the last Editor-only extension reached 30.340 ms max. The fixed route improved the first on-foot frame and first shotgun install as recorded below. Both tree routes collected the upstairs gun and separate Gloo. Temporary project copies were removed.
+
+Physical phone testing remains open for GPU, memory pressure, long sessions, and real frame delivery at the reported trouble spots. No APK build was requested or started. Keep the owner’s no-build instruction in effect.
+
 ## 18 December 2026 | PR #306 in verification
 
 PR #306 reviews cd5040b5b6c5eb78e057b892917cf35df1025212 from main c9c752dc26cf98423e3d91afd2f95fbcb0dc8a72. The seven source and test files on the branch match the verified tree 73a73411d7ecef16ef38e0496d822f1d9eb1f6d6. The existing checkout stays on the base revision during tests.
