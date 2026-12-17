@@ -1,3 +1,7 @@
+## 17 December 2026 | Walking and rival validation in progress
+
+Work in progress on `perf/steady-walk-rivals` at `04b16b7` from `1acbbc1`. The isolated Unity 6000.3.26f1 project imports the shipped island with verified LFS assets. Candidate display pacing, independent far silhouettes and rival sound investigation passed all 318 standalone validations and four runtime compiler configurations. A controlled 640×360 Unity GLCore software-renderer comparison reported 444 to 341 draw submissions twice at the start and 215 unchanged twice in the forest. These camera samples do not establish Android performance. Collision profiling, extended gameplay checks and final review remain in progress. No player build was requested or made.
+
 ## 17 December 2026 | Walking performance investigation and display pacing
 
 The current task starts at main 1acbbc1447cc4030c39b5b187674b04696a9c5f1. Investigate intermittent walking stalls, reduce rendering and CPU work, improve rival behavior, validate and merge. The selected host matched the clean baseline. All 2,020 original LFS payloads matched their digests and a fresh Unity Editor import passed in an isolated copy. A controlled 30 FPS test with a single lost 90 Hz refresh every second failed the original optional work detector. A local candidate uses the cached display interval and passes the expanded mobile and streaming fixtures. Native walks, render and combat comparisons, complete checks, publication and host sync remain pending. No Android build requested.
