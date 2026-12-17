@@ -135,6 +135,7 @@ namespace Aaris.MapReview.Editor
                 place.Invoke(player, new object[] { true });
                 Check(Vector3.Distance(cameraTransform.position, pivot) < target.magnitude * .5f,
                     "Instant camera handoff stops before the wall");
+                VerifyTreeClearance(wall);
             }
             finally
             {
@@ -145,6 +146,60 @@ namespace Aaris.MapReview.Editor
                 cameraTransform.SetPositionAndRotation(savedCameraPosition, savedCameraRotation);
                 spring.SetValue(player, savedSpring);
                 landingHandoff.SetValue(player, savedLandingHandoff);
+            }
+        }
+
+        // Replay the island walk where a 7 cm player step moved the camera
+        // over three metres. Keep the real terrain and use a temporary wall
+        // to test the case where the alternate path is also obstructed.
+        static void VerifyTreeClearance(GameObject blocker)
+        {
+            var motor = typeof(AarisThirdPersonPlayer);
+            var step = motor.GetField("inwardCameraStep", Private);
+            var until = motor.GetField("centeredUntil", Private);
+            var resolve = (Func<Vector3, Vector3, Vector3>)motor.GetMethod("ObstructionSafe", Private)
+                .CreateDelegate(typeof(Func<Vector3, Vector3, Vector3>), player);
+            Vector3 savedStep = (Vector3)step.GetValue(player);
+            float savedUntil = (float)until.GetValue(player);
+            try
+            {
+                Vector3 pivot = new Vector3(-513.9745f, 16.7687f, -136.9503f);
+                Quaternion orbit = Quaternion.Euler(12f, -.5f, 0f);
+                Vector3 arm = orbit * new Vector3(.55f, 0f, -4.2f);
+                Vector3 inward = orbit * Vector3.left * .20f;
+                Vector3 target = pivot + arm;
+                Check(Physics.SphereCast(pivot, .18f, arm.normalized, out RaycastHit tree,
+                    arm.magnitude + .08f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                    tree.collider is TerrainCollider && tree.distance < 1.5f,
+                    "Walking pose still grazes a terrain tree near the shoulder");
+                step.SetValue(player, Vector3.zero);
+                Vector3 blocked = resolve(pivot, target);
+                Check(Vector3.Distance(pivot, blocked) <= tree.distance - .079f,
+                    "Without a walking correction the near hit retains wall padding");
+                step.SetValue(player, inward);
+                Vector3 shifted = resolve(pivot, target);
+                Check(Vector3.Distance(shifted, target + inward) < .002f &&
+                    !Physics.SphereCast(pivot, .18f, (shifted - pivot).normalized, out _,
+                        Vector3.Distance(pivot, shifted) + .08f, Physics.DefaultRaycastLayers,
+                        QueryTriggerInteraction.Ignore), "The inward step retains an unobstructed camera arm");
+                // Returning to the shoulder at 90 steps/s exposed a second
+                // graze. Replay its 86 cm loss, including the 8 cm wall gap.
+                Vector3 returning = pivot + arm.normalized * (tree.distance + .78f);
+                Vector3 shortStep = orbit * Vector3.left * (12f / 90f);
+                step.SetValue(player, shortStep);
+                Check(Vector3.Distance(resolve(pivot, returning), returning + shortStep) < .002f,
+                    "A sub-metre graze during shoulder recovery still takes a clear inward step");
+                step.SetValue(player, inward);
+                blocker.transform.SetPositionAndRotation(pivot + (shifted - pivot) * .75f,
+                    Quaternion.LookRotation(arm));
+                Physics.SyncTransforms();
+                Check(Vector3.Distance(resolve(pivot, target), blocked) < .002f,
+                    "A blocked alternate cannot put the camera behind a second obstacle");
+            }
+            finally
+            {
+                step.SetValue(player, savedStep);
+                until.SetValue(player, savedUntil);
             }
         }
 

@@ -143,12 +143,17 @@ namespace Aaris.MapReview
         // as the next bearing would make a stationary bot spin.
         private struct ContactSearch
         {
-            private Vector3 bearing;
-            private float side, startedAt;
+            private Vector3 bearing, origin, soundTravel;
+            private float side, startedAt, heardAt;
+            private bool blocked;
 
             internal void Observe(Vector3 feet, Vector3 current, Vector3 previous, float seconds)
             {
                 bearing = default;
+                origin = current;
+                soundTravel = default;
+                heardAt = 0f;
+                blocked = false;
                 if (seconds <= 0f || seconds > .4f)
                 {
                     side = 0f;
@@ -165,17 +170,60 @@ namespace Aaris.MapReview
                     side = lateral > 0f ? 1f : -1f;
             }
 
+            internal void Hear(Vector3 sound, bool continuing, float now)
+            {
+                // Compare with the start of this search, not the previous
+                // footstep. Repeated sounds in a doorway must not rewind
+                // the scan, but a trail moving out of it should redirect us.
+                Vector3 trail = sound - origin;
+                if (continuing && trail.sqrMagnitude <= 1.5f * 1.5f) return;
+                float elapsed = now - heardAt;
+                bool recent = continuing && heardAt > 0f && elapsed > 0f && elapsed <= .7f;
+                this = default;
+                origin = sound;
+                heardAt = now;
+                // Two nearby cues can suggest a crossing. Reject abrupt
+                // jumps and never extrapolate a hidden target position.
+                trail.y = 0f;
+                float reach = .25f + 7f * elapsed;
+                if (recent && trail.sqrMagnitude <= reach * reach) soundTravel = trail;
+            }
+
+            internal bool AtContact(float distance) =>
+                distance <= 2f || (bearing.sqrMagnitude > .01f && distance <= 2.8f);
+
+            // Take one short step to see around the likely exit. Its direction
+            // comes only from the last observations, never a hidden Transform.
+            // The normal motor, collision slide and firing checks still apply.
+            internal Vector3 CheckSide(float now, int slot, bool cautious)
+            {
+                float age = now - startedAt;
+                float delay = (cautious ? .42f : .22f) + (slot & 3) * .04f;
+                if (blocked || age < delay || age >= .88f) return Vector3.zero;
+                return Vector3.Cross(Vector3.up, bearing) * (side * (cautious ? .75f : 1.05f));
+            }
+
+            internal void BlockStep() => blocked = true;
+
             internal Vector3 Look(float now, Vector3 toward, float preferredSide)
             {
                 if (bearing.sqrMagnitude < .01f)
                 {
                     bearing = toward;
                     startedAt = now;
-                    if (side == 0f) side = preferredSide;
+                    if (side == 0f)
+                    {
+                        float cross = Vector3.Dot(Vector3.Cross(Vector3.up, bearing), soundTravel);
+                        side = now - heardAt <= 1.4f && cross * cross > .25f
+                            ? (cross > 0f ? 1f : -1f) : preferredSide;
+                    }
                 }
                 // Inspect the likely exit, then check the opposite side.
                 // TurnTowardsTravel still owns the angular speed.
                 float age = now - startedAt;
+                // A continuing sound can outlive one sweep. Recheck the
+                // bearing without restarting the one-shot sidestep.
+                if (age >= 4.5f) age %= 4.5f;
                 float offset = age < .18f ? 0f : age < .94f ? 1.25f :
                     age < 1.95f ? -1.25f : age < 2.8f ? 0f : age < 3.7f ? .9f : -.9f;
                 return bearing + Vector3.Cross(Vector3.up, bearing) * (side * offset);

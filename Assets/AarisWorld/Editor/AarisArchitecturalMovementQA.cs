@@ -240,6 +240,70 @@ namespace Aaris.MapReview.Editor
             for (int i = 0; i < faces.Length; i++) triangles.Add(start + faces[i]);
         }
 
+        // Compare identical probes on the same baked geometry with and without
+        // the optional candidate index. Timings are diagnostic, never a CI gate.
+        private static void VerifyFootprints(AarisArchitecturalCover cover, CapsuleQuery capsule,
+            SupportQuery support, string label)
+        {
+            var overlaps = Bind<Func<Bounds, bool>>(cover, "OverlapsBoundsPrepared");
+            object index = Get(cover, "footprints");
+            Check(index != null, label + " built the movement index for " + cover.ShapeCount + " solids");
+            const int count = 4096;
+            var feet = new Vector3[count];
+            var probes = new Bounds[count];
+            var expected = new int[count];
+            var heights = new float[count];
+            var random = new System.Random(3701);
+            for (int i = 0; i < count; i++)
+            {
+                float x = (float)random.NextDouble() * 14f - 7f;
+                float z = (float)random.NextDouble() * 14f - 7f;
+                float y = i % 3 == 0 ? .08f : (float)random.NextDouble() * 8f - 1f;
+                feet[i] = cover.transform.TransformPoint(new Vector3(x, y, z));
+                // Include point, normal capsule, exact cell padding, and
+                // oversized sweep footprints that require the linear path.
+                float width = i % 8 == 0 ? 0f : i % 8 == 1 ? .75f : i % 8 == 2 ? 2.2f : .62f;
+                probes[i] = new Bounds(feet[i] + Vector3.up * .90f, new Vector3(width, 1.8f, width));
+            }
+
+            long Sample(bool reference)
+            {
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int i = 0; i < count; i++)
+                {
+                    int flags = (capsule(feet[i], .31f, 1.8f) ? 1 : 0) |
+                        (overlaps(probes[i]) ? 2 : 0) |
+                        (support(feet[i], .20f, .50f, out float height) ? 4 : 0);
+                    if (reference) { expected[i] = flags; heights[i] = height; }
+                    else if (expected[i] != flags || heights[i] != height)
+                        throw new InvalidOperationException(label + " changed overlap or height at probe " + i);
+                }
+                return System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            }
+
+            long full = 0, indexed = 0;
+            try
+            {
+                Set(cover, "footprints", null);
+                Sample(true);
+                Set(cover, "footprints", index);
+                Sample(false);
+                for (int pass = 0; pass < 4; pass++)
+                {
+                    bool linear = pass == 0 || pass == 3;
+                    Set(cover, "footprints", linear ? null : index);
+                    long ticks = Sample(false);
+                    if (linear) full += ticks;
+                    else indexed += ticks;
+                }
+            }
+            finally { Set(cover, "footprints", index); }
+            int hits = 0, misses = 0;
+            foreach (int flags in expected) { hits |= flags; misses |= ~flags; }
+            Check((hits & misses & 7) == 7, label + " has hits and misses for all three probe types");
+            report.AppendLine($"FOOTPRINT {label} probes={count * 3} fullTicks={full} indexedTicks={indexed}");
+        }
+
         private static void VerifyStyle(int style)
         {
             string label = AarisBattleRoyaleHouseGeometry.Styles[style];
@@ -295,6 +359,7 @@ namespace Aaris.MapReview.Editor
                 BoundsQuery bounds = Bind<BoundsQuery>(grid, "HasPotentialInactiveObstacle");
                 PinQuery pin = Bind<PinQuery>(grid, "EnsureArchitecturalSupport");
                 SupportQuery support = Bind<SupportQuery>(cover, "TrySupportHeightPrepared");
+                VerifyFootprints(cover, capsule, support, label);
 
                 int nativeSamples = 0, nativeBlocked = 0, mathBlocked = 0;
                 string firstFailure = string.Empty;

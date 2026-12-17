@@ -45,6 +45,8 @@ namespace Aaris.MapReview
         private const int PlayerVisualLayer = 1 << 8;
         private const int WorldMask = Physics.DefaultRaycastLayers & ~PlayerVisualLayer;
         private Vector3 spawn, cameraVelocity, cameraTravel;
+        private Vector3 inwardCameraStep;
+        private float centeredUntil;
         private Quaternion spawnRotation;
         private Quaternion leftArmRest, rightArmRest, leftLegRest, rightLegRest;
         private float yaw, pitch = 12f, verticalVelocity, gait, lastGrounded = -10f, jumpUntil = -10f;
@@ -1142,6 +1144,32 @@ namespace Aaris.MapReview
             Vector3 delta = target - pivot;
             float length = delta.magnitude;
             if (length < 0.01f) return target;
+            if (!CameraBlocked(pivot, delta, length, out RaycastHit hit)) return target;
+            float allowed = Mathf.Clamp(hit.distance - wallGap, 0f, length);
+            // A trunk grazing the shoulder can pull the view forward by
+            // several metres in one frame. Only on a large, sideways terrain
+            // hit while walking, try one short move towards the centreline.
+            // The alternate arm must clear the same full sweep and padding.
+            // A second graze on the way back to the shoulder can cost only
+            // 86 cm, still a visible snap even after avoiding the first hit.
+            if (length - allowed > .5f && inwardCameraStep.sqrMagnitude > .0001f &&
+                Vector3.Dot(inwardCameraStep, hit.normal) > .05f &&
+                Mathf.Abs(hit.normal.y) < .35f && hit.collider is TerrainCollider)
+            {
+                Vector3 shifted = delta + inwardCameraStep;
+                if (!CameraBlocked(pivot, shifted, shifted.magnitude, out _))
+                {
+                    centeredUntil = Time.unscaledTime + .8f;
+                    return pivot + shifted;
+                }
+            }
+            return pivot + delta * (allowed / length);
+        }
+
+        private const float wallGap = 0.08f;
+
+        private static bool CameraBlocked(Vector3 pivot, Vector3 delta, float length, out RaycastHit hit)
+        {
             // Closest-hit query avoids a full, unordered hit buffer in dense forest.
             // A 12-cm minimum can place the camera BEHIND a wall whose
             // nearest contact is only a few centimetres from the pivot.
@@ -1150,12 +1178,8 @@ namespace Aaris.MapReview
             // Test through the padding ahead of the smoothed point. If the
             // hit is just past that point but inside the gap, omitting it lets
             // the spring advance and then snap back on alternating frames.
-            const float wallGap = 0.08f;
-            if (!Physics.SphereCast(pivot, 0.18f, direction, out RaycastHit hit,
-                length + wallGap, WorldMask, QueryTriggerInteraction.Ignore))
-                return target;
-            float allowed = Mathf.Clamp(hit.distance - wallGap, 0f, length);
-            return pivot + direction * allowed;
+            return Physics.SphereCast(pivot, 0.18f, direction, out hit,
+                length + wallGap, WorldMask, QueryTriggerInteraction.Ignore);
         }
         // Prone/crouched cameras can be forced inside the player's own mesh by
         // nearby terrain or walls. Hide only the local player layer while the
@@ -1201,6 +1225,7 @@ namespace Aaris.MapReview
             ClearInput();
             RestorePlayerCameraVisibility();
             cameraTravel = Vector3.zero;
+            centeredUntil = 0f;
             weaponCameraBlend = 0f;
             wallContact = default;
             aerialCameraHandoffUntil = -10f;
@@ -1304,7 +1329,8 @@ namespace Aaris.MapReview
                 Mathf.Min(followDistance, AdsFollowDistance), weaponCameraBlend);
             float shoulderOffset = Mathf.Lerp(HipShoulderOffset,
                 AdsShoulderOffset, weaponCameraBlend);
-            Vector3 shoulder = pivot + orbit * Vector3.right * shoulderOffset;
+            Vector3 shoulderAxis = orbit * Vector3.right;
+            Vector3 shoulder = pivot + shoulderAxis * shoulderOffset;
             Vector3 sightLine = orbit * Vector3.forward;
             distance = UpwardOrbitDistance(distance, sightLine.y);
             Vector3 wanted = shoulder - sightLine * distance;
@@ -1321,6 +1347,12 @@ namespace Aaris.MapReview
             // bypass smoothing and snap to their verified location.
             bool landingHandoff = !instant && Time.unscaledTime < aerialCameraHandoffUntil &&
                 weaponAimFov <= 0f && (battle == null || !battle.FireHeld);
+            bool walkingView = !instant && !landingHandoff && weaponCameraBlend == 0f &&
+                (battle == null || !battle.FireHeld);
+            if (!walkingView) centeredUntil = 0f;
+            // Let the existing spring finish the move past the trunk. The
+            // sight reference remains at the intended shoulder throughout.
+            if (Time.unscaledTime < centeredUntil) wanted -= shoulderAxis * shoulderOffset;
             // Follow only the planar distance actually resolved by Move.
             // This keeps the shoulder steady when frame times alternate
             // while the spring still blends turns, stairs, ADS and landing.
@@ -1331,6 +1363,13 @@ namespace Aaris.MapReview
             // orbit target can still leave the smoothed camera behind a wall
             // during a turn. A collision also stops the spring pushing into it.
             Vector3 preCollision = next;
+            inwardCameraStep = Vector3.zero;
+            if (walkingView && travel.sqrMagnitude > .000001f)
+            {
+                float offset = Vector3.Dot(next - pivot, shoulderAxis);
+                if (offset > .05f && offset <= HipShoulderOffset + .1f)
+                    inwardCameraStep = -shoulderAxis * Mathf.Min(offset, 12f * recoilDt);
+            }
             next = ObstructionSafe(pivot, next);
             if ((next - preCollision).sqrMagnitude > 0.00000001f)
                 cameraVelocity = Vector3.zero;

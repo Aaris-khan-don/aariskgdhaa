@@ -1692,16 +1692,36 @@ namespace Aaris.MapReview.Editor
             wall.SetActive(false);
             Object.Destroy(wall);
             VerifyStreamedScopeCover(hud, inventory, camera, victimCapsule, victimHp, calibration, ar);
-            // A punch has no hit coordinate: validate actual 10 HP body damage
-            // and the reusable floating damage-number feedback in Play Mode.
-            victimHp.RestoreHealth(200f);
-            int meleePopupBefore = (int)Read(hud, "numberIndex");
-            ResetFixturePlayerMarker();
+            // A surviving rival can have looted a vest during a long match.
+            // Exercise both damage paths after the loaded capture has closed.
+            if (capture == null || capture.CurrentPhase != CapturePhase.Fixture)
+                throw new InvalidOperationException("MELEE_REQUIRES_FIXTURE_PHASE");
             var meleeRoute = typeof(AarisEquippedGun).GetMethod("ApplyDamage",
                 BindingFlags.Static | BindingFlags.NonPublic, null,
                 new[] { typeof(Collider), typeof(float), typeof(GameObject) }, null);
             if (meleeRoute == null)
                 throw new InvalidOperationException("MELEE_DAMAGE_ROUTE_MISSING");
+            Note("MELEE_PRIOR_VEST=" + victimHp.VestDurability);
+            victimHp.RestoreHealth(200f);
+            if (victimHp.CanEquipSupplyVest && !victimHp.TryEquipSupplyVest())
+                throw new InvalidOperationException("MELEE_VEST_SETUP_FAILED");
+            float initialVest = victimHp.VestDurability;
+            ResetFixturePlayerMarker();
+            meleeRoute.Invoke(null, new object[] { victimCapsule, 10f, player.gameObject });
+            if (Mathf.Abs(victimHp.CurrentHealth - 194.5f) > .001f ||
+                Mathf.Abs(initialVest - victimHp.VestDurability - 4.5f) > .001f)
+                throw new InvalidOperationException("MELEE_SUPPLY_VEST_DAMAGE_FAILED");
+            VerifyPlayerHitMarker(0f, "MELEE_VEST");
+            Note("PASS supply vest absorbs 4.5 damage and melee removes 5.5 HP");
+
+            // Preserve the exact unarmored hit and feedback checks.
+            typeof(AarisOfflineHealth).GetMethod("RemoveArmor", Private)
+                .Invoke(victimHp, new object[] { false });
+            if (victimHp.VestDurability != 0f)
+                throw new InvalidOperationException("MELEE_VEST_REMOVAL_FAILED");
+            victimHp.RestoreHealth(200f);
+            int meleePopupBefore = (int)Read(hud, "numberIndex");
+            ResetFixturePlayerMarker();
             meleeRoute.Invoke(null, new object[] { victimCapsule, 10f, player.gameObject });
             if (Mathf.Abs(victimHp.CurrentHealth - 190f) > .001f)
                 throw new InvalidOperationException("MELEE_BODY_DAMAGE_FAILED hp=" + victimHp.CurrentHealth);

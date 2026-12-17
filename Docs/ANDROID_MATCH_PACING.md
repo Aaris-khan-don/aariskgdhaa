@@ -2,6 +2,38 @@
 
 ## What changed
 
+### Sudden camera movement beside a tree
+
+At about (−514, 15.3, −137) on the saved island, one 7 cm walking step made the shoulder camera jump forward 3.35 m. The Editor interval was 16.8 ms. A tree clipped the camera path near the player while most of the arm was still clear. This can feel like a hitch even with regular frame intervals.
+
+During normal movement, a sideways terrain hit that would shorten the arm by over half a metre can trigger one more sphere sweep towards the centreline. Only a fully clear second path with the same 18 cm radius and 8 cm padding can keep the longer view. The spring holds a more central view briefly before returning to the shoulder. A blocked second path keeps the first safe stop. Ordinary clear views, instant handoffs, aiming and firing do not request that second sweep.
+
+In two fixed-step Unity Play Mode runs with 100 spawned rivals, all 4,800 sampled player positions matched. On frame 2,963 the camera travelled 0.21 m after the change, down from 3.35 m. Both runs ended against the same terrain obstacle. The native `AarisCoreGameplayVerification.Run` fixture checks this location, a blocked alternate and the existing wall clearance during sharp turns. These are spatial measurements, independent of handset presentation time.
+
+Shorter walks through the same eight-metre section revealed another graze while the camera returned to the shoulder. At 90 simulation steps per second a one-metre threshold left a 91 cm jump. Reducing the threshold to half a metre brought that peak down to 14 cm. The table shows the largest single camera step in each replay. The rates refer to fixed simulation timing in the Editor.
+
+| Steps per second | Original | With clearance check |
+| ---: | ---: | ---: |
+| 30 | 3.40 m | 0.42 m |
+| 45 | 3.38 m | 0.28 m |
+| 60 | 3.36 m | 0.21 m |
+| 90 | 3.34 m | 0.14 m |
+| 120 | 3.33 m | 0.11 m |
+
+### Walking on high-refresh displays
+
+The Android scheduler now uses the cached panel period when a single missed refresh is shorter than its old delay threshold. At a 30 FPS cap the normal interval is 33.3 ms. Losing one refresh yields about 50 ms at 60 Hz, 44.4 ms at 90 Hz or 41.7 ms at 120 Hz. The last two can be invisible to the old 1.42× test. At 120 Hz even the strict greater-than-1.25× check can miss a whole refresh.
+
+The short history still repays one miss after three on-time frames. The longer history still requires recurring late windows in both halves of eight windows. Both now allow 80% of a display tick, with a jitter floor of 10% of the game interval and their previous thresholds as ceilings. Switching display modes clears the relevant history even if the cap stays at 30. A sparse signal alone only spaces optional loading. It leaves image quality, mandatory loads, collision and touch response unchanged.
+
+The opt-in capture retains the original 1.42× count. Each minute now also reports **late <100 ms**, including how many of those intervals had streaming work in the preceding frame. This count uses the longer history's timing threshold and the target in effect when the frame started. The counts overlap. A matching work flag shows coincidence and cannot establish the cause.
+
+### Searching after a lost contact
+
+A rival near the last confirmed location listens briefly and looks across the likely exit. Two fresh, plausible footstep positions can suggest which side to check. A quiet step cannot shorten an ongoing gunshot investigation. Repeated clues at the same spot keep the original heading and permit another look without repeating the sidestep. The new step uses the normal grounded motor. A patient rival holds position, a cautious rival takes a shorter step, and contact with a wall cancels the step. Firing still requires current sight and an attacker slot.
+
+### Scheduling during combat
+
 At a 30 Hz smoothed cadence the constrained profile can start six primary sight searches per frame. Previously each blocked search could investigate six more actors. The separate FIFO now admits two blocked searches at this cadence, with a maximum of 12 alternative candidates in place of 36. These are worst-case candidate counts, not timings or ray counts. A deferred turn checks the original target again. Movement, visibility at the instant of a shot and the two real player-attacker reservations remain independent. At 60 Hz and 10 Hz the corresponding fallback limits are one and three searches per frame.
 
 A 50 ms interval on a 30 FPS target can escape both the short missed-frame history and the severe-hitch criteria. At least two affected windows in each half of the last eight roughly one-second windows now limit speculative camera prefetch. On the ground this also activates the shared optional-work slot on phones outside the constrained startup profile. The first paced EarlyUpdate already sees the prefetch limit. This signal leaves mandatory chunk loads, collisions, render scale and scene content alone. Quiet windows, pauses and changes of target cadence release the history.
@@ -10,11 +42,19 @@ Overdue dormant rivals keep their first millisecond of scheduling time. On a bus
 
 ### Checking distant building submissions
 
-At the first sustained resolution reduction, a landed player with a wide lens can also skip combined building silhouettes whose nearest point is more than 760 m away. The existing 680 m return threshold prevents rapid switching. Zoom, flight and missing camera information immediately restore visibility. In a wide view the skyline returns separately from a resolution increase. Colliders, nearby buildings and individual fallback meshes keep their original behavior.
+At the first sustained resolution reduction, a landed player with a wide lens can skip a combined building silhouette or a standalone single-renderer silhouette whose nearest point is more than 760 m away. The 680 m return threshold prevents rapid switching. Zoom, flight and missing camera information immediately restore visibility. In a wide view the skyline returns separately from a resolution increase. Nearby buildings, mixed detail handoffs and colliders keep their original behavior.
 
 To compare the two visibility states in a disposable hydrated project, copy `Tools/Validation/AarisIslandRenderProbe.cs` into `Assets/AarisWorld/Editor`. Set `AARIS_RENDER_PROBE_OUT` to a fresh directory and `AARIS_RENDER_PROBE_SEVERE=1`. Run the Linux Editor with `-batchmode -force-glcore -force-gfx-direct -executeMethod AarisIslandRenderProbe.Run`. The probe exits after three camera positions. Each uses two warmed pairs at 640 × 360 with no shadow distance and identical vegetation settings. Compare `severe` with `limited` and `reference` with `limitedAgain`.
 
 Use the pipeline queries for submitted primitives. The material slot counts are frustum candidates only. On a Linux Mesa trace, count `draw_vbo` submissions between the matching pipeline query markers and verify the input primitive total against the Editor log. The saved scene has no streamed details in this test. A view facing away from the affected groups can see no benefit. These comparisons isolate rendering work and cannot establish phone FPS. Use the on-device capture below for that measurement.
+
+Set `AARIS_RENDER_PROBE_SINGLES=1` to hold the group limit on and alternate the 23 standalone silhouettes. In Unity 6000.3.26f1 with Mesa llvmpipe, all twelve trace segments matched the input primitive query. The high view varied between repetitions. The start and forest counts repeated exactly.
+
+| Camera | Groups only, runs 1 / 2 | With standalone limit, runs 1 / 2 |
+| --- | ---: | ---: |
+| Start | 444 / 444 | 341 / 341 |
+| Forest | 215 / 215 | 215 / 215 |
+| High view | 487 / 487 | 479 / 469 |
 
 Compatible visible gear meshes share submissions by weapon layout, part, submesh and layer. A late pose, unsupported device, transparent material or singleton retains individual rendering. The counter reports C# submissions avoided before culling. The actual GPU draws must be read separately. Ground track filtering uses continuous road UV derivatives to avoid unstable widths at track centers. Distant actor shading adds warm ground bounce and cool sky fill per vertex.
 
@@ -51,6 +91,14 @@ A rival can retry a blocked wall once at a closer position after 120 ms. It must
 The weapon loot world submits nearby beams in one transparent submesh. A membership change rebuilds the shared strip vertices and the camera-facing width is applied in the vertex shader. Logged component counts do not establish a device-wide draw-call reduction. The original line renderer remains available on unsupported hardware. Roads use the existing dust and wear masks for contrasting roughness. Architecture filters sharp highlights using the local variation of the mapped normal. Both changes use the existing forward pass and texture samples.
 
 ## Cover and patrol costs
+
+### Floor and collision checks inside a building
+
+Houses with at least 24 solids build a 4 × 4 horizontal index once during collider preparation. A small probe uses one cell. Each solid extends into the preceding cells by the maximum probe width of 75 cm, so crossing a boundary cannot drop a candidate. The exact intersection and floor-height tests still run in authored order. Large probes and small structures use the full list.
+
+Run `Aaris.MapReview.Editor.AarisArchitecturalMovementQA.RunBatch` in a disposable Editor project. For each of eight rotated, scaled house styles, the fixture compares 4,096 positions using capsule, bounds and support probes with the index off and on. All 98,304 results, including floor heights, matched. The fixture alternates warmed runs and reports total ticks for each path. Treat these as measurements of the three queries only.
+
+Two Editor runs spent 26.6% and 26.1% less time in those query loops. On the full island, `1acbbc1` and `54c1263` each completed all 1,980 patrols and 844 authored routes in the 83-building test with zero collision samples, speed violations, native query overflows or replay mismatches. Both recorded 44,286 turns with a p95 of 17.6 microseconds per turn. The mean moved from 6.36 to 6.58 microseconds. The local query savings did not produce a measurable speedup across all patrol decisions in this pair.
 
 ### Repeated queries in busy matches
 

@@ -64,6 +64,7 @@ namespace Aaris.MapReview
         {
             internal int frames, late, stalls, drawSamples, gcSamples, submissionsSaved;
             internal int overBudget, halfSecond, oneSecond, slowDrawSamples, streamingStalls;
+            internal int shortLate, shortLateWithStreaming;
             internal double slowDraws;
             internal long peakDraws;
             internal float fastestMs, slowestMs, worstMs;
@@ -71,7 +72,7 @@ namespace Aaris.MapReview
             internal int lastThermal;
         }
         private MinuteSample[] minutes;
-        private float previousBudgetMs;
+        private float previousBudgetMs, previousLateMs;
         private bool capturing, captureStarted, skipCaptureFrame;
         private float captureStartsAt, captureEndsAt, nextCaptureSampleAt, capturePausedAt = -1f;
         private int captureFrames, captureStalls, captureLongStalls;
@@ -146,7 +147,8 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // Delta describes the interval that just ended. An FPS
                 // change earlier in this Update applies to the next one.
-                previousBudgetMs = 1000f * AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
+                SetCaptureCadence(AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
+                    AarisMobileStreamingFrameGate.RefreshSeconds);
 #endif
             }
             if (capturing && captureStarted && capturePausedAt < 0f && now >= nextCaptureSampleAt)
@@ -267,7 +269,7 @@ namespace Aaris.MapReview
             else Array.Clear(minutes, 0, minutes.Length);
             captureFrames = captureStalls = captureLongStalls = hitchCount = 0;
             stallRun = longestStallRun = 0;
-            previousBudgetMs = 0f;
+            previousBudgetMs = previousLateMs = 0f;
             drawCount = batchCount = setPassCount = gcCount = 0;
             drawTotal = batchTotal = setPassTotal = gcTotal = 0d;
             gcPeak = -1;
@@ -282,6 +284,12 @@ namespace Aaris.MapReview
             captureReport = "";
             capturing = true;
             UpdateRecorders();
+        }
+
+        private void SetCaptureCadence(float budget, float refresh)
+        {
+            previousBudgetMs = 1000f * budget;
+            previousLateMs = 1000f * AarisMobileStreamingFrameGate.LateInterval(budget, refresh);
         }
 
         private void RecordCaptureFrame(float ms)
@@ -312,6 +320,14 @@ namespace Aaris.MapReview
                     minute.fastestMs = previousBudgetMs;
                 minute.slowestMs = Mathf.Max(minute.slowestMs, previousBudgetMs);
                 if (ms >= previousBudgetMs * 1.42f) minute.overBudget++;
+                // A lost panel refresh can fall below 1.42x the target.
+                // Correlate these delays with work in the completed frame.
+                if (ms < 100f && previousLateMs > 0f && ms >= previousLateMs)
+                {
+                    minute.shortLate++;
+                    if (AarisMobileStreamingFrameGate.PreviousFrameWorkMask != 0)
+                        minute.shortLateWithStreaming++;
+                }
             }
             if (ms >= 50f) minute.late++;
             stallRun = ms >= 250f ? stallRun + 1 : 0;
@@ -482,8 +498,10 @@ namespace Aaris.MapReview
                 report.AppendFormat(CultureInfo.InvariantCulture, " | worst {0:F1} ms", m.worstMs);
                 if (m.fastestMs > 0f)
                     report.AppendFormat(CultureInfo.InvariantCulture,
-                        " | paced target {0:F1}-{1:F1} FPS | >=1.42x interval {2}",
-                        1000f / m.slowestMs, 1000f / m.fastestMs, m.overBudget);
+                        " | paced target {0:F1}-{1:F1} FPS | >=1.42x interval {2}" +
+                        " | late <100 ms {3} ({4} with streaming work)",
+                        1000f / m.slowestMs, 1000f / m.fastestMs, m.overBudget,
+                        m.shortLate, m.shortLateWithStreaming);
                 report.AppendFormat(CultureInfo.InvariantCulture,
                     " | >=500 ms {0} | >=1000 ms {1} | >=100 ms with streaming work {2}" +
                     " | draws <100 ms {3} ({4} samples) | draws >=100 ms {5} ({6} samples) | peak draws {7}",

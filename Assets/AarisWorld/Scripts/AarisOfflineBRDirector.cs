@@ -5477,19 +5477,34 @@ namespace Aaris.MapReview
             // Unarmed rivals close to contact range; no imaginary SMG shots.
             ObserveOpponent(hasTarget && canSee ? target : null, now);
             bool aimingHold = HoldToAim(now, distance, canSee, searching, seekingCover);
+            bool inspecting = searching && !holdingCover && !healing && !breakingContact &&
+                now >= reactionAt && contactSearch.AtContact(distance);
             // Repeated hit reactions and time spent roaming can accumulate
             // well over 90 degrees of turn. Keep a brief dodge, then turn
             // back toward the intended approach or retreat direction.
             if (canSee && !seekingCover)
                 turnOffset = Mathf.MoveTowards(Mathf.Clamp(turnOffset, -55f, 55f), 0f, dt * 85f);
             float moveSpeed = (holdingCover && !seekingCover) || aimingHold ? 0f :
-                searching && !seekingCover ? (distance > 2f && now >= reactionAt ? owner.RivalJogSpeed : 0f) :
+                searching && !seekingCover ? (!inspecting && now >= reactionAt ? owner.RivalJogSpeed : 0f) :
                 TacticalAdvanceSpeed(distance, canSee, false, seekingCover);
             if (peeking && seekingCover)
                 moveSpeed = Mathf.Min(moveSpeed, Mathf.Sqrt(2f * owner.RivalBraking * coverHeading.magnitude));
             Vector3 steering = seekingCover || searching ? travelDirection :
                 Quaternion.Euler(0f, turnOffset, 0f) * travelDirection;
             Vector3 desired = steering * moveSpeed;
+            Vector3 searchLook = toward;
+            bool checkingSide = false;
+            if (inspecting)
+            {
+                searchLook = contactSearch.Look(now, toward, avoidanceHandedness);
+                if (carriedGun != null && now >= reloadUntil && !groundWindowVaultActive &&
+                    approach != Approach.Patient && capsule.isGrounded)
+                {
+                    desired = contactSearch.CheckSide(now, spatialSlot, approach == Approach.Cautious);
+                    checkingSide = desired.sqrMagnitude > .01f;
+                    moveSpeed = desired.magnitude;
+                }
+            }
             // Reposition between short firing holds without tracking the
             // opponent sideways at sprint speed. The existing settled-fire
             // gate still requires a real stop before a ranged shot.
@@ -5522,7 +5537,8 @@ namespace Aaris.MapReview
                 ref desired, ref moveSpeed, out float routeRemaining,
                 patrolling && (patrolProgress.PreferExit || owner.HasActiveSupplyOrder(spatialSlot, now)));
             if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
-            if (!healing && !breakingContact && (!canSee || seekingCover) && (!searching || now >= reactionAt && distance > 2f))
+            if (!healing && !breakingContact && (!canSee || seekingCover) &&
+                (!searching || now >= reactionAt && !inspecting && distance > 2f))
                 RecoverBlockedTravel(now, selfPosition, ref desired);
             if (now < escapeUntil) followingArchitecture = false;
             UpdateRivalCombatStance(now, dt, aimingHold && now < rivalCrouchUntil &&
@@ -5540,10 +5556,12 @@ namespace Aaris.MapReview
                 Vector3 slide = Vector3.ProjectOnPlane(displacement, wallNormal);
                 if (strafing && Vector3.Dot(desired, wallNormal) < -.7f * moveSpeed)
                     combatStep.Blocked(now);
+                if (checkingSide && Vector3.Dot(desired, wallNormal) < 0f) contactSearch.BlockStep();
                 // Defer to the authored passage when following one. For open
                 // roaming, step around a head-on wall immediately instead of
                 // waiting for the blocked-travel timeout.
-                if ((!canSee || breakingContact || seekingCover) && slide.sqrMagnitude < displacement.sqrMagnitude * .12f)
+                if (!inspecting && (!canSee || breakingContact || seekingCover) &&
+                    slide.sqrMagnitude < displacement.sqrMagnitude * .12f)
                     slide = Vector3.Cross(Vector3.up, wallNormal) *
                         (avoidanceHandedness * displacement.magnitude * .80f);
                 displacement = slide;
@@ -5564,7 +5582,12 @@ namespace Aaris.MapReview
                     * displacement;
                 Vector3 second = Quaternion.Euler(0f, -avoidanceHandedness * 80f, 0f)
                     * displacement;
-                if (!owner.WouldCrossInactiveCover(selfPosition, first))
+                if (inspecting)
+                {
+                    contactSearch.BlockStep();
+                    displacement = Vector3.zero;
+                }
+                else if (!owner.WouldCrossInactiveCover(selfPosition, first))
                     displacement = first;
                 else if (!owner.WouldCrossInactiveCover(selfPosition, second))
                     displacement = second;
@@ -5582,8 +5605,8 @@ namespace Aaris.MapReview
             else if (breakingContact || seekingCover)
                 facing = displacement.sqrMagnitude > .000001f ? displacement.normalized :
                     (breakingContact ? breakawayHeading : travelDirection);
-            else if (searching && now >= reactionAt && distance <= 2f && !holdingCover && !healing)
-                facing = contactSearch.Look(now, toward, avoidanceHandedness);
+            else if (inspecting)
+                facing = searchLook;
             else if (searching && now >= reactionAt && distance > .2f)
                 facing = toward;
             else if (!canSee && !searching && displacement.sqrMagnitude > 0.000001f)
@@ -5613,6 +5636,7 @@ namespace Aaris.MapReview
             // Do not retain full sprint velocity while pressed into a wall.
             if ((hit & CollisionFlags.Sides) != 0 && dt > 0f)
             {
+                if (checkingSide) contactSearch.BlockStep();
                 horizontalVelocity = (afterMove - beforeMove) / dt;
                 horizontalVelocity.y = 0f;
             }
@@ -6134,9 +6158,9 @@ namespace Aaris.MapReview
         {
             if (!IsAlive || !AarisTacticalSoundQueue.Finite(origin)) return;
             if (now >= investigateUntil) reactionAt = now + (loud ? .18f : .28f);
-            contactSearch = default;
+            contactSearch.Hear(origin, now < investigateUntil, now);
             lastKnownPosition = origin;
-            investigateUntil = now + (loud ? 5f : 2.5f);
+            investigateUntil = Mathf.Max(investigateUntil, now + (loud ? 5f : 2.5f));
             lastThreatAt = now;
             if (loud && !virtualBody && deployAfter <= 0f && now >= nextCoverQuery && owner.TryClaimProactiveCover(now))
                 TrySeekTacticalCover(origin, now);
