@@ -1383,6 +1383,22 @@ namespace Aaris.MapReview
             return TryClaimOptionalModelBuild(true, Work.SceneUnload);
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // At three or more fixed steps per render, two physics deferrals
+        // can stack on each pressure deferral. Count the same rendered frame
+        // once toward both waits. A reserved frame can never spend a release.
+        private static void ObserveRequiredSceneWait(int frame)
+        {
+            if (lastPhysicsCatchupFrame != frame || consecutivePhysicsCatchupDeferrals == 0 ||
+                pressureDecisionFrame == frame) return;
+            bool hitch = Time.unscaledDeltaTime >= LongHitchThresholdSeconds ||
+                frame <= longHitchRecoveryThroughFrame;
+            if (hitch ? consecutiveLongHitchDeferrals < MaximumLongHitchConsecutiveDeferrals :
+                consecutivePressureDeferrals < MaximumPressureDeferralFrames)
+                ShouldDeferForFramePressure(frame);
+        }
+#endif
+
         private static bool TryClaimOptionalModelBuild(bool urgentScene, Work work = Work.General,
             bool due = false, bool probeOnly = false)
         {
@@ -1423,22 +1439,10 @@ namespace Aaris.MapReview
                 // main thread. Hierarchy builds share its import fence too.
                 if (IsOptionalImportBusy()) return false;
                 int frame = Time.frameCount;
+                if (urgentScene && claimedFrame == frame && DistrictPrefetchHeld)
+                    ObserveRequiredSceneWait(frame);
                 if (claimedFrame == frame)
                 {
-                    // The phone can run 3+ fixed steps on every slow frame.
-                    // A required district then waits through two physics
-                    // deferrals for each pressure deferral. Count the same
-                    // rendered frame once toward both waits. Never consume a
-                    // release on a reserved frame or bypass a native fence.
-                    if (urgentScene && DistrictPrefetchHeld && lastPhysicsCatchupFrame == frame &&
-                        consecutivePhysicsCatchupDeferrals > 0 && pressureDecisionFrame != frame)
-                    {
-                        bool hitch = Time.unscaledDeltaTime >= LongHitchThresholdSeconds ||
-                            frame <= longHitchRecoveryThroughFrame;
-                        if (hitch ? consecutiveLongHitchDeferrals < MaximumLongHitchConsecutiveDeferrals :
-                            consecutivePressureDeferrals < MaximumPressureDeferralFrames)
-                            ShouldDeferForFramePressure(frame);
-                    }
                     SameFrameDeferredAttempts++;
                     return false;
                 }

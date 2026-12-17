@@ -24,7 +24,7 @@ namespace Aaris.MapReview
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetGroups()
         {
-            LimitDistantProxies(false, default);
+            LimitDistantProxies(false, default(Vector3));
             groups.Clear();
             limited = dirty = false;
         }
