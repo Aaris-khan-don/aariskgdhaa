@@ -1,3 +1,7 @@
+## 17 December 2026 | Walking performance investigation and display pacing
+
+The current task starts at main 1acbbc1447cc4030c39b5b187674b04696a9c5f1. Investigate intermittent walking stalls, reduce rendering and CPU work, improve rival behavior, validate and merge. The selected host matched the clean baseline. All 2,020 original LFS payloads matched their digests and a fresh Unity Editor import passed in an isolated copy. A controlled 30 FPS test with a single lost 90 Hz refresh every second failed the original optional work detector. A local candidate uses the cached display interval and passes the expanded mobile and streaming fixtures. Native walks, render and combat comparisons, complete checks, publication and host sync remain pending. No Android build requested.
+
 ## 17 December 2026 | Ground streaming, dormant AI and far building submissions
 
 [PR #297](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/297) merged at 1acbbc1447cc4030c39b5b187674b04696a9c5f1. The reviewed head 1eb6abbb1a23ec34a30c2c06e3eb8bd8037dee58 on dd9b5d0a8ef7db32e732620b4f8ecc1a6aca74d3 and merged main share tree c0454d94e643bcfcc5bc1b14878f64a336c31fad. The selected Codespace fast-forwarded safely and the clean detached HEAD, 12 file digests and canonical main were verified. The sync used public HTTPS and left the configured remote unchanged.
