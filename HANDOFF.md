@@ -1,3 +1,11 @@
+## 18 December 2026 | PR #306 in verification
+
+PR #306 reviews cd5040b5b6c5eb78e057b892917cf35df1025212 from main c9c752dc26cf98423e3d91afd2f95fbcb0dc8a72. The seven source and test files on the branch match the verified tree 73a73411d7ecef16ef38e0496d822f1d9eb1f6d6. The existing checkout stays on the base revision during tests.
+
+Flight preparation spreads dormant shot effects, humanoid lookup and serial weapon texture requests across quiet frames. On approach, the ordinary pickup can complete any unfinished work. Mono Editor also spreads first-use compilation for ground poses, starter validation and held-gun alignment. Android C# compilation of 113 runtime files with IL2CPP symbols excluded the Editor preparation. No build or device measurements.
+
+Unity 6000.3.26f1 headless passed 149 uninstrumented gameplay assertions. Controlled instrumented runs with the director active at the same heading and loot seed measured the first on-foot frame at 28.12 ms on the base and 11.67 ms on the head. The first shotgun install measured 13.15 and 4.03 ms respectively. The 30 and 60 step routes each completed eight camera sweeps by trees, the upstairs gun pickup and a separate Gloo pickup from 5 to 6. A 180-second 100-rival combat run passed before the final Editor-only starter preparation change. Pending the last uninstrumented combat run, required checks, merge and safe checkout sync.
+
 ## 18 December 2026 | PR #305 merged and synchronized
 
 Main c9c752dc26cf98423e3d91afd2f95fbcb0dc8a72 contains reviewed head 2ca64cddb01190b5f27029e31110f5d8c9cdafdd from base ab8da76aaecf59edbf7b8473e85aae7727ebbdd4. The existing checkout was fast-forwarded and checked against the published revision. The working tree is clean. All 18 source and test files matched the reviewed tree. All 2,020 LFS payloads matched both size and SHA-256. Thirteen PR checks succeeded and two were skipped.
