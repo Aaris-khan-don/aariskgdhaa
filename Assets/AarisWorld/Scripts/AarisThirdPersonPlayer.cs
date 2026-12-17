@@ -1159,7 +1159,7 @@ namespace Aaris.MapReview
                 Vector3 shifted = delta + inwardCameraStep;
                 if (!CameraBlocked(pivot, shifted, shifted.magnitude, out _))
                 {
-                    centeredUntil = Time.unscaledTime + .8f;
+                    centeredUntil = Time.unscaledTime + ShoulderRetrySeconds;
                     return pivot + shifted;
                 }
             }
@@ -1167,6 +1167,27 @@ namespace Aaris.MapReview
         }
 
         private const float wallGap = 0.08f;
+        private const float ShoulderRetrySeconds = .8f;
+
+        private bool KeepCameraCentered(Vector3 pivot, Vector3 wanted, float now)
+        {
+            if (centeredUntil <= 0f) return false;
+            if (now < centeredUntil) return true;
+
+            // The player can stop beside the tree before the hold expires.
+            // Test the complete shoulder path once before releasing the
+            // spring. The rendered arm still gets its own sweep every frame.
+            Vector3 arm = wanted - pivot;
+            float length = arm.magnitude;
+            if (length > .5f && CameraBlocked(pivot, arm, length, out RaycastHit hit) &&
+                length - hit.distance + wallGap > .5f && hit.collider is TerrainCollider)
+            {
+                centeredUntil = now + ShoulderRetrySeconds;
+                return true;
+            }
+            centeredUntil = 0f;
+            return false;
+        }
 
         private static bool CameraBlocked(Vector3 pivot, Vector3 delta, float length, out RaycastHit hit)
         {
@@ -1352,7 +1373,8 @@ namespace Aaris.MapReview
             if (!walkingView) centeredUntil = 0f;
             // Let the existing spring finish the move past the trunk. The
             // sight reference remains at the intended shoulder throughout.
-            if (Time.unscaledTime < centeredUntil) wanted -= shoulderAxis * shoulderOffset;
+            if (KeepCameraCentered(pivot, wanted, Time.unscaledTime))
+                wanted -= shoulderAxis * shoulderOffset;
             // Follow only the planar distance actually resolved by Move.
             // This keeps the shoulder steady when frame times alternate
             // while the spring still blends turns, stairs, ADS and landing.

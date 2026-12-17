@@ -159,6 +159,8 @@ namespace Aaris.MapReview.Editor
             var until = motor.GetField("centeredUntil", Private);
             var resolve = (Func<Vector3, Vector3, Vector3>)motor.GetMethod("ObstructionSafe", Private)
                 .CreateDelegate(typeof(Func<Vector3, Vector3, Vector3>), player);
+            var keepCentered = (Func<Vector3, Vector3, float, bool>)motor.GetMethod("KeepCameraCentered", Private)
+                .CreateDelegate(typeof(Func<Vector3, Vector3, float, bool>), player);
             Vector3 savedStep = (Vector3)step.GetValue(player);
             float savedUntil = (float)until.GetValue(player);
             try
@@ -182,6 +184,20 @@ namespace Aaris.MapReview.Editor
                     !Physics.SphereCast(pivot, .18f, (shifted - pivot).normalized, out _,
                         Vector3.Distance(pivot, shifted) + .08f, Physics.DefaultRaycastLayers,
                         QueryTriggerInteraction.Ignore), "The inward step retains an unobstructed camera arm");
+                // Release the stick at the tree. The old timer let the
+                // spring snap forward more than three metres while idle.
+                step.SetValue(player, Vector3.zero);
+                float retry = (float)until.GetValue(player);
+                Check(keepCentered(pivot, target, retry) &&
+                    (float)until.GetValue(player) > retry,
+                    "Stopping beside a trunk postpones the blocked shoulder return");
+                float nextRetry = (float)until.GetValue(player);
+                Check(keepCentered(pivot, shifted, retry + .1f) &&
+                    (float)until.GetValue(player) == nextRetry,
+                    "A held camera waits for the next shoulder check");
+                Check(!keepCentered(pivot, shifted, nextRetry) &&
+                    (float)until.GetValue(player) == 0f && !keepCentered(pivot, target, nextRetry + 1f),
+                    "A clear return releases centering until a new graze");
                 // Returning to the shoulder at 90 steps/s exposed a second
                 // graze. Replay its 86 cm loss, including the 8 cm wall gap.
                 Vector3 returning = pivot + arm.normalized * (tree.distance + .78f);

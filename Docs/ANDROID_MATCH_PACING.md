@@ -20,17 +20,29 @@ Shorter walks through the same eight-metre section revealed another graze while 
 | 90 | 3.34 m | 0.14 m |
 | 120 | 3.33 m | 0.11 m |
 
+### Stopping beside the trunk
+
+Releasing the stick during the 0.8 second hold exposed a separate snap. The spring returned to the obstructed shoulder after the player stopped, when a walking correction was no longer possible. On expiry the camera now checks the full shoulder path once. A terrain obstruction that would shorten it by more than 50 cm renews the hold. A clear path releases the spring. The final camera sweep still runs through the same padding, and aim, fire and instant handoffs cancel the hold.
+
+In a disposable copy of the four-tile scene, start at (−513.9305, 15.49, −141.99) with yaw −0.5° and pitch 12°. After 100 rivals spawn, reset the player, idle for one second, walk forward at full stick and release as Z passes −137.35, −136.96 or −136.57. Run each five-second trial at 30, 45, 60, 90 and 120 fixed simulation steps per second. Count stationary samples from half a second after stick release when player travel is under 1 mm per step.
+
+The two Editor runs had matching reported stop positions and 2,196 stationary samples each. With the previous camera, the maximum stationary step was 3.1622 m. After the change it was 0.0001 m at the recorded precision. The largest step anywhere in the measured approach and stop was 0.4238 m at 30 simulation steps per second. These are spatial distances. The native gameplay fixture also checks that the camera retries a blocked shoulder and releases a clear one.
+
 ### Walking on high-refresh displays
 
 The Android scheduler now uses the cached panel period when a single missed refresh is shorter than its old delay threshold. At a 30 FPS cap the normal interval is 33.3 ms. Losing one refresh yields about 50 ms at 60 Hz, 44.4 ms at 90 Hz or 41.7 ms at 120 Hz. The last two can be invisible to the old 1.42× test. At 120 Hz even the strict greater-than-1.25× check can miss a whole refresh.
 
 The short history still repays one miss after three on-time frames. The longer history still requires recurring late windows in both halves of eight windows. Both now allow 80% of a display tick, with a jitter floor of 10% of the game interval and their previous thresholds as ceilings. Switching display modes clears the relevant history even if the cap stays at 30. A sparse signal alone only spaces optional loading. It leaves image quality, mandatory loads, collision and touch response unchanged.
 
+The 24-frame record of double-length stalls resets on the same display change as the short missed-frame debt. Two separate stalls on the new display can qualify again. The C# replay switches from 90 to 120 Hz at a constant 30 FPS target.
+
 The opt-in capture retains the original 1.42× count. Each minute now also reports **late <100 ms**, including how many of those intervals had streaming work in the preceding frame. This count uses the longer history's timing threshold and the target in effect when the frame started. The counts overlap. A matching work flag shows coincidence and cannot establish the cause.
 
 ### Searching after a lost contact
 
 A rival near the last confirmed location listens briefly and looks across the likely exit. Two fresh, plausible footstep positions can suggest which side to check. A quiet step cannot shorten an ongoing gunshot investigation. Repeated clues at the same spot keep the original heading and permit another look without repeating the sidestep. The new step uses the normal grounded motor. A patient rival holds position, a cautious rival takes a shorter step, and contact with a wall cancels the step. Firing still requires current sight and an attacker slot.
+
+An upstairs sound at the same horizontal position preserves a blocked step. For a new horizontal clue the full three-dimensional distance must be plausible before it can suggest a direction. A first clue at match time zero is valid.
 
 ### Scheduling during combat
 
