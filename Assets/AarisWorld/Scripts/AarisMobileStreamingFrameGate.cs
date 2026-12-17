@@ -140,12 +140,15 @@ namespace Aaris.MapReview
                 // and a 250 ms stall clears it outright. Track those episodes
                 // independently, once per presented frame, including when no
                 // streamer asked for a slot. Discard stale or suspended time.
-                if (!continuous || budget != observedBudget || !(elapsed > 0f && elapsed < 2f))
+                // Switching 90 <-> 120 Hz can keep the same 30 FPS budget.
+                // Start both short histories on the same display sample.
+                bool cadenceChanged = budget != observedBudget ||
+                    System.Math.Abs(observedRefresh - RefreshSeconds) > .00025f;
+                if (!continuous || cadenceChanged || !(elapsed > 0f && elapsed < 2f))
                     recentStalls = 0;
                 else
                     recentStalls = ((recentStalls << 1) | (elapsed >= 1.95f * budget ? 1u : 0u)) & 0x00FFFFFFu;
-                if (budget != observedBudget || elapsed >= LongHitchThresholdSeconds ||
-                    System.Math.Abs(observedRefresh - RefreshSeconds) > .00025f)
+                if (cadenceChanged || elapsed >= LongHitchThresholdSeconds)
                 {
                     observedBudget = budget;
                     observedRefresh = RefreshSeconds;

@@ -211,6 +211,26 @@ internal static class StreamingAdmissionTests
         AarisMobileStreamingFrameGate.BeginBudgetFrame();
         Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch && Screen.reads == 2,
             "Reused frame debt at a different panel rate and identical target");
+
+        Configure(refreshHz: 90);
+        for (int i = 1; i <= 120; ++i)
+        {
+            Frame(i, i == 104 || i == 116 ? 2f / 30f : 1f / 30f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        }
+        Check(AarisMobileStreamingFrameGate.LimitViewPrefetch, "Lost separated double presents");
+        Screen.resolution = new Resolution { refreshRateRatio = new RefreshRate { value = 120 } };
+        Frame(121, 1f / 30f);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch && Screen.reads == 2,
+            "Double presents from the old mode still blocked camera prefetch");
+        for (int i = 122; i <= 130; ++i)
+        {
+            Frame(i, i == 122 || i == 130 ? 2f / 30f : 1f / 30f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(AarisMobileStreamingFrameGate.LimitViewPrefetch == (i == 130),
+                "New mode needs two fresh, separate stalls");
+        }
     }
 
     private static void SustainedTurn()

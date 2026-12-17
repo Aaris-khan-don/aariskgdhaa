@@ -492,12 +492,27 @@ internal sealed class RivalPacingTests
             search.Look(15, forward, -hand);
             Check(search.Look(15.4f, forward, -hand).x * hand < 0, "stale movement tracked");
 
-            foreach (string cue in new[] { "crossing", "teleport", "expired", "late", "vertical" })
+            var stairs = new ContactSearch();
+            stairs.Hear(forward * 3f, false, 15f);
+            stairs.Look(15f, forward, hand);
+            stairs.BlockStep();
+            stairs.Hear(forward * 3f + Vector3.up * 2f, true, 15.45f);
+            Check(stairs.Look(15.5f, forward, -hand).x * hand > 0 &&
+                stairs.CheckSide(15.9f, 0, false) == default,
+                "A change of floor restarted a blocked lateral step");
+
+            var early = new ContactSearch();
+            early.Hear(forward * 3f, false, 0f);
+            early.Hear(forward * 3f + new Vector3(2f * hand, 0, 0), true, .4f);
+            early.Look(.5f, forward, -hand);
+            Check(early.CheckSide(.9f, 0, false).x * hand > 0, "Lost first sound at match time zero");
+
+            foreach (string cue in new[] { "crossing", "teleport", "expired", "late", "vertical", "floorJump" })
             {
                 var audio = new ContactSearch();
                 audio.Hear(forward * 3, false, 20f);
                 Vector3 delta = cue == "vertical" ? new Vector3(0, 2, 0) :
-                    new Vector3(hand * (cue == "teleport" ? 7f : 2f), 0, 0);
+                    new Vector3(hand * (cue == "teleport" ? 7f : 2f), cue == "floorJump" ? 5f : 0f, 0);
                 audio.Hear(forward * 3 + delta, true, cue == "expired" ? 21.8f : 20.4f);
                 float arrival = cue == "late" || cue == "expired" ? 22f : 20.5f;
                 audio.Look(arrival, forward, -hand);

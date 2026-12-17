@@ -145,7 +145,7 @@ namespace Aaris.MapReview
         {
             private Vector3 bearing, origin, soundTravel;
             private float side, startedAt, heardAt;
-            private bool blocked;
+            private bool blocked, heard;
 
             internal void Observe(Vector3 feet, Vector3 current, Vector3 previous, float seconds)
             {
@@ -153,6 +153,7 @@ namespace Aaris.MapReview
                 origin = current;
                 soundTravel = default;
                 heardAt = 0f;
+                heard = false;
                 blocked = false;
                 if (seconds <= 0f || seconds > .4f)
                 {
@@ -176,17 +177,21 @@ namespace Aaris.MapReview
                 // footstep. Repeated sounds in a doorway must not rewind
                 // the scan, but a trail moving out of it should redirect us.
                 Vector3 trail = sound - origin;
+                float travelSquared = trail.sqrMagnitude;
+                // Search footwork is planar. A jump or a sound upstairs
+                // cannot reopen a blocked sidestep at the same doorway.
+                trail.y = 0f;
                 if (continuing && trail.sqrMagnitude <= 1.5f * 1.5f) return;
                 float elapsed = now - heardAt;
-                bool recent = continuing && heardAt > 0f && elapsed > 0f && elapsed <= .7f;
+                bool recent = continuing && heard && elapsed > 0f && elapsed <= .7f;
                 this = default;
                 origin = sound;
                 heardAt = now;
+                heard = true;
                 // Two nearby cues can suggest a crossing. Reject abrupt
-                // jumps and never extrapolate a hidden target position.
-                trail.y = 0f;
+                // jumps in any axis, even though only XZ guides the step.
                 float reach = .25f + 7f * elapsed;
-                if (recent && trail.sqrMagnitude <= reach * reach) soundTravel = trail;
+                if (recent && travelSquared <= reach * reach) soundTravel = trail;
             }
 
             internal bool AtContact(float distance) =>
