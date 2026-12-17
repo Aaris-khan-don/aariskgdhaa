@@ -370,7 +370,10 @@ namespace Aaris.MapReview
             // the heap replaces a full 100-slot roster scan with O(log 100)
             // rescheduling and performs no allocation or Unity search.
             int processed = 0, turns = 0;
-            bool budgeted = AarisMobileStreamingFrameGate.IsConstrainedDevice();
+            // A fast phone can become overloaded mid-match. Share the same
+            // frame-stable signal as streaming while keeping roster size and
+            // the deadlines for active fighters independent of presentation.
+            bool budgeted = AarisMobileStreamingFrameGate.PaceOptionalWork;
             int turnLimit = RivalCount;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // A single late present should not be followed by a burst of
@@ -6277,7 +6280,7 @@ namespace Aaris.MapReview
         {
             EnsurePhysicalCombatBuffers();
             nextCoverQuery = now + 1.5f;
-            if (AarisMobileStreamingFrameGate.IsConstrainedDevice())
+            if (AarisMobileStreamingFrameGate.PaceOptionalWork)
             {
                 owner.QueueCoverSearch(this, attackerPosition, now);
                 return;

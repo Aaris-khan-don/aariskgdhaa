@@ -1116,6 +1116,8 @@ namespace Aaris.MapReview
             cleanupCompletionFrame = -1;
             CleanupDeferredAttempts = SameFrameDeferredAttempts = ImportDeferredAttempts = 0;
         }
+#else
+        internal static bool PaceOptionalWork => false;
 #endif
 
         // Called when an authored additive scene starts loading or unloading.

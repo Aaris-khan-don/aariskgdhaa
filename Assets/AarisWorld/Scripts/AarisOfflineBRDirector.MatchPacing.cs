@@ -83,9 +83,13 @@ namespace Aaris.MapReview
         private static bool TryReserveSearch(int slot, SightTurn[] turns,
             System.Collections.Generic.Queue<int> waiters, ref int frameStamp, ref int seats, bool alternative)
         {
-            if (!AarisMobileStreamingFrameGate.IsConstrainedDevice() ||
-                (uint)slot >= RivalCount) return true;
+            if ((uint)slot >= RivalCount) return true;
             int frame = Time.frameCount + 1; // zero is the unused seat stamp
+            // When temporary pacing ends, finish the outstanding FIFO over
+            // bounded frames. Dropping the limit on its last reservation
+            // would let every remaining caller search in that same frame.
+            if (!AarisMobileStreamingFrameGate.PaceOptionalWork && waiters.Count == 0 &&
+                frameStamp != frame) return true;
             if (frameStamp != frame)
             {
                 frameStamp = frame;
