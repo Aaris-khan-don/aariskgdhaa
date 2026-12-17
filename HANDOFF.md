@@ -1,3 +1,9 @@
+## 18 December 2026 | PR #305 in validation
+
+Base ab8da76aaecf59edbf7b8473e85aae7727ebbdd4. Ready branch perf/aris-room-streaming at 2ca64cddb01190b5f27029e31110f5d8c9cdafdd. All 18 files match the reviewed tree. This change paces forest and landing work, gives nearby room pickups priority, varies layouts by home and adds location and camera details to opt-in traces.
+
+The hydrated map passed 5,800 placement checks and registered 211 weapon and Gloo pairs. An upstairs gun and its separate canister were collected in both route trials. The immediate starter retains a synchronous inventory transaction and avoids building a second FBX. Source and mobile fixtures pass. Rechecking the detailed HUD smoke test after preserving the five-argument drop entry point, the multi-match scenario and long combat run. Check CI before merging and synchronize the existing checkout afterward. Android rendering and on-device frame pacing are unverified. No APK build.
+
 ## 17 December 2026 | PR #303 merged and synchronized
 
 Main ab8da76aaecf59edbf7b8473e85aae7727ebbdd4 includes reviewed head 833cf2369ce9b65c7c2af2a7f3bfddc3fd2a0863 from base 43f0cc11ed63f665d9c67e07359f1f200efbe348. The existing checkout was fast-forwarded to the merged main revision. HEAD and the published revision match, the working tree is clean, and all 2,020 Git LFS file hashes matched.
