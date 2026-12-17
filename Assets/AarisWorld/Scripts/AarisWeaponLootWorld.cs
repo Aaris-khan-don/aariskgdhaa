@@ -1087,7 +1087,20 @@ namespace Aaris.MapReview
             }
 
             Vector3 center = floor.point + Vector3.up * 0.43f;
-            if (Physics.CheckCapsule(center + Vector3.down * .05f,
+            if (c.roomFloor != null && player != null)
+            {
+                // A player can land on a room slot before its turn to stream.
+                // Exclude only that player's body, as for dropped supplies.
+                // A saturated buffer cannot prove that the space is clear.
+                int count = Physics.OverlapCapsuleNonAlloc(center + Vector3.down * .05f,
+                    center + Vector3.up * .25f, .19f, dropBlockers,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                if (count >= dropBlockers.Length) return false;
+                for (int i = 0; i < count; i++)
+                    if (dropBlockers[i] != null && !dropBlockers[i].transform.IsChildOf(player))
+                        return false;
+            }
+            else if (Physics.CheckCapsule(center + Vector3.down * .05f,
                 center + Vector3.up * .25f, .19f,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return false; // no inside-wall or furniture placement

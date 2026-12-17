@@ -124,11 +124,40 @@ namespace Aaris.MapReview.Editor
                     Require((bool)Call(world, "TryResolve", args) &&
                         ((Vector3)args[2] - p).sqrMagnitude < .01f,
                         "ROOM_FLOOR_FAIL " + home.name + " seed=" + seed + " item=" + i + " at " + p);
+                    if (checks == 1) VerifyOccupiedRoomSlot(world, args, p);
                     checks++;
                 }
                 previous = points.ToArray();
             }
             return (previous.Length - 3) / 2;
+        }
+
+        private static void VerifyOccupiedRoomSlot(AarisWeaponLootWorld world, object[] args, Vector3 point)
+        {
+            var body = new GameObject("Early arrival at Gloo pickup");
+            var other = new GameObject("Separate obstacle");
+            try
+            {
+                body.transform.position = point;
+                var capsule = body.AddComponent<CharacterController>();
+                capsule.center = Vector3.up * .95f;
+                capsule.height = 1.8f;
+                capsule.radius = .3f;
+                Physics.SyncTransforms();
+                Require(!(bool)Call(world, "TryResolve", args), "UNRELATED_CAPSULE_IGNORED");
+                Set(world, "player", body.transform);
+                Require((bool)Call(world, "TryResolve", args), "PLAYER_BLOCKED_ROOM_PICKUP");
+                other.transform.position = point + Vector3.up * .45f;
+                other.AddComponent<BoxCollider>().size = Vector3.one * .25f;
+                Physics.SyncTransforms();
+                Require(!(bool)Call(world, "TryResolve", args), "PLAYER_MASKED_SECOND_BLOCKER");
+            }
+            finally
+            {
+                Set(world, "player", null);
+                Object.DestroyImmediate(other);
+                Object.DestroyImmediate(body);
+            }
         }
     }
 }
