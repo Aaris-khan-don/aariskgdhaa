@@ -37,7 +37,7 @@ namespace Aaris.MapReview
             internal Vector3 extents;
             internal float uniformInverseScale;
             // Same two vectors as Bounds. A virtual step checks the floor
-            // and two capsule samples against every piece of a house.
+            // and two capsule samples against nearby pieces of a house.
             // Form the static limits once and the moving limits once per
             // query. Keep the inclusive comparisons of Bounds.Intersects.
             internal Vector3 min, max;
@@ -51,6 +51,78 @@ namespace Aaris.MapReview
         // Both the shape transforms and the owning collider's inverse transform
         // are captured during the streamer's static index build, never per ray.
         private PreparedBox[] prepared;
+        private FootprintIndex footprints;
+
+        // Each small probe looks up its low XZ corner. A shape is indexed
+        // from (min - Span) to max, so even a probe straddling a cell edge
+        // visits every possible overlap once, in authored order. Wider probes
+        // and small structures take the original exhaustive path.
+        private sealed class FootprintIndex
+        {
+            internal const float Span = .75f;
+            private const int Side = 4;
+            private readonly float left, back, scaleX, scaleZ;
+            private readonly int[] starts = new int[Side * Side + 1];
+            internal readonly byte[] pieces; // MaximumShapes is 192.
+
+            internal FootprintIndex(PreparedBox[] boxes)
+            {
+                Vector3 lo = boxes[0].min, hi = boxes[0].max;
+                for (int i = 1; i < boxes.Length; i++)
+                {
+                    lo = Vector3.Min(lo, boxes[i].min);
+                    hi = Vector3.Max(hi, boxes[i].max);
+                }
+                left = lo.x;
+                back = lo.z;
+                scaleX = Side / Mathf.Max(1f, hi.x - left);
+                scaleZ = Side / Mathf.Max(1f, hi.z - back);
+                // Count, prefix-sum, then fill backwards using the same array
+                // as write cursors. Nothing is allocated during movement.
+                for (int i = 0; i < boxes.Length; i++) Insert(in boxes[i], i, false);
+                for (int c = 1; c < starts.Length; c++) starts[c] += starts[c - 1];
+                pieces = new byte[starts[Side * Side]];
+                for (int i = boxes.Length - 1; i >= 0; i--) Insert(in boxes[i], i, true);
+            }
+
+            private static int Cell(float v) => !(v > 0f) ? 0 : v >= Side ? Side - 1 : (int)v;
+            private int X(float x) => Cell((x - left) * scaleX);
+            private int Z(float z) => Cell((z - back) * scaleZ);
+
+            private void Insert(in PreparedBox box, int index, bool fill)
+            {
+                int x0 = X(box.min.x - Span), x1 = X(box.max.x);
+                int z0 = Z(box.min.z - Span), z1 = Z(box.max.z);
+                for (int z = z0; z <= z1; z++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        int cell = z * Side + x;
+                        if (fill) pieces[--starts[cell]] = (byte)index;
+                        else starts[cell]++;
+                    }
+            }
+
+            internal void Range(in Vector3 low, out int begin, out int end)
+            {
+                int cell = Z(low.z) * Side + X(low.x);
+                begin = starts[cell];
+                end = starts[cell + 1];
+            }
+        }
+
+        private byte[] Candidates(in Vector3 low, in Vector3 high, out int begin, out int end)
+        {
+            if (footprints != null && high.x - low.x <= FootprintIndex.Span &&
+                high.z - low.z <= FootprintIndex.Span)
+            {
+                footprints.Range(in low, out begin, out end);
+                return footprints.pieces;
+            }
+            begin = 0;
+            end = prepared.Length;
+            return null;
+        }
+
         public int ShapeCount => shapes != null ? shapes.Length : 0;
         internal bool HasPreparedShapes => prepared != null && prepared.Length > 0;
 
@@ -70,14 +142,20 @@ namespace Aaris.MapReview
                     throw new ArgumentException("Architectural cover contains an invalid solid box.",
                         nameof(authoredShapes));
             shapes = (BoxShape[])authoredShapes.Clone();
-            prepared = null;
+            Invalidate();
         }
 
-        private void OnValidate() => prepared = null;
+        private void OnValidate() => Invalidate();
+
+        private void Invalidate()
+        {
+            prepared = null;
+            footprints = null;
+        }
 
         internal bool PrepareCachedGeometry(Matrix4x4 worldToLocal, Bounds colliderBounds)
         {
-            prepared = null;
+            Invalidate();
             if (!ValidCount(shapes) || !Finite(worldToLocal) ||
                 !Finite(colliderBounds.center) || !Finite(colliderBounds.extents) ||
                 colliderBounds.size.x <= 0f || colliderBounds.size.y <= 0f ||
@@ -140,10 +218,12 @@ namespace Aaris.MapReview
                     Mathf.Abs(wx.z) + Mathf.Abs(wy.z) + Mathf.Abs(wz.z));
                 if (!Finite(toWorld) || !Finite(worldExtent)) return false;
                 Bounds bounds = new Bounds(toWorld.MultiplyPoint3x4(Vector3.zero), worldExtent * 2f);
+                if (!Finite(bounds.min) || !Finite(bounds.max)) return false;
                 cache[i] = new PreparedBox { worldToShape = inverse,
                     extents = extent, uniformInverseScale = uniform ? scale : 0f,
                     min = bounds.min, max = bounds.max };
             }
+            if (cache.Length >= 24) footprints = new FootprintIndex(cache);
             prepared = cache;
             return true;
         }
@@ -223,9 +303,13 @@ namespace Aaris.MapReview
             if (!HasPreparedShapes || !Finite(probe.center) || !Finite(probe.extents))
                 return true;
             Vector3 low = probe.min, high = probe.max;
-            for (int i = 0; i < prepared.Length; i++)
+            byte[] pieces = Candidates(in low, in high, out int begin, out int end);
+            for (int j = begin; j < end; j++)
+            {
+                int i = pieces == null ? j : pieces[j];
                 if (prepared[i].Intersects(in low, in high) &&
                     BoxOverlaps(in prepared[i], probe)) return true;
+            }
             return false;
         }
 
@@ -274,8 +358,10 @@ namespace Aaris.MapReview
             Bounds capsuleBounds = new Bounds(feet + Vector3.up * (height * .5f),
                 new Vector3(radius * 2f, height, radius * 2f));
             Vector3 low = capsuleBounds.min, high = capsuleBounds.max;
-            for (int i = 0; i < prepared.Length; i++)
+            byte[] pieces = Candidates(in low, in high, out int begin, out int end);
+            for (int j = begin; j < end; j++)
             {
+                int i = pieces == null ? j : pieces[j];
                 if (!prepared[i].Intersects(in low, in high)) continue;
                 ref PreparedBox box = ref prepared[i];
                 if (box.uniformInverseScale <= 0f)
@@ -346,8 +432,10 @@ namespace Aaris.MapReview
             Bounds supportProbe = new Bounds(feet + Vector3.up * ((maximumRise - maximumDrop) * .5f),
                 new Vector3(.002f, maximumRise + maximumDrop, .002f));
             Vector3 low = supportProbe.min, high = supportProbe.max;
-            for (int i = 0; i < prepared.Length; i++)
+            byte[] pieces = Candidates(in low, in high, out int begin, out int end);
+            for (int j = begin; j < end; j++)
             {
+                int i = pieces == null ? j : pieces[j];
                 if (!prepared[i].Intersects(in low, in high)) continue;
                 ref PreparedBox box = ref prepared[i];
                 Vector3 localOrigin = box.worldToShape.MultiplyPoint3x4(origin);
