@@ -102,6 +102,15 @@ namespace Aaris.MapReview.Editor
             var first = ((Array)Read("minutes")).GetValue(0);
             Require((int)first.GetType().GetField("overBudget", Hidden).GetValue(first) == 1,
                 "THIRTY_THREE_MS_MISCLASSIFIED_ACROSS_CADENCE_CHANGE");
+            record(249f); record(250f); record(500f); record(1000f); record(33f); record(800f);
+            first = ((Array)Read("minutes")).GetValue(0);
+            Require((int)Read("longestStallRun") == 3 &&
+                (int)first.GetType().GetField("halfSecond", Hidden).GetValue(first) == 3 &&
+                (int)first.GetType().GetField("oneSecond", Hidden).GetValue(first) == 1,
+                "EXTREME_STALL_BOUNDARIES_WRONG");
+            var pause = Bind<Action<bool>>("OnApplicationPause");
+            pause(true); pause(false);
+            Require((int)Read("stallRun") == 0, "PAUSE_JOINED_UNRELATED_STALL_RUNS");
             // Warm delegates/counter access before the allocation measurement.
             for (int i = 0; i < 32; i++) record(21f);
             start(120);
@@ -149,6 +158,9 @@ namespace Aaris.MapReview.Editor
             Require(summary.Contains("Minute 1 | frames 2858 |") &&
                 summary.Contains("Minute 2 | frames 142 |") && !summary.Contains("Minute 3 |") &&
                 summary.Contains(">=50 ms 0 | >=100 ms 0"), "MINUTE_SPLIT_OR_RESET_WRONG");
+            Require(summary.Contains("Longest run >=250 ms 0 frames") &&
+                summary.Contains(">=500 ms 0 | >=1000 ms 0") &&
+                summary.Contains("draws >=100 ms n/a (0 samples)"), "STALE_STALL_OR_DRAW_EVIDENCE");
             Require(summary.Contains("worst 21.0 ms | paced target 60.0-60.0 FPS | >=1.42x interval 0"),
                 "MISSING_MINUTE_PACING_SUMMARY");
         }

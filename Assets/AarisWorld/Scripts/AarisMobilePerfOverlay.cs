@@ -48,7 +48,7 @@ namespace Aaris.MapReview
             internal long gcBytes, draws, setPasses;
             internal float durationMs, cpuMainMs, cpuRenderMs;
         }
-        private int hitchCount;
+        private int hitchCount, stallRun, longestStallRun;
         private int drawCount, batchCount, setPassCount, gcCount;
         private double drawTotal, batchTotal, setPassTotal, gcTotal;
         private long gcPeak;
@@ -61,7 +61,9 @@ namespace Aaris.MapReview
         private struct MinuteSample
         {
             internal int frames, late, stalls, drawSamples, gcSamples, submissionsSaved;
-            internal int overBudget;
+            internal int overBudget, halfSecond, oneSecond, slowDrawSamples, streamingStalls;
+            internal double slowDraws;
+            internal long peakDraws;
             internal float fastestMs, slowestMs, worstMs;
             internal double elapsedMs, draws, allocated;
             internal int lastThermal;
@@ -262,6 +264,7 @@ namespace Aaris.MapReview
             if (minutes == null) minutes = new MinuteSample[MaximumCaptureSeconds / 60];
             else Array.Clear(minutes, 0, minutes.Length);
             captureFrames = captureStalls = captureLongStalls = hitchCount = 0;
+            stallRun = longestStallRun = 0;
             previousBudgetMs = 0f;
             drawCount = batchCount = setPassCount = gcCount = 0;
             drawTotal = batchTotal = setPassTotal = gcTotal = 0d;
@@ -309,8 +312,22 @@ namespace Aaris.MapReview
                 if (ms >= previousBudgetMs * 1.42f) minute.overBudget++;
             }
             if (ms >= 50f) minute.late++;
-            if (ms >= 100f) minute.stalls++;
-            if (draws >= 0) { minute.draws += draws; minute.drawSamples++; }
+            stallRun = ms >= 250f ? stallRun + 1 : 0;
+            longestStallRun = Math.Max(stallRun, longestStallRun);
+            if (ms >= 500f) minute.halfSecond++;
+            if (ms >= 1000f) minute.oneSecond++;
+            if (ms >= 100f)
+            {
+                minute.stalls++;
+                if (AarisMobileStreamingFrameGate.PreviousFrameWorkMask != 0) minute.streamingStalls++;
+            }
+            if (draws > 0)
+            {
+                minute.draws += draws;
+                minute.drawSamples++;
+                minute.peakDraws = Math.Max(minute.peakDraws, draws);
+                if (ms >= 100f) { minute.slowDraws += draws; minute.slowDrawSamples++; }
+            }
             minute.submissionsSaved += AarisOfflineBRDirector.PreviousGearSavings;
             minute.lastThermal = AarisAndroidThermalGovernor.ThermalStatus;
             if (gcBytes >= 0)
@@ -348,7 +365,9 @@ namespace Aaris.MapReview
         {
             if (!recorder.Valid || recorder.Count == 0) return -1;
             long value = recorder.LastValue;
-            if (value < 0) return -1;
+            // A backend can expose the render counters but produce only
+            // zeroes. Include only positive observations from rendered frames.
+            if (value <= 0) return -1;
             total += value;
             count++;
             return value;
@@ -444,6 +463,8 @@ namespace Aaris.MapReview
                 FormatAverage(batchTotal, batchCount), activeRenderers,
                 FormatAverage(gcTotal, gcCount), gcPeak >= 0 ? gcPeak.ToString(CultureInfo.InvariantCulture) : "n/a",
                 hitchCount, FormatAverage(setPassTotal, setPassCount));
+            report.AppendFormat(CultureInfo.InvariantCulture,
+                "\nLongest run >=250 ms {0} frames | render counts use positive samples", longestStallRun);
             for (int i = 0; i < minutes.Length; i++)
             {
                 MinuteSample m = minutes[i];
@@ -459,6 +480,13 @@ namespace Aaris.MapReview
                     report.AppendFormat(CultureInfo.InvariantCulture,
                         " | paced target {0:F1}-{1:F1} FPS | >=1.42x interval {2}",
                         1000f / m.slowestMs, 1000f / m.fastestMs, m.overBudget);
+                report.AppendFormat(CultureInfo.InvariantCulture,
+                    " | >=500 ms {0} | >=1000 ms {1} | >=100 ms with streaming work {2}" +
+                    " | draws <100 ms {3} ({4} samples) | draws >=100 ms {5} ({6} samples) | peak draws {7}",
+                    m.halfSecond, m.oneSecond, m.streamingStalls,
+                    FormatAverage(m.draws - m.slowDraws, m.drawSamples - m.slowDrawSamples),
+                    m.drawSamples - m.slowDrawSamples, FormatAverage(m.slowDraws, m.slowDrawSamples),
+                    m.slowDrawSamples, m.drawSamples > 0 ? m.peakDraws.ToString(CultureInfo.InvariantCulture) : "n/a");
             }
             int retained = Math.Min(hitchCount, hitches.Length);
             report.Append("\nFrame intervals include the FPS cap; they are not CPU work time.");
@@ -528,6 +556,7 @@ namespace Aaris.MapReview
             if (paused)
             {
                 if (capturePausedAt < 0f) capturePausedAt = Time.unscaledTime;
+                stallRun = 0;
             }
             else if (capturePausedAt >= 0f)
             {
