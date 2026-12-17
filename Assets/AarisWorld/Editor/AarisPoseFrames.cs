@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 namespace Aaris.MapReview.Editor {
-[InitializeOnLoad] public static class AarisPoseFrames {
+[InitializeOnLoad] public static partial class AarisPoseFrames {
 const string Dir="/tmp/aaris-codespaces/motion-frames";
 const string Req=Dir+"/capture.request";
 static readonly string[] Names={"01_Standing","02_Crouch","03_Prone","04_Walk","05_Sprint","06_Jump"};
@@ -796,7 +796,8 @@ if(EditorApplication.isPlaying)EditorApplication.isPlaying=false;
 if(SessionState.GetBool("pose.batch",false)){
 SessionState.EraseBool("pose.batch");
 SessionState.EraseBool("pose.diag");
-int code=(reason=="SUCCESS_18_REAL_FRAMES"||
+SessionState.EraseBool(ContactKey);
+int code=(reason=="SUCCESS_CONTACT_REVIEW"||reason=="SUCCESS_18_REAL_FRAMES"||
  reason=="SUCCESS_PRONE_DIAGNOSTIC"||
  reason=="SUCCESS_PRONE_GEOMETRY_ONLY"||
  reason=="SUCCESS_STANCE_JUMP_MOTOR"||
@@ -896,11 +897,20 @@ if(cap!=null){
 cap.enabled=false;pos.y=t.SampleHeight(pos)+o.y+3f;d.transform.position=pos;cap.enabled=true;
 Log("EDITOR_ONLY_FAST_FORWARD_TO_TOUCHDOWN");
 }break;}}
-if(d.HasLanded&&b!=null){Stage(0,p,b);return;}
+if(d.HasLanded&&b!=null){
+ if(SessionState.GetBool(ContactKey,false)){
+  try{BeginContactReview(p,b);}catch(Exception ex){EndContactReview(p,ex.Message);}
+ }else Stage(0,p,b);
+ return;
+}
 if(age>85)Finish("TIMEOUT_"+d.Phase);
 return;
 }
 if(b==null){Finish("NO_BATTLE_COMPONENT");return;}
+if(SessionState.GetBool(ContactKey,false)){
+ try{ReviewContacts(p,b,n);}catch(Exception ex){EndContactReview(p,ex.Message);}
+ return;
+}
 int count=SessionState.GetInt("pose.count",0);
 if(SessionState.GetBool("pose.motionMatrix",false))
  ObserveMotionContacts(p,n);
