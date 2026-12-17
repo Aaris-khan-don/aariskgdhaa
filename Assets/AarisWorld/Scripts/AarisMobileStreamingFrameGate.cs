@@ -1425,6 +1425,20 @@ namespace Aaris.MapReview
                 int frame = Time.frameCount;
                 if (claimedFrame == frame)
                 {
+                    // The phone can run 3+ fixed steps on every slow frame.
+                    // A required district then waits through two physics
+                    // deferrals for each pressure deferral. Count the same
+                    // rendered frame once toward both waits. Never consume a
+                    // release on a reserved frame or bypass a native fence.
+                    if (urgentScene && DistrictPrefetchHeld && lastPhysicsCatchupFrame == frame &&
+                        consecutivePhysicsCatchupDeferrals > 0 && pressureDecisionFrame != frame)
+                    {
+                        bool hitch = Time.unscaledDeltaTime >= LongHitchThresholdSeconds ||
+                            frame <= longHitchRecoveryThroughFrame;
+                        if (hitch ? consecutiveLongHitchDeferrals < MaximumLongHitchConsecutiveDeferrals :
+                            consecutivePressureDeferrals < MaximumPressureDeferralFrames)
+                            ShouldDeferForFramePressure(frame);
+                    }
                     SameFrameDeferredAttempts++;
                     return false;
                 }
