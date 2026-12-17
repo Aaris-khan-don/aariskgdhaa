@@ -46,7 +46,9 @@ namespace Aaris.MapReview
         private const int WorldMask = Physics.DefaultRaycastLayers & ~PlayerVisualLayer;
         private Vector3 spawn, cameraVelocity, cameraTravel;
         private Vector3 inwardCameraStep;
-        private float centeredUntil;
+        private float centeredUntil, treeRecoveryUntil;
+        private Vector3 priorViewArm;
+        private float treeStep;
         private Quaternion spawnRotation;
         private Quaternion leftArmRest, rightArmRest, leftLegRest, rightLegRest;
         private float yaw, pitch = 12f, verticalVelocity, gait, lastGrounded = -10f, jumpUntil = -10f;
@@ -1178,6 +1180,22 @@ namespace Aaris.MapReview
                     return pivot + shifted;
                 }
             }
+            // Continuing a turn can sweep the entire centreline into a
+            // trunk. Pull in along the previous view while the new ray is
+            // blocked. Test that shorter arm from the CURRENT pivot too.
+            // The old camera position is never assumed safe after movement.
+            if (treeStep > 0f && hit.collider is TerrainCollider && Mathf.Abs(hit.normal.y) < .35f)
+            {
+                treeRecoveryUntil = Time.unscaledTime + .45f;
+                float oldLength = priorViewArm.magnitude;
+                float shorter = oldLength - treeStep;
+                if (shorter > allowed && oldLength <= followDistance + 1f)
+                {
+                    Vector3 retreat = priorViewArm * (shorter / oldLength);
+                    if (!CameraBlocked(pivot, retreat, shorter, out _))
+                        return pivot + retreat;
+                }
+            }
             return pivot + delta * (allowed / length);
         }
 
@@ -1261,7 +1279,7 @@ namespace Aaris.MapReview
             ClearInput();
             RestorePlayerCameraVisibility();
             cameraTravel = Vector3.zero;
-            centeredUntil = 0f;
+            centeredUntil = treeRecoveryUntil = 0f;
             weaponCameraBlend = 0f;
             wallContact = default;
             aerialCameraHandoffUntil = -10f;
@@ -1385,7 +1403,7 @@ namespace Aaris.MapReview
                 weaponAimFov <= 0f && (battle == null || !battle.FireHeld);
             bool walkingView = !instant && !landingHandoff && weaponCameraBlend == 0f &&
                 (battle == null || !battle.FireHeld);
-            if (!walkingView) centeredUntil = 0f;
+            if (!walkingView) centeredUntil = treeRecoveryUntil = 0f;
             // Let the existing spring finish the move past the trunk. The
             // sight reference remains at the intended shoulder throughout.
             if (KeepCameraCentered(pivot, wanted, Time.unscaledTime))
@@ -1393,17 +1411,25 @@ namespace Aaris.MapReview
             // Follow only the planar distance actually resolved by Move.
             // This keeps the shoulder steady when frame times alternate
             // while the spring still blends turns, stairs, ADS and landing.
+            Vector3 carried = followCamera.transform.position + travel;
             Vector3 next = instant ? wanted : Vector3.SmoothDamp(
-                followCamera.transform.position + travel, wanted, ref cameraVelocity,
+                carried, wanted, ref cameraVelocity,
                 landingHandoff ? .14f : 0.07f, Mathf.Infinity, recoilDt);
             // Sweep the position this frame will actually render. A clear
             // orbit target can still leave the smoothed camera behind a wall
             // during a turn. A collision also stops the spring pushing into it.
+            priorViewArm = carried - pivot;
+            treeStep = walkingView ? 14f * recoilDt : 0f;
+            // Limit the rebound as the trunk leaves the orbit. Clamp before
+            // the final sweep so a new obstacle always wins immediately.
+            if (walkingView && Time.unscaledTime < treeRecoveryUntil)
+                next = Vector3.MoveTowards(carried, next, treeStep);
             Vector3 preCollision = next;
             inwardCameraStep = walkingView
                 ? CameraClearanceStep(travel, next - pivot, shoulderAxis, recoilDt)
                 : Vector3.zero;
             next = ObstructionSafe(pivot, next);
+            treeStep = 0f;
             if ((next - preCollision).sqrMagnitude > 0.00000001f)
                 cameraVelocity = Vector3.zero;
             UpdatePlayerNearClipVisibility(pivot, next);

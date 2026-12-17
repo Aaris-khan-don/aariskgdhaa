@@ -971,7 +971,9 @@ namespace Aaris.MapReview
                 Destroy(canopy, 1.25f);
                 canopy = null;
             }
-            ShowPlayer();
+            // Eject already restored the renderers. Replaying the aircraft
+            // snapshot here can briefly enable legacy pieces and overwrite
+            // later visibility changes while the ground HUD is coming back.
             if (footMotor != null) footMotor.RestoreLegacyAerialPose();
             capsule.enabled = true;
             RestoreFootControls();
@@ -1110,8 +1112,17 @@ namespace Aaris.MapReview
             // Carry the current camera with its subject before easing the
             // orbit. Damping world-space travel made the framing pump when
             // long frames alternated with short ones, even in a steady glide.
+            // Move from the distant aircraft view to the player without
+            // spending the largest fraction of the transition on EJECT.
+            // Only ease the framing. Carry every metre the capsule moved.
+            float orbitSeconds = Time.deltaTime;
+            if (phase == DropPhase.Freefall && Time.time - airborneSince < .32f)
+            {
+                float age = Mathf.Max(0f, Time.time - airborneSince);
+                orbitSeconds = Mathf.Min(.05f, orbitSeconds) * Mathf.Lerp(.15f, 1f, age / .32f);
+            }
             Vector3 next = Vector3.Lerp(view.transform.position + cameraTravel,
-                pos, 1f - Mathf.Exp(-7f * Time.deltaTime));
+                pos, 1f - Mathf.Exp(-7f * orbitSeconds));
             cameraTravel = Vector3.zero;
             // The camera can cross a wall during the interpolated step even
             // when the final target is safe. Sweep that actual step too.

@@ -1264,14 +1264,13 @@ namespace Aaris.MapReview
             if (!allowRecovery) worldPressure.DeferRecovery();
             scopedVegetationTier = desired;
             vegetationRecoveryPending = false;
-            // Retain a denied recovery so the next frame retries, but never
-            // delay contraction when the scope closes or pressure increases.
-            if (allowRecovery)
-            {
-                appliedHighView = highView;
-                appliedBusyView = busy;
-                appliedCriticalView = critical;
-            }
+            // Remember contractions even if another range could not grow.
+            // Otherwise a second overload midway through a recovery can
+            // leave all four tiles permanently shortened when it clears.
+            // Pending growth is tracked per target below.
+            appliedHighView = highView;
+            appliedBusyView = busy;
+            appliedCriticalView = critical;
             // A single recovery used to expand all four terrain tiles at
             // once on descent and after pressure cleared in a dense forest.
             // Give one tile the growth slot. Shrinks still apply to every tile,
