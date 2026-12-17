@@ -1,3 +1,11 @@
+## 17 December 2026 | Wide ground views and rival search bursts
+
+[PR #287](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/287) merged to main at `7148eeb852654925659c005e7fdf554cf28393c1` from `b781132acddaa4c248c4d45aec942b4bb28f9645`. The selected Codespace fast-forwarded to the same tested tree with a clean checkout and all 2,020 LFS payloads. All nine applicable PR workflows and twelve main workflows passed. The legacy gunplay job applies only to its listed branches.
+
+Under sustained pressure the temporary ground profile now follows the active camera. A wide view can shorten the vegetation range, while zoom restores the scope range immediately. Rival cover and decision queues also apply to mid-match slowdowns. At 10–15 FPS a severe physics burst allows two alternate searches and eight primary turns. Deferred decisions can take longer in a crowd.
+
+Unity 6000.3.26f1 passed diagnostics, 3,000 hitch samples and 180 seconds of full-scene combat with 100 rivals, five scope tiers and seven weapon/scope checks. The Android conditional C# compile used Editor references. The warmed Linux camera probe saw 28.5% fewer submitted primitives in the forest, 83.6–83.9% fewer in an elevated open view and no reduction at the start. The high camera loses nearby grass. The existing permanent low-memory profile already used the shorter ranges. Device draw counts, FPS and thermal behavior still need the [phone comparison](https://github.com/sundamunda299-rok/Unity-Game-Aris/blob/7148eeb852654925659c005e7fdf554cf28393c1/Docs/ANDROID_STALL_RECOVERY.md). No player build or release.
+
 ## 17 December 2026 | Android stalls during island traversal
 
 [PR #286](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/286) merged to main at `537b65482c2057f34c2c71908b84c31699ddc840` from `6def56cdc24324674c93fabd0b7b7d3a0282fd9c`. Nine PR workflows passed. The selected Codespace fast-forwarded cleanly and matched the tested tree, with all 2,020 LFS payloads present.
