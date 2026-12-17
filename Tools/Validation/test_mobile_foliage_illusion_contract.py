@@ -475,9 +475,9 @@ def check_tree_indirect_light_and_facing():
     # For a centred upright tree, a local card facing the viewer must still
     # face it after any terrain yaw or horizontal scale. Check both the atlas
     # normal and fade inputs. A second forward rotation fails at 90 degrees.
-    assert "AarisUnitOr(TransformWorldToObjectDir(toCameraWS, false)" in source
-    assert "AarisUnitOr(UNITY_MATRIX_IT_MV[2].xyz, cameraDir)" in source
-    assert "max(dot(viewDir, input.normal), dot(cameraDir, input.normal))" in source
+    assert "IsPerspectiveProjection() ? toCameraWS : -GetViewForwardDir()" in source
+    assert "AarisUnitOr(TransformWorldToObjectDir(viewRayWS, false)" in source
+    assert "float viewDot = dot(cameraDir, input.normal);" in source
     checks = 0
     for tile in (ROOT / "Docs/TerrainInstances").glob("Terrain_*.jsonl"):
         for row in tile.read_text().splitlines():
@@ -501,25 +501,48 @@ def check_billboard_card_overdraw():
     fade = source[source.index("float viewDot ="):source.index("// adjust lighting on billboards")]
     assert fade.index("viewDot = topDown ? viewDot : saturate(viewDot);") < fade.index("viewDot *= viewDot;")
     assert fade.count("viewDot *= viewDot;") == 2
-    assert "viewDot += topDown ? 0.38 : 0.18;" in fade and "if (viewDot < 0.3333)" in fade
+    fade_line = "float sideFade = saturate(4.0 * (viewDot + cameraDir.y * cameraDir.y) - 2.0);"
+    assert fade.index("viewDot *= viewDot;") < fade.index(fade_line) < fade.rindex("viewDot *= viewDot;")
+    assert "viewDot += topDown ? 0.38 : 0.18 * sideFade;" in fade and "if (viewDot < 0.3333)" in fade
     # All six SpeedTree atlases have eight horizontal directions and one cap.
     # A signed -1 used to produce the same opacity as +1 after two squares.
-    # Check each transition between neighboring directions, including views
-    # off the camera axis. Positive lobes keep their original crossfade.
+    # Check transitions and panning. A stationary eye turning in place must
+    # not light a second set of cards at the edge of a perspective view.
+    # With parallel rays the same assertion applies to moving the camera.
+    def coverage(angle, elevation):
+        result = []
+        vertical = math.sin(math.radians(elevation))
+        horizontal = math.cos(math.radians(elevation))
+        # Every retained dominant card must have exactly its old alpha.
+        # At a seam the same must hold for both adjacent directions.
+        for normal in range(0, 360, 45):
+            alignment = math.cos(math.radians(angle - normal))
+            raw = horizontal * alignment
+            side = min(1, max(0, 4 * (max(raw, 0) ** 2 + vertical ** 2) - 2))
+            alpha = min(1, max(0, raw) ** 4 + .18 * side)
+            if alignment >= math.cos(math.radians(22.5)) - 1e-6:
+                assert alpha == min(1, raw ** 4 + .18)
+            if raw <= 0:
+                assert alpha < .3333
+            result.append(alpha)
+        return result
+
+    masks = [coverage(i / 2, 0) for i in range(720)]
+    old_count = new_count = 0
     for half_degree in range(720):
+        lobes = masks[half_degree]
+        assert max(lobes) > .90
+        assert 1 <= sum(alpha >= .3333 for alpha in lobes) <= 2
+        assert all(min(lobes[i], lobes[i + 4]) < .3333 for i in range(4))
+        for elevation in range(-90, 91, 3):
+            elevated = coverage(half_degree / 2, elevation)
+            cap = math.sin(math.radians(elevation)) ** 4 + .38
+            assert max(max(elevated), cap) > .45
         for offset in (-45, 0, 45):
-            lobes = []
-            for normal in range(0, 360, 45):
-                delta = half_degree / 2 - normal
-                raw = max(math.cos(math.radians(delta)), math.cos(math.radians(delta + offset)))
-                alpha = min(1, max(0, raw) ** 4 + .18)
-                if raw >= 0:
-                    assert alpha == min(1, raw ** 4 + .18)
-                else:
-                    assert alpha < .3333
-                lobes.append(alpha)
-            assert max(lobes) > .90
-            assert all(min(lobes[i], lobes[i + 4]) < .3333 for i in range(4))
+            parallel = masks[(half_degree + 2 * offset) % 720]
+            old_count += sum(max(a, b) >= .3333 for a, b in zip(lobes, parallel))
+            new_count += sum(a >= .3333 for a in lobes)
+    assert new_count < old_count
 
 
 def leaf_lobe(ndl, ndv=None, view_back=0.0, coverage=1.0):
