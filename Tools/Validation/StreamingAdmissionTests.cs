@@ -810,6 +810,37 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.PaceOptionalWork, "Overload outlived the monitor");
     }
 
+    private static void StallRunAdmission()
+    {
+        foreach (bool constrained in new[] { false, true })
+        {
+            Configure(constrained ? 4096 : 8192, constrained ? "Adreno 610" : "Adreno 740");
+            var p = new WorldPressure();
+            for (int f = 1; f <= 24; ++f)
+            {
+                float dt = f <= 2 ? .25f : 1f / 30f;
+                Frame(f, dt);
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                p.Observe(dt);
+                if (p.StallRun || p.PaceRecovery) AarisMobileStreamingFrameGate.MarkSeverePressure();
+                if (p.HoldPredictions) AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
+                if (f <= 2)
+                    Check(AarisMobileStreamingFrameGate.PaceOptionalWork == constrained,
+                        "A partial frame changed import admission");
+                if (f == 2)
+                    Check(AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Second stall admitted prediction");
+                if (f == 3)
+                {
+                    Check(AarisMobileStreamingFrameGate.PaceOptionalWork, "Stall run missed early calls");
+                    Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
+                        "Prediction hold blocked an actual district arrival on a quiet frame");
+                }
+            }
+            Check(AarisMobileStreamingFrameGate.PaceOptionalWork == constrained &&
+                !AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Stall run outlived healthy frames");
+        }
+    }
+
     private static void AlternatingOverloadPacing()
     {
         foreach (int target in new[] { 30, 60 })
@@ -2283,6 +2314,7 @@ internal static class StreamingAdmissionTests
         RosterProgress();
         IntermittentPacing();
         SparseHitchPacing();
+        StallRunAdmission();
         AlternatingOverloadPacing();
         OverloadPacing();
         Configure();

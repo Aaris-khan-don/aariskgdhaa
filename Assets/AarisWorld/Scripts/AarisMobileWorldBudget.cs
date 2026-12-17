@@ -95,6 +95,12 @@ namespace Aaris.MapReview
         {
             private float elapsed, cappedElapsed, burstElapsed, pacedBudget, stallRemainder;
             private const float LongHitchSeconds = .250f;
+            private float stallHoldSeconds;
+            internal bool StallRun => stallHoldSeconds > 0f;
+            // Pause predictions early. Two overloaded windows already justify
+            // saving work on a district the player may never enter. Keep the
+            // longer evidence thresholds for changing render targets.
+            internal bool HoldPredictions => Severe || StallRun || (severeHistory & 3) == 3;
             private float presentElapsed, lastExcess, secondExcess, thirdExcess;
             private int longFrames, clusteredWindows, consecutiveStalls;
             private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
@@ -139,7 +145,7 @@ namespace Aaris.MapReview
                 elapsed = cappedElapsed = burstElapsed = 0f;
                 presentElapsed = lastExcess = secondExcess = thirdExcess = 0f;
                 longFrames = clusteredWindows = consecutiveStalls = 0;
-                stallRemainder = 0f;
+                stallRemainder = stallHoldSeconds = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
                 recurringWindows = slowWindows = healthyWindows = hotMissWindows = slowGroundWindows = 0;
                 severeHistory = severeSamples = windowsAfterResize = 0;
@@ -224,6 +230,12 @@ namespace Aaris.MapReview
                 // of consecutive stalls. Keep the full dwell time and all
                 // existing recovery thresholds. No single stall can qualify.
                 consecutiveStalls = hitch ? System.Math.Min(2, consecutiveStalls + 1) : 0;
+                // A pair of live 250+ ms frames can last longer than the
+                // entire prefetch lookahead. Start protecting work now and
+                // release after half a second without another pair. Neither
+                // the hold nor its expiry counts as a quality vote.
+                stallHoldSeconds = consecutiveStalls == 2 ? .5f :
+                    System.Math.Max(0f, stallHoldSeconds - dt);
                 // Two 750 ms presents leave half a second toward the next
                 // window. Keep only that fractional time, never extra votes
                 // or credit toward a healthy window after the run ends.

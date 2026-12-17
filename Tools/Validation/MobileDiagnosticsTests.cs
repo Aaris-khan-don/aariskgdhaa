@@ -523,6 +523,49 @@ static class MobileDiagnosticsTests
             }
         }
 
+        private static void TestEarlyPredictionHold()
+        {
+            foreach (int fps in new[] { 1, 2, 4, 10, 12, 15 })
+            {
+                var f = new WorldFrameFixture();
+                AarisMobileStreamingFrameGate.DistrictHolds = 0;
+                AarisMobileStreamingFrameGate.SevereSignals = 0;
+                int i = 0;
+                while (i < fps * 3 && AarisMobileStreamingFrameGate.DistrictHolds == 0)
+                    f.Tick(++i, true, 1f / fps);
+                int expected = fps <= 4 ? 2 : 2 * fps;
+                Require(i >= expected && i <= expected + 2 &&
+                    AarisMobileStreamingFrameGate.DistrictHolds == 1, "Prediction hold at " + fps + " frame " + i);
+                Require((AarisMobileStreamingFrameGate.SevereSignals > 0) == (fps <= 4) &&
+                    !f.worldPressure.Severe && f.androidPipeline.renderScale == 1f,
+                    "Early hold skipped quality dwell or changed ordinary pacing");
+                Console.WriteLine("EARLY_PREDICTION_HOLD hz=" + fps + " frame=" + i);
+            }
+            var p = new Pressure();
+            p.Observe(.5f);
+            p.Observe(1f / 30f);
+            p.Observe(.5f);
+            Require(!p.StallRun && !p.HoldPredictions, "Separated hitches joined");
+            p.ResetWindow();
+            p.Observe(.25f);
+            p.Observe(.25f);
+            Require(p.StallRun && p.HoldPredictions, "Two active stalls ignored");
+            for (int i = 0; i < 14; i++) p.Observe(1f / 30f);
+            Require(p.StallRun, "Brief recovery released predictions immediately");
+            p.Observe(1f / 30f);
+            p.Observe(1f / 30f);
+            Require(!p.StallRun && !p.HoldPredictions && !p.Heavy, "Short stall pair latched pacing");
+            p.Observe(.5f);
+            p.ResetWindow();
+            p.Observe(.5f);
+            Require(!p.HoldPredictions, "Stall pair crossed suspension");
+            p.Observe(.5f, 1f / 60f);
+            Require(!p.StallRun, "Stall pair crossed a target change");
+            p.Observe(.5f, 1f / 60f);
+            p.Observe(2f);
+            Require(!p.HoldPredictions, "Long gap kept stale protection");
+        }
+
         private static void TestTemporaryGroundCamera()
         {
             foreach (int fps in new[] { 10, 12, 15 })
@@ -675,6 +718,7 @@ static class MobileDiagnosticsTests
             TestTreeDetail();
             TestDeferredTiers();
             TestTemporaryGroundBudget();
+            TestEarlyPredictionHold();
             TestTemporaryGroundCamera();
             TestPersistentOverload();
             var f = new WorldFrameFixture(temporary: true);
