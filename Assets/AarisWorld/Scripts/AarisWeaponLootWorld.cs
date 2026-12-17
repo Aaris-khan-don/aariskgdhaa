@@ -566,6 +566,7 @@ namespace Aaris.MapReview
             // each native Terrain tree query runs is different. Do not
             // publish half-populated candidates or cell indexes to Update.
             yield return AppendNativeTreeCoverBatched(allCandidates, true);
+            if (!CanPrepareAndroidLoot()) yield break;
             yield return PrepareRoomLayouts(true);
             if (!CanPrepareAndroidLoot()) yield break;
             CompleteInitialization(allCandidates);

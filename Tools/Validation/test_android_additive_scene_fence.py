@@ -10,6 +10,17 @@ HARNESS = (ROOT / "Tools/Validation/StreamingAdmissionTests.cs").read_text()
 
 
 class AdditiveSceneFence(unittest.TestCase):
+    def test_aircraft_holds_new_districts_without_blocking_scene_completion(self):
+        hold = STREAMER.index("if (offlineDrop != null && offlineDrop.ShouldDeferDistrictDetail &&")
+        new_loads = STREAMER.index("for (int ordinal = 0; ordinal < count;", hold)
+        self.assertLess(STREAMER.index("ReconcileOneLoadedChunk();"), hold)
+        self.assertLess(STREAMER.index("if (inFlight != null)"), hold)
+        guard = STREAMER[hold:new_loads]
+        self.assertIn("offlineDrop.IsRidingAircraft || constrainedDevice || memoryPressure", guard)
+        self.assertIn("DistrictPrefetchHeld", guard)
+        self.assertIn("count = 0;", guard)
+        self.assertNotIn("return;", guard)
+
     def test_opt_in_loader_registers_async_scene_without_blocking_queue(self):
         self.assertIn(
             "AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(operation);",
