@@ -42,8 +42,17 @@ namespace UnityEngine
     }
     public enum TouchPhase { Began, Moved, Stationary, Ended, Canceled }
     public struct Vector2 { public float x, sqrMagnitude; }
-    public struct Touch { public TouchPhase phase; public Vector2 position, deltaPosition; }
-    public static class AarisBattleHUD { public static bool HasDueFireInput; }
+    public struct Touch { public int fingerId; public TouchPhase phase; public Vector2 position, deltaPosition; }
+    public sealed class AarisThirdPersonPlayer
+    {
+        public int MoveFingerId = -1, LookFingerId = -1;
+        public bool isActiveAndEnabled = true;
+    }
+    public static class AarisBattleHUD
+    {
+        public static bool HasDueFireInput;
+        public static AarisThirdPersonPlayer InputPlayer;
+    }
     public static class Input
     {
         public static Touch[] touches;
@@ -1037,6 +1046,38 @@ internal static class StreamingAdmissionTests
 
     private static void StickTiming()
     {
+        // A diagonal joystick drag and a long camera swipe can cross the
+        // split between the controls. The motor keeps the original owners.
+        Configure();
+        AarisBattleHUD.InputPlayer = new AarisThirdPersonPlayer { MoveFingerId = 17, LookFingerId = 8 };
+        var look = new Touch { phase = TouchPhase.Moved, fingerId = 8,
+            position = new Vector2 { x = 315 }, deltaPosition = new Vector2 { sqrMagnitude = 1600 } };
+        var stick = new Touch { phase = TouchPhase.Moved, fingerId = 17,
+            position = new Vector2 { x = 856 }, deltaPosition = new Vector2 { sqrMagnitude = 1600 } };
+        Frame(2);
+        Input.touches = new[] { look };
+        ReadGesture();
+        Check(AarisMobileStreamingFrameGate.IsInteractionFrame &&
+            !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Lost a camera swipe over the left side");
+        Frame(5);
+        Input.touches = new[] { stick };
+        ReadGesture();
+        Check(!AarisMobileStreamingFrameGate.IsInteractionFrame &&
+            AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Crossing stick blocked nearby loading");
+        Frame(9);
+        Input.touches = new[] { stick, look };
+        ReadGesture();
+        Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Crossed thumbs missed a turn");
+        Frame(13);
+        AarisBattleHUD.InputPlayer.isActiveAndEnabled = false;
+        Input.touches = new[] { look };
+        ReadGesture();
+        Check(!AarisMobileStreamingFrameGate.IsInteractionFrame, "Disabled motor kept camera ownership");
+        Frame(14);
+        Input.touches = new[] { stick };
+        ReadGesture();
+        Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Missing right-side fallback during handoff");
+        AarisBattleHUD.InputPlayer = null;
         Configure();
         int frame = 10;
         foreach (var phase in new[] { TouchPhase.Began, TouchPhase.Stationary,

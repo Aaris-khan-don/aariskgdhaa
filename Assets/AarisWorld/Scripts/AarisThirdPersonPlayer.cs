@@ -55,6 +55,8 @@ namespace Aaris.MapReview
         private float uiScale = 1f, travelSpeed;
         private bool running, previousSimulateMouse, inputConfigured;
         private int moveFinger = -1, lookFinger = -1;
+        internal int MoveFingerId => moveFinger;
+        internal int LookFingerId => lookFinger;
         private Vector2 moveInput, lastLookPosition;
 #if UNITY_EDITOR
         // An Editor-only override drives the REAL CharacterController for
