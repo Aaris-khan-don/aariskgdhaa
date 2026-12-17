@@ -375,10 +375,16 @@ namespace Aaris.MapReview
             // the deadlines for active fighters independent of presentation.
             bool budgeted = AarisMobileStreamingFrameGate.PaceOptionalWork;
             int turnLimit = RivalCount;
+            float catchupMs = 5f;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // A single late present should not be followed by a burst of
             // 30 full AI turns, even on phones outside the low-memory profile.
-            turnLimit = AarisOfflineRival.DormantTurnLimit(RivalCount, Time.smoothDeltaTime);
+            float frameSeconds = Time.smoothDeltaTime;
+            turnLimit = AarisOfflineRival.DormantTurnLimit(RivalCount, frameSeconds);
+            // Give late sleepers up to 15% of a frame for catch-up, capped at
+            // 5 ms even after a large stall. Never stretch the budget to match
+            // the hitch itself. A started simulation step runs to completion.
+            catchupMs = Mathf.Clamp(frameSeconds * 150f, 1f, 5f);
 #endif
             long start = budgeted ? AarisMobileStreamingFrameGate.Timestamp() : 0;
             while (dormantRivalHeapCount != 0 && processed < RivalCount)
@@ -390,14 +396,17 @@ namespace Aaris.MapReview
                 if (wakeAt > now) break;
                 if (turns >= turnLimit && !ReferenceEquals(rivals[slot], null) &&
                     rivals[slot].DormantSimulationDue(now)) break;
-                // An indoor turn can cost many times a proximity check. Check
-                // the clock after two turns, retaining the old eight-slot
-                // minimum if the oldest deadline falls a camera period behind.
+                // A single indoor turn can exhaust the slice. Never stack a
+                // second one blindly. Give overdue entries extra service for
+                // up to eight slots, preserving priority for close warp wakes.
                 if (budgeted)
                 {
                     if (processed >= 32) break;
-                    bool checkTime = processed >= 8 || (turns >= 2 && now - wakeAt < .12f);
-                    if (checkTime && AarisMobileStreamingFrameGate.ElapsedMs(start) >= 1f) break;
+                    if (processed >= 8 || (turns != 0 && wakeAt != float.NegativeInfinity))
+                    {
+                        float allowance = processed < 8 && now - wakeAt >= .12f ? catchupMs : 1f;
+                        if (AarisMobileStreamingFrameGate.ElapsedMs(start) >= allowance) break;
+                    }
                 }
                 RemoveDormantHeapAt(0);
                 processed++;
@@ -890,6 +899,8 @@ namespace Aaris.MapReview
             InitializeTacticalDirector();
             encounterInventory = player.GetComponent<AarisWeaponInventory>();
             encounterHud = player.GetComponent<AarisOfflineTacticalHUD>();
+            // One scene scan shared by footsteps and both kinds of bullet impact.
+            // Classify the player's existing colliders only after adding health.
             AarisCombatSurfaceResolver.Prewarm(refresh: true);
             AarisCombatImpactPool.Prewarm(player);
             StartCoroutine(PrewarmPassengerModels());

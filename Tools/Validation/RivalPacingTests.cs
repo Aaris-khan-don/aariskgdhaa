@@ -342,9 +342,32 @@ internal sealed class RivalPacingTests
         Console.WriteLine("RIVAL_PRESSURE_PASS actors=24 primary=8 secondary=3 drain=7");
     }
 
+    private static void TestExpensiveDormantTurns()
+    {
+        AarisMobileStreamingFrameGate.constrained = true;
+        turnMs = 1.3f;
+        var wave = new RivalPacingTests(true);
+        wave.Step(.01f, 60);
+        Check(turns == 1, "A single over-budget distant turn was followed by a second");
+        wave.Step(.15f, 60);
+        Check(turns == 2, "Late simulation burst exceeded the fast-frame catch-up slice");
+        wave.Step(.19f, 30);
+        Check(turns == 4, "Late simulation burst ignored the 5ms cap");
+        turnMs = 9f;
+        wave.Step(.2f, 30);
+        Check(turns == 1, "One outlier admitted another over-budget turn");
+        // After the transient, the untouched heap must serve every original
+        // sleeper. The late actors keep their place even if already overdue.
+        turnMs = 0f;
+        for (int i = 1; i <= 20; ++i) wave.Step(.2f + i / 30f, 30);
+        foreach (var actor in wave.rivals) Check(actor.count > 0, "Lost sleeping actor after catch-up");
+        Console.WriteLine("DORMANT_COST_PASS actors=100 single=1 late60=2 late30=4 outlier=1");
+    }
+
     internal static void Run()
     {
         TestMidMatchPressure();
+        TestExpensiveDormantTurns();
         TestPatrolProgress();
         TestPatrolGuidance();
         foreach (bool constrained in new[] { false, true })

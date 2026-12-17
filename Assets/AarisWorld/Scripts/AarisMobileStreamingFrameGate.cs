@@ -114,6 +114,15 @@ namespace Aaris.MapReview
                 // ShouldDeferForFramePressure on the actual hitch frame.
                 if (elapsed >= LongHitchThresholdSeconds)
                     longHitchRecoveryThroughFrame = frame + LongHitchRecoveryFrames;
+                // Isolated double-length frames can recur every 8-12 frames.
+                // The ordinary debt is paid off after just three good frames,
+                // and a 250 ms stall clears it outright. Track those episodes
+                // independently, once per presented frame, including when no
+                // streamer asked for a slot. Discard stale or suspended time.
+                if (!continuous || budget != observedBudget || !(elapsed > 0f && elapsed < 2f))
+                    recentStalls = 0;
+                else
+                    recentStalls = ((recentStalls << 1) | (elapsed >= 1.95f * budget ? 1u : 0u)) & 0x00FFFFFFu;
                 if (budget != observedBudget || elapsed >= LongHitchThresholdSeconds)
                 {
                     observedBudget = budget;
@@ -208,7 +217,7 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             missedFrameDebt = 0;
-            recentMisses = 0;
+            recentMisses = recentStalls = 0;
             periodicStallsThroughFrame = districtHoldThroughFrame = -1;
             severeNextFrame = false;
             observedBudget = 0f;
@@ -545,7 +554,17 @@ namespace Aaris.MapReview
         private static int lastThermalModelAdmissionFrame = -1;
         private static float observedBudget;
         private static int missedFrameDebt;
-        private static uint recentMisses;
+        private static uint recentMisses, recentStalls;
+        private static bool RecurringStalls
+        {
+            get
+            {
+                // Keep the newest bit of each run. Consecutive late frames
+                // from a single load do not count as independent episodes.
+                uint runs = recentStalls & ~(recentStalls << 1);
+                return (runs & (runs - 1u)) != 0;
+            }
+        }
         // The runtime's time-based windows see hitches which are farther
         // apart than our 24-frame history. Carry that signal through early
         // work on the next frame only, so a disabled monitor cannot latch it.
@@ -595,7 +614,7 @@ namespace Aaris.MapReview
 
         // Accumulates three units per missed present. A single hitch cannot
         // suppress the camera prefetch path. On-time frames repay one each.
-        internal static bool LimitViewPrefetch => missedFrameDebt >= 16 ||
+        internal static bool LimitViewPrefetch => missedFrameDebt >= 16 || RecurringStalls ||
             (periodicStallsThroughFrame >= 0 && Time.frameCount <= periodicStallsThroughFrame);
         private static int lastSpeculativeFrame = -1;
         internal static int ThermalSpacingDeferredAttempts { get; private set; }
@@ -1478,12 +1497,13 @@ namespace Aaris.MapReview
                     // without stopping progress during continuous movement.
                     bool recurring = recentMisses != 0 && (recentMisses & (recentMisses - 1u)) != 0;
                     bool turning = (activity & FrameActivity.Turn) != 0;
-                    if ((recurring || turning || missedFrameDebt >= 16 || frame <= periodicStallsThroughFrame) &&
+                    bool spaceBuilds = missedFrameDebt >= 16 || RecurringStalls;
+                    if ((recurring || turning || spaceBuilds || frame <= periodicStallsThroughFrame) &&
                         lastThermalModelAdmissionFrame >= 0 && frame - lastThermalModelAdmissionFrame == 1)
                         return false;
                     // Alternating late/healthy presents can otherwise admit
                     // a new speculative hierarchy on every recovery frame.
-                    if (missedFrameDebt >= 16 && lastSpeculativeFrame >= 0 && frame - lastSpeculativeFrame < 3)
+                    if (spaceBuilds && lastSpeculativeFrame >= 0 && frame - lastSpeculativeFrame < 3)
                         return false;
                 }
                 // The measured-pressure fallback is last: it cannot consume

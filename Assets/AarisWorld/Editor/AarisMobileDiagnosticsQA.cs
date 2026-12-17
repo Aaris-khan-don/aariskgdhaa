@@ -66,6 +66,7 @@ namespace Aaris.MapReview.Editor
                 oldMarker = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC.Alloc");
                 evidence.AppendLine("PREVIOUS_GC_ALLOC_MARKER_UNIT=" +
                     (oldMarker.Valid ? oldMarker.UnitType.ToString() : "unavailable"));
+                VerifyGripArc(evidence);
                 VerifyAdreno610Profile(evidence);
                 VerifyWorldBudget();
                 evidence.AppendLine("FLIGHT_TERRAIN_AND_SEVERE_RECOVERY=PASS");
@@ -92,6 +93,50 @@ namespace Aaris.MapReview.Editor
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
                 File.WriteAllText(output, evidence.ToString());
             }
+        }
+
+        private static void VerifyGripArc(StringBuilder evidence)
+        {
+            var method = typeof(AarisWeaponInventory).GetMethod("GripRotation",
+                BindingFlags.NonPublic | BindingFlags.Static);
+            var solve = (Func<Quaternion, Vector3, Vector3, float, float, Quaternion>)
+                method.CreateDelegate(typeof(Func<Quaternion, Vector3, Vector3, float, float, Quaternion>));
+            var random = new System.Random(610);
+            float Component() => (float)(random.NextDouble() * 2.0 - 1.0);
+            Vector3 Direction() => new Vector3(Component(), Component(), Component()).normalized;
+            float largest = 0f;
+            const int cases = 16384;
+            for (int i = 0; i < cases; i++)
+            {
+                Vector3 unit = Direction();
+                Vector3 aim = Direction();
+                // Cover both singular axes and the boundary of the fallback.
+                if (i % 8 < 3)
+                {
+                    float wobble = i % 8 == 0 ? 0f : (i % 8 == 1 ? .009f : .012f);
+                    aim = ((i & 8) == 0 ? unit : -unit) + wobble * aim;
+                }
+                var current = Quaternion.AngleAxis(180f * Component(), Direction());
+                float fraction = (i & 16) == 0 ? .42f : .58f;
+                float limit = 1f + 60f * (1f + Component());
+                Vector3 segment = unit * (.035f + .03f * Component());
+                Vector3 toward = aim * (.09f + .08f * Component());
+                // Reference the original three-stage Unity rotation at this pose.
+                Vector3 desired = Vector3.Slerp(segment.normalized, toward.normalized, fraction);
+                Quaternion target = Quaternion.FromToRotation(segment.normalized, desired) * current;
+                Quaternion expected = Quaternion.RotateTowards(current, target, limit);
+                Quaternion actual = solve(current, segment, toward, fraction, limit);
+                // Quaternion.Angle rounds small differences to zero. Measure
+                // the chord on the same hemisphere instead.
+                float sign = Quaternion.Dot(actual, expected) < 0f ? -1f : 1f;
+                var difference = new Vector4(actual.x - sign * expected.x, actual.y - sign * expected.y,
+                    actual.z - sign * expected.z, actual.w - sign * expected.w);
+                float error = 4f * Mathf.Asin(difference.magnitude * .5f) * Mathf.Rad2Deg;
+                if (!(error <= .1f))
+                    throw new InvalidOperationException($"Grip rotation case {i} differs by {error} degrees");
+                largest = Mathf.Max(largest, error);
+            }
+            evidence.AppendLine($"GRIP_ROTATION cases={cases} maxDegrees={largest:F6}");
         }
 
         private static void VerifyAdreno610Profile(StringBuilder evidence)

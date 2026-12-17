@@ -201,7 +201,11 @@ namespace Aaris.MapReview
             combatCueClips[3] = CreateCombatCue("Aaris Magazine Latch", 3, .085f);
             combatCueClips[4] = CreateCombatCue("Aaris Interior Footfall", 4, .12f);
             eliminationCue = CreateCombatCue("Aaris Elimination Confirm", 5, .12f);
-            AarisCombatSurfaceResolver.Prewarm();
+            // A playable character always installs the battle director. It
+            // indexes the whole scene after adding the player's health, before
+            // the first footstep. A standalone audio rig still owns its scan.
+            if (player == null || !player.isActiveAndEnabled)
+                AarisCombatSurfaceResolver.Prewarm();
             audioRoot = new GameObject("Aaris Audio Voices (16 pooled)");
             for (int i = 0; i < voices.Length; i++)
             {

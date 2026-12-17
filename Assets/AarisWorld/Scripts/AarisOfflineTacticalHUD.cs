@@ -87,7 +87,7 @@ namespace Aaris.MapReview
         // Saturated native results still fall back to exhaustive All queries.
         private Collider[] grenadeOverlapHits = new Collider[16];
         private RaycastHit[] grenadeSweepHits = new RaycastHit[16];
-        private readonly RaycastHit[] medicalSightHits = new RaycastHit[24];
+        private RaycastHit[] medicalSightHits = new RaycastHit[24];
         private Terrain[] medicalTerrains;
         private AarisNearbyColliders medicalNearbyColliders;
         private AarisOfflineHealth medicalHealth;
@@ -1398,15 +1398,23 @@ namespace Aaris.MapReview
             float distance = to.magnitude;
             if (distance < 0.001f) return true;
             Ray ray = new Ray(from, to / distance);
-            int count = Physics.RaycastNonAlloc(ray, medicalSightHits, distance,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            RaycastHit[] hits = medicalSightHits;
-            if (count >= hits.Length)
+            int count;
+            RaycastHit[] hits;
+            if (recheckOverflow)
             {
-                if (!recheckOverflow) return false;
-                hits = Physics.RaycastAll(ray, distance,
+                // Automatic pickup can retry a blocked site every 80 ms.
+                // Retain the larger scratch buffer after the first overflow.
+                // Even a saturated second query still checks every obstacle.
+                count = AarisPhysicsHitBuffer.Raycast(ray, distance, Physics.DefaultRaycastLayers,
+                    ref medicalSightHits, 96, out hits);
+            }
+            else
+            {
+                // A speculative HUD cue never justifies a second physics query.
+                count = Physics.RaycastNonAlloc(ray, medicalSightHits, distance,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                count = hits.Length;
+                hits = medicalSightHits;
+                if (count >= hits.Length) return false;
             }
             for (int i = 0; i < count; i++)
             {

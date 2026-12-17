@@ -46,7 +46,9 @@ namespace Aaris.MapReview
         internal static void Prewarm(Transform listener)
         {
             if (listener == null) return;
-            AarisCombatSurfaceResolver.Prewarm();
+            // Equipping a weapon can run before the player's Start callback.
+            // The director owns the surface scan for that character. Binding
+            // the shared effect pool must never walk the map on an equip.
             if (instance == null)
             {
                 var root = new GameObject("Aaris Shared Prewarmed Combat Impacts");

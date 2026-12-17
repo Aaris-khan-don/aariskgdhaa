@@ -63,7 +63,7 @@ namespace Aaris.MapReview
             float anchorOffset = 0f, Transform leftFoot = null, Transform rightFoot = null,
             AarisVehicleMotor vehicle = null, float bikeAxleHalfSpan = 0f)
         {
-            if (root == null || !Application.isPlaying) return;
+            if (root == null) return;
             Prepare();
             if (instance == null || instance.paint == null) return;
             int free = -1;

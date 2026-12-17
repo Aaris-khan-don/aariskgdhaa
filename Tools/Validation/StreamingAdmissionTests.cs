@@ -1691,8 +1691,57 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch, "One hitch blocked camera prefetch");
     }
 
+    private static void RecurringStallRecovery()
+    {
+        foreach (int hz in new[] { 30, 45, 60 })
+        foreach (float stall in new[] { 2f / hz, .100f, .300f })
+        {
+            Configure(6144, "Adreno (TM) 610", hz, hz == 45 ? 90 : 60);
+            float step = 1f / hz;
+            int last = -10, admitted = 0;
+            for (int i = 1; i <= 96; i++)
+            {
+                Frame(i, i % 10 == 0 ? stall : step);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                Check(AarisMobileStreamingFrameGate.LimitViewPrefetch == (i >= 20),
+                    "Isolated stalls lost across debt repayments or counted twice");
+                if (i < 20) continue;
+                if (AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                {
+                    Check(i - last >= 3, "Speculative work returned before a quiet frame");
+                    last = i;
+                    admitted++;
+                }
+            }
+            Check(admitted >= 12, "Stalls starved optional builds");
+            Frame(97, step);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.VisualIn, true), "Stall spacing blocked a due transition");
+            for (int i = 98; i <= 130; i++)
+            {
+                Frame(i, step);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                if (i > 120) Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch &&
+                    AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Stall pacing outlived recovery");
+            }
+        }
+        Configure();
+        for (int i = 1; i <= 8; i++)
+        {
+            Frame(i, i < 3 || i == 6 ? .033f : .1f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(AarisMobileStreamingFrameGate.LimitViewPrefetch == (i > 6),
+                "Contiguous stall treated as separate loads");
+        }
+        AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+        Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch, "Old episodes survived pause");
+    }
+
     private static void Pressure()
     {
+        RecurringStallRecovery();
         RepeatedMisses();
         Configure();
         int last = -10, count = 0;

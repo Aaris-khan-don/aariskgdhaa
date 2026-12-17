@@ -11,8 +11,8 @@ namespace Aaris.MapReview
     public sealed class AarisWeaponPickup : MonoBehaviour
     {
         // A few millimetres keep the lowest part of the mesh clear of the ground.
-        private Vector2 contactSize;
         private const float ModelFloorClearance = 0.006f;
+        private Vector2 contactSize;
         // One bounded registration per successfully initialized pickup. The HUD can
         // discover nearby visible guns without any scene-wide Find call in Update.
         private static readonly HashSet<AarisWeaponPickup> activePickups =
