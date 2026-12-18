@@ -57,6 +57,20 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
             #pragma vertex SpeedTree8Vert
             #pragma fragment SpeedTree8Frag
 
+            // Mobile forward leaves overlap heavily when the shoulder camera
+            // crosses a crown or looks down on a forest. Use URP's ambient
+            // specular colour instead of sampling a reflection probe for
+            // each surviving texel. Keep the close leaf's direct highlight,
+            // sunlight through the canopy, fog, normal maps and shadow mask.
+            #if defined(SHADER_API_MOBILE) || defined(SHADER_API_GLES3)
+                #if defined(EFFECT_SUBSURFACE) || defined(EFFECT_BILLBOARD)
+                    #define _ENVIRONMENTREFLECTIONS_OFF 1
+                #endif
+                #if defined(EFFECT_BILLBOARD)
+                    #define _SPECULARHIGHLIGHTS_OFF 1
+                #endif
+            #endif
+
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _LIGHT_LAYERS
