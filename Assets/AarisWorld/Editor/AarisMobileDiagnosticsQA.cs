@@ -314,10 +314,11 @@ namespace Aaris.MapReview.Editor
                 var rangeTier = type.GetProperty("GroundRangeTier", hidden);
                 Call(ground, "SetGroundRangeTier", 2, true);
                 Require(tile.treeDistance == 240f && tile.treeBillboardDistance == 40f &&
-                    tile.detailObjectDistance == 20f, "Wide ground limits missing");
+                    tile.detailObjectDistance == 12f && (int)rangeTier.GetValue(ground) == 2,
+                    "Critical wide ground limits missing");
                 Call(ground, "SetGroundRangeTier", 1, true);
                 Require(tile.treeDistance == 360f && tile.treeBillboardDistance == 55f &&
-                    tile.detailObjectDistance == 28f, "Intermediate ground range missing");
+                    tile.detailObjectDistance == 16f, "Intermediate ground range missing");
                 Require((int)rangeTier.GetValue(ground) == 2, "Partially restored tiles published a larger range");
                 Call(ground, "SetGroundRangeTier", 1, true);
                 Require((int)rangeTier.GetValue(ground) == 1, "Empty tile blocked range recovery");
