@@ -1,6 +1,6 @@
 #if UNITY_EDITOR
 using System;
-using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
@@ -19,6 +19,13 @@ namespace Aaris.MapReview.Editor
         private static int slopeView, slopeTick, slopeLastFrame;
         private static float worstGroundGap;
 
+        private static Transform[] slopeBones;
+        private static byte[] slopeParts;
+        private static bool movingTrial;
+        private static int sampledFrames, photoPhases;
+        private static bool MetricsOnly =>
+            SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null;
+
         public static void CaptureTerrainStances()
         {
             if (!Application.isBatchMode || AarisNativePresentationIsolation.Requested)
@@ -29,7 +36,16 @@ namespace Aaris.MapReview.Editor
 
         private static void SelectSlope()
         {
-            foreach (var tile in Terrain.activeTerrains)
+            var tiles = Terrain.activeTerrains;
+            Array.Sort(tiles, (a, b) =>
+            {
+                int x = a.transform.position.x.CompareTo(b.transform.position.x);
+                return x != 0 ? x : a.transform.position.z.CompareTo(b.transform.position.z);
+            });
+            string degrees = Environment.GetEnvironmentVariable("AARIS_POSE_MIN_SLOPE");
+            int minSlope = string.IsNullOrEmpty(degrees) ? 14 : int.Parse(degrees);
+            int maxSlope = string.IsNullOrEmpty(degrees) ? 22 : minSlope + 3;
+            foreach (var tile in tiles)
             {
                 var data = tile.terrainData;
                 Vector3 o = tile.transform.position;
@@ -38,7 +54,7 @@ namespace Aaris.MapReview.Editor
                 {
                     float u = x * .01f, v = z * .01f;
                     float slope = data.GetSteepness(u, v);
-                    if (slope < 14f || slope > 22f) continue;
+                    if (slope < minSlope || slope > maxSlope) continue;
                     Vector3 p = o + new Vector3(u * data.size.x, data.GetInterpolatedHeight(u, v), v * data.size.z);
                     if (p.y < -30f || !Physics.Raycast(p + Vector3.up * 4f, Vector3.down,
                         out var hit, 5f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
@@ -72,6 +88,22 @@ namespace Aaris.MapReview.Editor
                     outfit = player.GetComponentInChildren<AarisVanguardCoat>()?.GetComponent<SkinnedMeshRenderer>();
                     if (outfit == null) throw new InvalidOperationException("No dressed mesh");
                     skinWeights = outfit.sharedMesh.boneWeights;
+                    slopeBones = outfit.bones;
+                    slopeParts = new byte[slopeBones.Length];
+                    for (int i = 0; i < slopeBones.Length; i++)
+                    {
+                        string bone = slopeBones[i].name;
+                        if (bone.Contains("Foot") || bone.Contains("Toe")) slopeParts[i] = 1;
+                        else if (bone.Contains("Leg")) slopeParts[i] = 2;
+                    }
+                    movingTrial = Environment.GetEnvironmentVariable("AARIS_POSE_TRAVEL") == "1";
+                    var inventory = player.GetComponent<AarisWeaponInventory>();
+                    if (Environment.GetEnvironmentVariable("AARIS_POSE_FISTS") == "1" &&
+                        inventory.HasGun && !inventory.ToggleFists())
+                        throw new InvalidOperationException("Cannot select fists");
+                    Log("MAP_SUITE travel=" + movingTrial + " armed=" + inventory.HasGun);
+                    File.WriteAllText(Path.Combine(Dir, "terrain.csv"),
+                        "direction,tick,stance,grounded,mesh,boot,leg,lowestBone\n");
                     worstGroundGap = float.PositiveInfinity;
                 }
                 cap.enabled = false;
@@ -89,15 +121,22 @@ namespace Aaris.MapReview.Editor
                 var requested = tick == 12 ? Stance.Crouching : tick == 36 ? Stance.Prone : Stance.Standing;
                 if (!battle.TrySetStance(requested)) throw new InvalidOperationException("Rejected " + requested);
             }
-            if (tick == 32 || tick == 60)
+            if (movingTrial && (tick == 18 || tick == 48 || tick == 68))
+                player.SetEditorLocomotionQAInput(tick == 68 ? Vector2.zero : Vector2.up);
+            bool portrait = tick == 32 || tick == 60;
+            if (portrait)
             {
                 if (!cap.isGrounded || battle.IsStanceTransitioning ||
                     battle.Stance != (tick == 32 ? Stance.Crouching : Stance.Prone))
                     throw new InvalidOperationException("Invalid terrain pose");
+            }
+            if (tick >= 10)
+            {
                 outfit.BakeMesh(baked);
                 baked.GetVertices(vertices);
                 Matrix4x4 world = outfit.transform.localToWorldMatrix;
                 float min = float.PositiveInfinity;
+                float boot = float.PositiveInfinity, leg = float.PositiveInfinity;
                 int lowest = 0;
                 float baseY = slopeTile.transform.position.y;
                 for (int i = 0; i < vertices.Count; i++)
@@ -105,22 +144,47 @@ namespace Aaris.MapReview.Editor
                     Vector3 p = world.MultiplyPoint3x4(vertices[i]);
                     float clearance = p.y - baseY - slopeTile.SampleHeight(p);
                     if (!float.IsFinite(clearance)) throw new InvalidOperationException("Nonfinite ground gap");
+                    byte part = slopeParts[skinWeights[i].boneIndex0];
+                    if (part == 1) boot = Mathf.Min(boot, clearance);
+                    if (part == 2) leg = Mathf.Min(leg, clearance);
                     if (clearance < min) { min = clearance; lowest = i; }
                 }
+                if (!float.IsFinite(leg) || !float.IsFinite(boot))
+                    throw new InvalidOperationException("Missing leg or boot geometry");
+                string bone = slopeBones[skinWeights[lowest].boneIndex0].name;
+                File.AppendAllText(Path.Combine(Dir, "terrain.csv"), string.Format(CultureInfo.InvariantCulture,
+                    "{0},{1},{2},{3},{4:F5},{5:F5},{6:F5},{7}\n", slopeView, tick, battle.Stance,
+                    cap.isGrounded, min, boot, leg, bone));
+                sampledFrames++;
                 worstGroundGap = Mathf.Min(min, worstGroundGap);
-                string shot = "terrain-" + slopeView + "-" + battle.Stance;
-                Log("MAP_POSE " + shot + " min=" + min.ToString("F4") +
-                    " bone=" + outfit.bones[skinWeights[lowest].boneIndex0].name +
-                    " feet=" + player.transform.position.ToString("F3"));
-                TerrainPhoto(player, shot, battle.Stance == Stance.Prone ? .35f : .74f);
+                if (portrait)
+                {
+                    string shot = "terrain-" + slopeView + "-" + battle.Stance;
+                    Log("MAP_POSE " + shot + " min=" + min.ToString("F4") +
+                        " bone=" + bone + " feet=" + player.transform.position.ToString("F3"));
+                    if (!MetricsOnly) TerrainPhoto(player, shot, battle.Stance == Stance.Prone ? .35f : .74f);
+                }
             }
             if (tick < 90) return;
             slopeTick = 0;
             if (++slopeView < 4) return;
             Time.captureFramerate = previousRate;
             Object.DestroyImmediate(baked);
-            Finish(worstGroundGap >= -.015f ? "SUCCESS_TERRAIN_POSES" :
+            Log("MAP_FRAMES " + sampledFrames + " min=" + worstGroundGap.ToString("F4"));
+            Finish(sampledFrames == 324 && worstGroundGap >= -.005f ? "SUCCESS_TERRAIN_POSES" :
                 "TERRAIN_PENETRATION_" + worstGroundGap.ToString("F4"));
+        }
+
+        private static void ReviewFlight(AarisThirdPersonPlayer player, AarisOfflineDrop drop)
+        {
+            if (MetricsOnly || Environment.GetEnvironmentVariable("AARIS_POSE_FLIGHT") != "1") return;
+            var phase = drop.Phase;
+            if (phase != AarisOfflineDrop.DropPhase.InPlane && phase != AarisOfflineDrop.DropPhase.Freefall &&
+                phase != AarisOfflineDrop.DropPhase.Gliding) return;
+            int flag = 1 << (int)phase;
+            if ((photoPhases & flag) != 0 || player.AimCamera == null) return;
+            photoPhases |= flag;
+            TerrainPhoto(player, "flight-" + phase, -1f);
         }
 
         private static void TerrainPhoto(AarisThirdPersonPlayer player, string name, float eye)
@@ -132,20 +196,24 @@ namespace Aaris.MapReview.Editor
             float fov = cam.fieldOfView;
             var saved = cam.targetTexture;
             var active = RenderTexture.active;
-            var rt = RenderTexture.GetTemporary(800, 540, 24);
-            var image = new Texture2D(800, 540, TextureFormat.RGB24, false);
+            int width = eye < 0f ? 960 : 800;
+            var rt = RenderTexture.GetTemporary(width, 540, 24);
+            var image = new Texture2D(width, 540, TextureFormat.RGB24, false);
             try
             {
-                Vector3 centre = player.transform.position + Vector3.up * eye;
-                Vector3 dir = player.transform.right;
-                if (Vector3.Dot(dir, uphill) > .5f) dir = -dir;
-                Vector3 offset = dir * 3.1f + Vector3.up * .50f;
-                t.SetPositionAndRotation(centre + offset, Quaternion.LookRotation(-offset));
-                cam.fieldOfView = 39f;
+                if (eye >= 0f)
+                {
+                    Vector3 centre = player.transform.position + Vector3.up * eye;
+                    Vector3 dir = player.transform.right;
+                    if (Vector3.Dot(dir, uphill) > .5f) dir = -dir;
+                    Vector3 offset = dir * 3.1f + Vector3.up * .50f;
+                    t.SetPositionAndRotation(centre + offset, Quaternion.LookRotation(-offset));
+                    cam.fieldOfView = 39f;
+                }
                 RenderIsolatedPose(cam, rt, true);
                 RenderIsolatedPose(cam, rt, false);
                 RenderTexture.active = rt;
-                image.ReadPixels(new Rect(0, 0, 800, 540), 0, 0, false);
+                image.ReadPixels(new Rect(0, 0, width, 540), 0, 0, false);
                 image.Apply(false);
                 RequirePortraitContent(image);
                 File.WriteAllBytes(Path.Combine(Dir, name + ".jpg"), image.EncodeToJPG(85));

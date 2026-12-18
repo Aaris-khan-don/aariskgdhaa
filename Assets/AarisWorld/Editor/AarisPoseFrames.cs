@@ -880,6 +880,9 @@ var b=p.GetComponent<AarisBattleActions>();
 int n=SessionState.GetInt("pose.step",-1);
 double age=Now-SessionState.GetFloat("pose.time",(float)Now);
 if(n<0){
+if(SessionState.GetBool(TerrainKey,false)&&age>1.2){
+ try{ReviewFlight(p,d);}catch(Exception ex){Finish("FLIGHT_ERROR_"+ex.Message);return;}
+}
 if(d.Phase==AarisOfflineDrop.DropPhase.InPlane&&age>1.6){
 d.OnAction();SessionState.SetFloat("pose.air",(float)Now);}
 if(d.Phase==AarisOfflineDrop.DropPhase.Freefall){
