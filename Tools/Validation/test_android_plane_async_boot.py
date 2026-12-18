@@ -73,6 +73,34 @@ class AndroidPlaneStartupRegression(unittest.TestCase):
             self.assertIn(preserved, finish)
         self.assertLess(finish.index("previousMouse = Input.mousePosition;"), finish.index("planeReady = true;"))
 
+    def test_flyaway_and_detached_canopy_share_a_bounded_teardown_slot(self):
+        retire = section(DROP, "private bool TryReserveRetirement(", "private void RetireLandedCanopy()")
+        self.assertIn("retiredVisualFrame == Time.frameCount", retire)
+        self.assertIn("Time.time < due + .5f", retire)
+        self.assertIn("AarisMobileStreamingFrameGate.CameraTurning", retire)
+        self.assertIn("AarisMobileStreamingFrameGate.LateFrameBusy", retire)
+        self.assertIn("AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();", retire)
+        flyaway = section(DROP, "private void AdvanceDepartingAircraft(", "private bool TryReserveRetirement(")
+        self.assertIn("ShouldRetireAircraft(Time.time) && TryReserveRetirement(", flyaway)
+        update = section(DROP, "private void Update()", "private void ApplyPlaneVisualInertia()")
+        self.assertLess(update.index("TryReserveRetirement(retireCanopyAt)"),
+                        update.index("if (!planeReady || view == null) return;"))
+        land = section(DROP, "private void Land()", "private void ApplyLegacyFallbackPose(")
+        self.assertLess(land.index("retireCanopyAt = Time.time + 1.25f;"), land.index("RestoreFootControls();"))
+        disable = DROP.split("private void OnDisable()", 1)[1]
+        self.assertLess(disable.index("RetireLandedCanopy();"), disable.index("if (!controlsSuspended) return;"))
+
+    def test_flight_pan_survives_screen_split_and_leaves_combat_live(self):
+        loop = (SCRIPTS / "AarisMobileFrameLoop.cs").read_text()
+        self.assertIn("controlsSuspended ? lookFinger : -1", DROP)
+        self.assertLess(loop.index("look = player.Flight.LookFingerId;"),
+                        loop.index("touch.fingerId == look || touch.position.x >= lookSide"))
+        leaves = (SCRIPTS / "AarisFallingLeaves.cs").read_text()
+        self.assertIn("now < due + .15d", leaves)
+        self.assertIn("!DeferWind(now, naturalCheckAt)", leaves)
+        self.assertIn("if (slot.cause == Cause.Wind && DeferWind(now, slot.due)) continue;", leaves)
+        self.assertLess(leaves.index("StepLeaf(i, dt);"), leaves.index("!DeferWind(now, naturalCheckAt)"))
+
     def test_original_plane_assets_and_material_path_untouched(self):
         create = section(VIS, "internal static GameObject CreatePlane(", "/// <summary>")
         for preserved in ('Resources.Load<GameObject>("AarisDrop/CargoPlaneRealistic")',
