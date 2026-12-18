@@ -42,6 +42,10 @@ namespace Aaris.MapReview
 {
     class Fixture
     {
+        static class AarisMobileStreamingFrameGate
+        {
+            internal static bool PaceOptionalWork, IsInteractionFrame;
+        }
         const int RivalCount = 100;
         readonly AarisRivalFlight[] flights = new AarisRivalFlight[RivalCount];
         readonly float[] nextLandingProbe = new float[RivalCount];
@@ -114,7 +118,10 @@ namespace Aaris.MapReview
             int lastPlanned = 0;
             for (float clock = 0; clock < 95 && spawnedRivals < RivalCount; clock += dt)
             {
+                bool ahead = lastPlanned > 0 && flights[lastPlanned - 1].exitAt - clock >= 2f;
                 bool due = AdvanceFlights(start,end,duration,clock);
+                if (ahead && AarisMobileStreamingFrameGate.IsInteractionFrame)
+                    Check(plannedFlights == lastPlanned, "unnecessary planning on swipe");
                 Check(!failed, "no site found");
                 Check(plannedFlights-lastPlanned <= 4, "planning burst");
                 if (lastPlanned == 0 || flights[lastPlanned-1].exitAt >= clock + 2f)
@@ -196,11 +203,14 @@ namespace Aaris.MapReview
                     Buffer.BlockCopy(bytes,0,terrain[i],0,bytes.Length);
                 }
             for (int i=0;i<120;i++) new Fixture(i).Run(i,1f/(i%2==0?10:60));
+            AarisMobileStreamingFrameGate.PaceOptionalWork = AarisMobileStreamingFrameGate.IsInteractionFrame = true;
+            for (int i=0;i<120;i++) new Fixture(i).Run(i,1f/(i%2==0?10:60));
+            AarisMobileStreamingFrameGate.PaceOptionalWork = AarisMobileStreamingFrameGate.IsInteractionFrame = false;
             var impossible = new Fixture(0) { blocked=true };
             for(int i=0;i<24;i++) impossible.AdvanceFlights(Vector3.up*500, new Vector3(900,500,0),24,i*.1f);
             Check(impossible.failed && impossible.spawnedRivals==0, "empty match victory");
             foreach(int fps in new[] {10,15,20,30,60,90,120}) { Jump(fps,true); Jump(fps,false); }
-            Console.WriteLine("PASS 120 routes, 12000 seats, blocked pads, score and 14 jump cases. Terrain: " +
+            Console.WriteLine("PASS 120 routes twice (normal and swipe), 24000 seats, blocked pads, score and 14 jump cases. Terrain: " +
                 (args.Length>0 ? "saved height fields" : "flat fixture"));
         }
     }

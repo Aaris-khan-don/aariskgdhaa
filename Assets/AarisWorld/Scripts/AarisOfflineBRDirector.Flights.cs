@@ -39,6 +39,12 @@ namespace Aaris.MapReview
             int budget = 4;
             if (lead >= 6f) budget = 0;
             else if (lead >= 2f) budget = 1;
+            // A full pad test includes 20 height samples. On a gesture,
+            // consume the lead we already have instead of sampling distant
+            // exits. Keep the original four retries near a deadline.
+            bool protectingInput = AarisMobileStreamingFrameGate.PaceOptionalWork &&
+                AarisMobileStreamingFrameGate.IsInteractionFrame;
+            if (protectingInput && lead >= 1.25f) budget = lead >= 2f ? 0 : 1;
             while (plannedFlights < RivalCount && budget-- > 0)
             {
                 if (TryPlanFlight(plannedFlights, start, end, duration, out var plan))
@@ -91,7 +97,7 @@ namespace Aaris.MapReview
                 }
 #endif
             }
-            if (approach >= 0)
+            if (approach >= 0 && (!protectingInput || firstApproach - clock <= .65f))
                 finalApproachChecked[approach] = CheckLanding(approach);
             if (earliest <= clock) return true;
 #if UNITY_ANDROID && !UNITY_EDITOR

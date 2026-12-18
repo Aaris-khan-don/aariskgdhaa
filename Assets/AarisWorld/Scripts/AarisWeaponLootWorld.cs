@@ -626,7 +626,8 @@ namespace Aaris.MapReview
             }
         }
 
-        private void ApplyRoomPlan(AarisCompoundLootPlan.Home home, AarisRoomLoot layout)
+        private void ApplyRoomPlan(AarisCompoundLootPlan.Home home, AarisRoomLoot layout,
+            AarisLootCandidate[] candidates, AarisWeaponSpec[] choices)
         {
             if (layout == null || home.SecondIndex < 0 || home.ThirdIndex < 0) return;
             // Copy the three shared JSON anchors into this match. Keep home
@@ -790,18 +791,25 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (!CanPrepareAndroidLoot()) yield break;
 #endif
+            // Keep the plan private while distributing the room work.
+            // Otherwise the HUD or a late expansion receipt could observe
+            // a house before its weapon and canister indices exist.
+            roomHistory ??= new AarisCompoundLootPlan.RoomHistory();
+            compound.ApplyWeapons(choices, ref rng, roomHistory);
+            for (int i = 0; i < compound.AuthoredHomeCount; i++)
+            {
+                if (timeSlice && i % 12 == 0) yield return null;
+                var home = compound.GetHome(i);
+                ApplyRoomPlan(home, RoomsFor(home.Origin), candidates, choices);
+            }
+            if (timeSlice) yield return null;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!CanPrepareAndroidLoot()) yield break;
+#endif
             // Publish, index and accept pending expansion receipts together.
-            // No coroutine can observe an empty room list or partial grid.
             this.candidates = candidates;
             this.choices = choices;
             CompoundPlan = compound;
-            roomHistory ??= new AarisCompoundLootPlan.RoomHistory();
-            CompoundPlan.ApplyWeapons(choices, ref rng, roomHistory);
-            for (int i = 0; i < CompoundPlan.AuthoredHomeCount; i++)
-            {
-                var home = CompoundPlan.GetHome(i);
-                ApplyRoomPlan(home, RoomsFor(home.Origin));
-            }
             int selected = IndexPlannedCandidates();
             runtimeCompoundSource = FindFirstObjectByType<AarisSettlementExpansion>();
             if (runtimeCompoundSource != null) runtimeCompoundSource.FlushRuntimeLoot(this);
@@ -874,7 +882,7 @@ namespace Aaris.MapReview
                 if (layout != null)
                 {
                     roomPlans[receipt.Origin] = layout;
-                    ApplyRoomPlan(CompoundPlan.GetHome(homeIndex), layout);
+                    ApplyRoomPlan(CompoundPlan.GetHome(homeIndex), layout, candidates, choices);
                     for (int i = 1; i < layout.rooms.Length; i++)
                         IndexWeapon(layout.rooms[i].gunIndex);
                     if (layout.extraIndex >= 0) IndexWeapon(layout.extraIndex);

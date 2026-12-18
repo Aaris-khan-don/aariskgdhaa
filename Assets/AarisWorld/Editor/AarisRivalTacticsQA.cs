@@ -963,6 +963,15 @@ namespace Aaris.MapReview.Editor
                     !retreat(1.7f, Vector3.forward, 5f, true, false), "Cover takes priority and cooldown prevents jitter");
                 Check(retreat(6f, Vector3.forward, 5f, true, false) &&
                     !retreat(7.5f, Vector3.forward, 5f, true, false), "Retreat ends in time to reacquire");
+                Set(bot, "carriedGun", new AarisWeaponSpec { category="Shotgun", rangeMetres=45f });
+                Set(bot, "carriedMagazine", 2);
+                Check(!retreat(11f, Vector3.forward, 5f, true, false),
+                    "A loaded shotgun can hold a doorway");
+                Set(bot, "reloadUntil", 12.5f);
+                Check(retreat(11.1f, Vector3.forward, 5f, true, false),
+                    "An exposed shotgun reload still needs space");
+                Check(retreat(16f, Vector3.forward, 2f, true, false),
+                    "A point blank collision still triggers separation");
             }
             finally { Object.DestroyImmediate(root); }
         }

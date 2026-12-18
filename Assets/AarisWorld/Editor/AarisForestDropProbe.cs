@@ -92,6 +92,24 @@ namespace Aaris.MapReview.Editor
             int elapsed = Time.frameCount - start;
             if (stage == 1)
             {
+                // Reverse the flight orbit on consecutive frames. Compare
+                // the actual camera to the moving aircraft after each drag.
+                if (elapsed == 5 || elapsed == 6)
+                {
+                    float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), .75f, 1.5f);
+                    typeof(AarisOfflineDrop).GetMethod("ApplyLookDrag", Hidden).Invoke(flight,
+                        new object[] { new Vector2((elapsed == 5 ? 1000f : -1000f) / scale, 0f) });
+                }
+                if (elapsed == 6 || elapsed == 7)
+                {
+                    Vector3 center = motor.transform.position + Vector3.up * 6f;
+                    float along = camera.position.x - center.x;
+                    if ((elapsed == 6 ? along : -along) < 22f ||
+                        Vector3.Angle(camera.forward, center + Vector3.right * 2.8f + Vector3.up * .8f -
+                            camera.position) > .1f)
+                        throw new InvalidOperationException("Half-turn crossed the plane or lagged behind the subject");
+                    Debug.Log($"QA_AIRCRAFT hz={hz} reversalStep={elapsed - 5} offset={along:F3}");
+                }
                 if (elapsed < 2 * hz) return;
                 flight.OnAction();
                 if (!flight.IsFreefall) throw new InvalidOperationException("Eject failed");
