@@ -6467,6 +6467,17 @@ namespace Aaris.MapReview
             return AarisTacticalSoundQueue.Finite(candidate);
         }
 
+        // A sphere query includes floors above and below this one. A cover
+        // ray ends 1 m above a supported point. Support lies between -0.8
+        // and +0.6 m from the feet, plus 8 cm of clearance and at most
+        // 12 cm of slope lift. Round outward to tolerate contact error.
+        // Keep elevated attackers in the interval, including stair fights.
+        internal static bool CanBlockCoverRay(Bounds obstacle, float muzzleY, float feetY)
+        {
+            return obstacle.max.y >= Mathf.Min(muzzleY, feetY + .25f) - .01f &&
+                obstacle.min.y <= Mathf.Max(muzzleY, feetY + 1.85f) + .01f;
+        }
+
         private bool TryGroundedCoverPoint(Vector3 candidate, out Vector3 grounded)
         {
             grounded = candidate;
@@ -6520,15 +6531,17 @@ namespace Aaris.MapReview
             }
             if (count == 0 || owner == null) return;
             var options = owner.coverOptions;
+            Vector3 coverFrom = attackerPosition + Vector3.up * 1.25f;
             int optionCount = 0;
             for (int i = 0; i < count; i++)
             {
                 Collider obstacle = candidates[i];
                 if (obstacle == null || obstacle is TerrainCollider ||
-                    obstacle is CharacterController || AarisRivalHitReceiver.IsQueryReceiver(obstacle) ||
-                    obstacle.transform.IsChildOf(selfTransform)) continue;
+                    obstacle is CharacterController || AarisRivalHitReceiver.IsQueryReceiver(obstacle)) continue;
                 Bounds bounds = obstacle.bounds;
                 if (bounds.size.y < .9f || bounds.size.y > 18f) continue;
+                if (!CanBlockCoverRay(bounds, coverFrom.y, selfPosition.y) ||
+                    obstacle.transform.IsChildOf(selfTransform)) continue;
                 // Only the far side relative to the sampled shooter is valid.
                 if (!TryTacticalCoverPoint(bounds, attackerPosition, selfPosition, out Vector3 candidate))
                     continue;
@@ -6542,7 +6555,6 @@ namespace Aaris.MapReview
             // bound. Equal final costs keep the original overlap order.
             float best = float.PositiveInfinity;
             int bestIndex = int.MaxValue;
-            Vector3 coverFrom = attackerPosition + Vector3.up * 1.25f;
             while (optionCount > 0)
             {
                 var option = AarisOfflineBRDirector.CoverOption.Pop(options, --optionCount);

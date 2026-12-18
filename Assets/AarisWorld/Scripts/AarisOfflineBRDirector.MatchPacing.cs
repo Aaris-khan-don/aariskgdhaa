@@ -382,9 +382,10 @@ namespace Aaris.MapReview
             const float rangeSquared = CompoundCrowdRadius * CompoundCrowdRadius;
             for (int i = 0; i < RivalCount; i++)
                 if (strategicKinds[i] == 2 && strategicUntil[i] > now &&
-                    rivalSpatialRegistered[i] && rivals[i] != null && rivals[i].IsAlive &&
+                    rivalSpatialRegistered[i] &&
                     HorizontalDistanceSquared(strategicWaypoints[i], destination) < rangeSquared &&
                     HorizontalDistanceSquared(rivalSpatialPositions[i], destination) >= rangeSquared &&
+                    rivals[i] != null && rivals[i].IsAlive &&
                     ++count >= CompoundCapacity) return false;
             return true;
         }
@@ -422,10 +423,10 @@ namespace Aaris.MapReview
                     {
                         if (++examined > 64) return stopAt;
                         if (rivalSpatialKeys[i] != key || !rivalSpatialRegistered[i]) continue;
+                        if (!(HorizontalDistanceSquared(rivalSpatialPositions[i], position) < square)) continue;
                         if (requirePlayerEncounter && (rivals[i] == null || !rivals[i].HasLivePlayerEncounter))
                             continue;
-                        if (HorizontalDistanceSquared(rivalSpatialPositions[i], position) < square &&
-                            ++found >= stopAt) return found;
+                        if (++found >= stopAt) return found;
                     }
                 }
             return found;

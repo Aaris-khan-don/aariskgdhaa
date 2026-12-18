@@ -801,6 +801,27 @@ namespace Aaris.MapReview.Editor
                 wall.size = new Vector3(40f, 2f, .3f);
                 Physics.SyncTransforms();
                 var point = Unbound<CoverPoint>("TryTacticalCoverPoint");
+                var possible = Unbound<Func<Bounds, float, float, bool>>("CanBlockCoverRay");
+                int rejected = 0, nativeHits = 0;
+                // A real wall on this storey or a neighbouring one. Vary
+                // both the shooter's height and the supported floor height.
+                for (int storey = -3; storey <= 3; storey++)
+                for (int shooter = -9; shooter <= 9; shooter++)
+                for (int step = 0; step <= 16; step++)
+                {
+                    float feet = Origin.y + 3f * storey;
+                    Vector3 muzzle = Origin + Vector3.up * (1.25f + shooter);
+                    Vector3 end = Origin + Vector3.forward * 11.25f;
+                    end.y = feet + Mathf.Lerp(.28f, 1.8f, step / 16f);
+                    bool kept = possible(wall.bounds, muzzle.y, feet);
+                    if (!kept) rejected++;
+                    Vector3 shot = end - muzzle;
+                    if (!wall.Raycast(new Ray(muzzle, shot.normalized), out _, shot.magnitude)) continue;
+                    nativeHits++;
+                    if (!kept) throw new InvalidOperationException("USABLE_COVER_REJECTED_ACROSS_STOREYS");
+                }
+                Check(rejected > 500 && nativeHits > 100, "Cross-floor cover filter kept all " +
+                    nativeHits + " real blocking rays and rejected " + rejected + " impossible queries");
                 var support = Bound<GroundedCoverPoint>(bot, "TryGroundedCoverPoint");
                 var search = Bound<Action<Vector3, float>>(bot, "TrySeekTacticalCover");
                 search(Origin, 10f);
