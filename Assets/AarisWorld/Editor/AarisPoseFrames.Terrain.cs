@@ -101,13 +101,9 @@ namespace Aaris.MapReview.Editor
                         else if (bone.Contains("Leg")) slopeParts[i] = 2;
                     }
                     movingTrial = Environment.GetEnvironmentVariable("AARIS_POSE_TRAVEL") == "1";
-                    var inventory = player.GetComponent<AarisWeaponInventory>();
-                    if (Environment.GetEnvironmentVariable("AARIS_POSE_FISTS") == "1" &&
-                        inventory.HasGun && !inventory.ToggleFists())
-                        throw new InvalidOperationException("Cannot select fists");
-                    Log("MAP_SUITE travel=" + movingTrial + " armed=" + inventory.HasGun);
+                    reviewRig = player.GetComponentInChildren<Animator>();
                     File.WriteAllText(Path.Combine(Dir, "terrain.csv"),
-                        "direction,tick,stance,grounded,mesh,boot,leg,lowestBone\n");
+                        "direction,tick,stance,grounded,mesh,boot,leg,lowestBone,armed,hip,knee,elbow\n");
                     worstGroundGap = float.PositiveInfinity;
                 }
                 cap.enabled = false;
@@ -119,6 +115,18 @@ namespace Aaris.MapReview.Editor
                 player.SetEditorLocomotionQAInput(Vector2.zero);
                 Physics.SyncTransforms();
                 cap.Move(Vector3.down * .4f);
+            }
+            if (tick == 8)
+            {
+                var inventory = player.GetComponent<AarisWeaponInventory>();
+                bool armed = Environment.GetEnvironmentVariable("AARIS_POSE_FISTS") != "1";
+                if (!inventory.HasAnyGun && !inventory.TryPickup(
+                    new AarisWeaponState(AarisWeaponCatalog.Get("AssaultRifle"), 73419u), out _))
+                    throw new InvalidOperationException("Cannot equip test rifle");
+                if (inventory.HasGun != armed && !inventory.ToggleFists())
+                    throw new InvalidOperationException("Cannot change weapon state");
+                Log("MAP_SUITE travel=" + movingTrial + " armed=" + inventory.HasGun +
+                    " gun=" + inventory.Current.Spec.id);
             }
             if (tick == 12 || tick == 36 || tick == 66)
             {
@@ -156,9 +164,17 @@ namespace Aaris.MapReview.Editor
                 if (!float.IsFinite(leg) || !float.IsFinite(boot))
                     throw new InvalidOperationException("Missing leg or boot geometry");
                 string bone = slopeBones[skinWeights[lowest].boneIndex0].name;
+                float Height(HumanBodyBones joint)
+                {
+                    Vector3 position = reviewRig.GetBoneTransform(joint).position;
+                    return position.y - baseY - slopeTile.SampleHeight(position);
+                }
                 File.AppendAllText(Path.Combine(Dir, "terrain.csv"), string.Format(CultureInfo.InvariantCulture,
-                    "{0},{1},{2},{3},{4:F5},{5:F5},{6:F5},{7}\n", slopeView, tick, battle.Stance,
-                    cap.isGrounded, min, boot, leg, bone));
+                    "{0},{1},{2},{3},{4:F5},{5:F5},{6:F5},{7},{8},{9:F4},{10:F4},{11:F4}\n",
+                    slopeView, tick, battle.Stance, cap.isGrounded, min, boot, leg, bone, battle.IsArmed,
+                    Height(HumanBodyBones.Hips),
+                    Mathf.Min(Height(HumanBodyBones.LeftLowerLeg), Height(HumanBodyBones.RightLowerLeg)),
+                    Mathf.Min(Height(HumanBodyBones.LeftLowerArm), Height(HumanBodyBones.RightLowerArm))));
                 sampledFrames++;
                 worstGroundGap = Mathf.Min(min, worstGroundGap);
                 if (portrait)

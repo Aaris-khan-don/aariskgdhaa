@@ -1323,7 +1323,8 @@ namespace Aaris.MapReview
             float maximumKneeSideMetres = 0f, float maximumSideTurnDegrees = 0f,
             float forwardKneeWeight = 0f, Vector3 supportNormal = default(Vector3),
             float minimumKneeSupportDistance = 0f,
-            bool enforceFootSupport = false, float minimumFootSupportDistance = 0f)
+            bool enforceFootSupport = false, float minimumFootSupportDistance = 0f,
+            Vector3 jointPlaneNormal = default, float jointPlaneDistance = 0f)
         {
             if (thigh == null || shin == null || foot == null || weight <= 0f) return;
             Vector3 hip = thigh.position;
@@ -1350,6 +1351,22 @@ namespace Aaris.MapReview
                 Mathf.Abs(upper - lower) + 0.005f, upper + lower - 0.005f);
             Vector3 axis = line / actualDistance;
             targetFoot = hip + axis * distance;
+            // During the roll onto the toe the ankle can be higher than
+            // the hip. Clamping along the reach axis then buries the toe.
+            // Stay on the same reach sphere and shorten only tangential travel.
+            if (enforceFootSupport && supportNormal.y > .4f &&
+                Vector3.Dot(targetFoot, supportNormal) < minimumFootSupportDistance - .0001f)
+            {
+                float rise = Mathf.Clamp((minimumFootSupportDistance -
+                    Vector3.Dot(hip, supportNormal)) / distance, -1f, 1f);
+                Vector3 tangent = Vector3.ProjectOnPlane(axis, supportNormal);
+                if (tangent.sqrMagnitude > .000001f)
+                {
+                    axis = tangent.normalized * Mathf.Sqrt(Mathf.Max(0f, 1f - rise * rise)) +
+                        supportNormal * rise;
+                    targetFoot = hip + axis * distance;
+                }
+            }
             // Transport the animated bend plane with the ankle axis. Projecting
             // the old knee directly onto the new axis can flip a nearly straight
             // knee to the back when ground contact moves the ankle.
@@ -1542,6 +1559,25 @@ namespace Aaris.MapReview
                 Vector3 preferredKnee = centre + (Quaternion.AngleAxis(turn, axis) * bend) * across;
                 if (Vector3.Dot(preferredKnee, supportNormal) >= minimumKneeSupportDistance - .002f)
                     kneeGoal = preferredKnee;
+            }
+            // Side slopes change the floor height as a joint swings outward.
+            // Solve the actual normal constraint on the remaining bend circle.
+            if (jointPlaneNormal.y > .4f && across > .0001f &&
+                Vector3.Dot(kneeGoal, jointPlaneNormal) < jointPlaneDistance)
+            {
+                Vector3 centre = hip + axis * along;
+                Vector3 raised = Vector3.ProjectOnPlane(jointPlaneNormal, axis);
+                float span = raised.magnitude;
+                if (span > .0001f)
+                {
+                    raised /= span;
+                    float lift = Mathf.Clamp((jointPlaneDistance - Vector3.Dot(centre, jointPlaneNormal)) /
+                        (span * across), -1f, 1f);
+                    Vector3 side = Vector3.Cross(axis, raised);
+                    if (Vector3.Dot(side, kneeGoal - centre) < 0f) side = -side;
+                    kneeGoal = centre + (raised * lift + side *
+                        Mathf.Sqrt(Mathf.Max(0f, 1f - lift * lift))) * across;
+                }
             }
             Vector3 oldUpper = shin.position - thigh.position;
             Vector3 newUpper = kneeGoal - thigh.position;
@@ -1934,6 +1970,9 @@ namespace Aaris.MapReview
                 radius;
             Vector3 supportPoint = sampleWorld;
             supportPoint.y = sampledAnkleY - sampledClearance;
+            // A sole spans both sides of a height-field triangle boundary.
+            // Allow a small seam margin only on sloping ground.
+            supportPoint.y += Mathf.InverseLerp(.995f, .935f, supportNormal.y) * .007f;
             return supportPoint.y + (.002f - soleOffset) / supportNormal.y;
         }
 
@@ -2426,7 +2465,8 @@ namespace Aaris.MapReview
             }
             float minimum = elbow.position.y + (.068f - forearm) / normal.y;
             Vector3 pole = Vector3.ProjectOnPlane(elbow.position - arm.position, normal);
-            PlantLegToTarget(arm, elbow, hand, target, pole, 1f, minimum, .65f * brace);
+            PlantLegToTarget(arm, elbow, hand, target, pole, 1f, minimum, .65f * brace,
+                jointPlaneNormal: normal, jointPlaneDistance: Vector3.Dot(point, normal) + .072f);
             if (middle != null && brace > .001f)
             {
                 Vector3 fingers = middle.position - hand.position;
@@ -2451,7 +2491,12 @@ namespace Aaris.MapReview
                 (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.5f, .9f, prone)));
             raise = Mathf.Max(raise, Mathf.Min(Mathf.Max(0f, room),
                 Mathf.Max(0f, .615f - hip) * transfer));
-            raise = Mathf.Max(raise, Mathf.Clamp(.165f - hip, 0f, .135f) * flat);
+            // A tilted pelvis puts the uphill thigh lower than the central
+            // hip. Measure both hip sockets before the legs take weight.
+            float socket = Mathf.Min(Vector3.Dot(leftThigh.position - surface, normal),
+                Vector3.Dot(rightThigh.position - surface, normal));
+            float hipSupport = Mathf.Max(.165f - hip, .112f - socket);
+            raise = Mathf.Max(raise, Mathf.Clamp(hipSupport, 0f, .135f) * flat);
             if (raise > .0001f) visual.transform.position += normal * raise;
             if (!actions.IsArmed && prone > .26f)
             {
@@ -2540,7 +2585,8 @@ namespace Aaris.MapReview
             }
             PlantLegToTarget(thigh, shin, foot, goal, pole, weight,
                 kneeFloor, 1f, supportNormal: up, enforceFootSupport: true,
-                minimumFootSupportDistance: Vector3.Dot(probe, up));
+                minimumFootSupportDistance: Vector3.Dot(probe, up),
+                jointPlaneNormal: up, jointPlaneDistance: Vector3.Dot(floorPoint, up) + .084f);
             foot.rotation = rotation;
         }
 

@@ -45,7 +45,7 @@ namespace Aaris.MapReview
         private bool stanceTransitioning;
         private readonly RaycastHit[] proneSupportHits = new RaycastHit[32];
         private Vector3 proneGroundNormal = Vector3.up, proneSupportPosition, proneGroundPoint;
-        private bool proneSupportValid;
+        private bool proneSupportValid, visualSupportValid;
         private float nextProneSupportSample;
         private bool fireHeld;
         private bool semiShotQueued;
@@ -103,12 +103,12 @@ namespace Aaris.MapReview
         public float MaximumCameraEyeHeight => capsule != null
             ? standingCenter.y - standingHeight * 0.5f + capsule.height - 0.08f
             : 1.45f;
-        internal Vector3 ProneGroundNormal => proneSupportValid ? proneGroundNormal : Vector3.up;
+        internal Vector3 ProneGroundNormal => visualSupportValid ? proneGroundNormal : Vector3.up;
         internal bool TryGetProneSupportPlane(out Vector3 point, out Vector3 normal)
         {
             point = proneGroundPoint;
             normal = proneGroundNormal;
-            return proneSupportValid;
+            return visualSupportValid;
         }
         internal float ProneGroundHeightOffset(Vector3 worldPosition)
         {
@@ -293,7 +293,7 @@ namespace Aaris.MapReview
         private void AdvanceStanceTransition(float deltaTime)
         {
             if (capsule == null || !capsule.enabled) return;
-            if (stance == PlayerStance.Prone && capsule.isGrounded)
+            if ((stance == PlayerStance.Prone || movementStance == PlayerStance.Prone) && capsule.isGrounded)
                 TrySampleProneSupport(transform.position);
             if (!stanceTransitioning || deltaTime <= 0f) return;
             stanceElapsed = Mathf.Min(stanceElapsed + Mathf.Min(deltaTime, 0.15f), stanceDuration);
@@ -329,7 +329,7 @@ namespace Aaris.MapReview
                 return proneSupportValid;
             proneSupportPosition = position;
             nextProneSupportSample = Time.unscaledTime + 0.08f;
-            proneSupportValid = false;
+            proneSupportValid = visualSupportValid = false;
             proneGroundNormal = Vector3.up;
             int count = Physics.RaycastNonAlloc(position + Vector3.up * 0.65f,
                 Vector3.down, proneSupportHits, 1.25f,
@@ -351,7 +351,12 @@ namespace Aaris.MapReview
             float maxSlope = Mathf.Min(28f, capsule.slopeLimit);
             proneSupportValid = nearest < float.PositiveInfinity &&
                 proneGroundNormal.y >= Mathf.Cos(maxSlope * Mathf.Deg2Rad);
-            if (!proneSupportValid) proneGroundNormal = Vector3.up;
+            // A crawl may cross the 28 degree entry limit after admission.
+            // Keep the clothing on a real walkable surface throughout the
+            // rise, without relaxing the clearance rule for entering prone.
+            visualSupportValid = nearest < float.PositiveInfinity &&
+                proneGroundNormal.y >= Mathf.Cos(Mathf.Min(49f, capsule.slopeLimit + 3f) * Mathf.Deg2Rad);
+            if (!visualSupportValid) proneGroundNormal = Vector3.up;
             return proneSupportValid;
         }
 

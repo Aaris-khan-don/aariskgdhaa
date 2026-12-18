@@ -1582,7 +1582,7 @@ namespace Aaris.MapReview
                 {
                     circleUp /= normalSpan;
                     float centerGap = Vector3.Dot(elbowCenter - supportPoint, supportNormal);
-                    float requiredUp = Mathf.Clamp((0.035f - centerGap) /
+                    float requiredUp = Mathf.Clamp((0.066f - centerGap) /
                         (perpendicular * normalSpan), -1f, 1f);
                     float currentUp = Mathf.Clamp(Vector3.Dot(pole, circleUp), -1f, 1f);
                     if (requiredUp > currentUp)
@@ -1689,7 +1689,7 @@ namespace Aaris.MapReview
                 new Vector3(-0.045f, -0.035f, foregrip));
             float lowestGrip = Mathf.Min(Vector3.Dot(trigger - floor, normal),
                 Vector3.Dot(support - floor, normal));
-            float lift = Mathf.Clamp(0.035f - lowestGrip, 0f, 0.18f);
+            float lift = Mathf.Clamp(0.065f - lowestGrip, 0f, 0.18f);
             if (lift <= 0.0001f) return;
             // The support translation must fit inside BOTH actual arm reach
             // spheres. Their existing analytic IK remains the final authority;
