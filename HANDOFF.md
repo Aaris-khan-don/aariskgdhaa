@@ -1,3 +1,9 @@
+## 2026-12-18 — New host rebuild requested for Aaris Test 0.3.6
+
+The handset also rejected the separate compatibility variant. The reported size is consistent with the published APK. No device-side hash or detailed Package Manager failure code is available. Both releases previously passed emulator installation checks. The handset issue remains open.
+
+The owner requested a fresh build on the newly selected Codespace and a stop after startup. The broker selection changed since #317. [Request #318](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/318) started [Android workflow #180](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/50285420488) from main 7567f071b0f5e5813eb65af61576820dd5a255d3. The workflow validated the selected host and entered official Android toolchain setup. This is a full isolated test build with release checks. Check this run before starting any further build. No release or handset success has been confirmed for this run.
+
 ## 2026-12-18 — Aaris Compat 0.3.6, Android install repair
 
 The reported invalid-package message concerned [Aaris Test 0.3.6](https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/tag/apk-test-50259019964-2). Its public download matched the original signed APK. The exact handset failure is unresolved without device diagnostics.
