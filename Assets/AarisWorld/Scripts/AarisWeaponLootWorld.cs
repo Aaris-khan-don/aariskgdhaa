@@ -191,8 +191,12 @@ namespace Aaris.MapReview
         // Immutable map candidate slots stay indexed, while only nearby cells
         // are considered for instantiation each 330ms. No world/loot state is
         // discarded when the player moves out of range.
-        private readonly Dictionary<long, List<int>> candidateCells =
-            new Dictionary<long, List<int>>(AarisSpatialCellComparer.Instance);
+        // The island spans 30 x 30 cells inside the 957 m play bounds.
+        // Store endpoints in the grid and one link per already reserved
+        // candidate. No List and backing array allocation per occupied cell.
+        private readonly Dictionary<long, (int first, int last)> candidateCells =
+            new Dictionary<long, (int first, int last)>(900, AarisSpatialCellComparer.Instance);
+        private int[] nextInCell;
         private readonly List<int> nearbyCandidateIndices = new List<int>(32);
         // The four persistent terrain tiles do not change on ordinary loot polls.
         // Cache the native active-terrain array; refresh if the world was not ready.
@@ -643,11 +647,25 @@ namespace Aaris.MapReview
 
         private void CompleteInitialization(List<AarisLootCandidate> allCandidates)
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            StartCoroutine(PlanMatch(allCandidates, true));
+#else
+            var plan = PlanMatch(allCandidates, false);
+            while (plan.MoveNext()) { }
+#endif
+        }
+
+        // Run the same rolls in the same order on every platform. Leave the
+        // public plan and streaming arrays unpublished across every yield.
+        private IEnumerator PlanMatch(List<AarisLootCandidate> allCandidates, bool timeSlice)
+        {
+            const int RollsPerFrame = 192;
+            if (timeSlice) yield return null;
             authoredCandidateCount = allCandidates.Count;
             nextRoomIndex = authoredCandidateCount + AarisCompoundLootPlan.MaximumRuntimeHomes * 3;
             int extraRooms = additionalRoomCount +
                 AarisCompoundLootPlan.MaximumRuntimeHomes * (AarisRoomLoot.MaxRooms - 1);
-            candidates = new AarisLootCandidate[authoredCandidateCount + extraRooms +
+            var candidates = new AarisLootCandidate[authoredCandidateCount + extraRooms +
                 AarisCompoundLootPlan.MaximumRuntimeHomes * 3];
             allCandidates.CopyTo(candidates, 0);
             // Reserve the small mutable tail once. No resize or new candidate
@@ -658,22 +676,29 @@ namespace Aaris.MapReview
             candidateVisuals = new AarisWeaponPickup[candidates.Length];
             nextCandidateProbeAt = new float[candidates.Length];
             alternateProbeSweep = new byte[candidates.Length];
-            choices = new AarisWeaponSpec[candidates.Length];
+            var choices = new AarisWeaponSpec[candidates.Length];
             // The authored indoor points have a stable per-house origin key.
             // Track which homes actually receive a planned gun, and retain one
             // fallback slot for each home. This is match data, not extra meshes.
             var indoorHomesCovered = new HashSet<string>(StringComparer.Ordinal);
             var fallbackSlotByHome = new Dictionary<string, int>(StringComparer.Ordinal);
-            int selected = 0;
             for (int i = 0; i < authoredCandidateCount; i++)
             {
+                if (timeSlice && i % RollsPerFrame == 0)
+                {
+                    yield return null;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    if (!CanPrepareAndroidLoot()) yield break;
+                    // Give ejection, deployment or an incoming model one
+                    // clear frame. This essential plan never waits unboundedly.
+                    if (AarisMobileStreamingFrameGate.LateFrameBusy) yield return null;
+#endif
+                }
                 var c = candidates[i];
                 // Apply the probability to ALL sectors. An early cap on
                 // sorted candidates unfairly stocked the west side first
                 // and left the east half of the 2km map with no outdoor loot.
-                // Memory is bounded by 514 authored slots plus at most 48
-                // native-tree spots per terrain tile. Spawned GameObjects
-                // remain separately capped at MaximumActiveLoot.
+                // Spawned GameObjects remain separately capped at MaximumActiveLoot.
                 if (!WithinMap(c)) continue;
                 bool indoor = c.kind == "indoor";
                 if (indoor && !string.IsNullOrEmpty(c.origin) &&
@@ -693,7 +718,6 @@ namespace Aaris.MapReview
                 var spec = AarisWeaponCatalog.Select(ref rng, indoor);
                 if (spec == null) continue;
                 choices[i] = spec;
-                selected++;
                 if (indoor && !string.IsNullOrEmpty(c.origin))
                     indoorHomesCovered.Add(c.origin);
             }
@@ -710,10 +734,19 @@ namespace Aaris.MapReview
                 if (guaranteedSpec == null) continue;
                 choices[home.Value] = guaranteedSpec;
                 indoorHomesCovered.Add(home.Key);
-                selected++;
                 guaranteedHomes++;
             }
-            CompoundPlan = new AarisCompoundLootPlan(candidates);
+            if (timeSlice) yield return null;
+            var compound = new AarisCompoundLootPlan(candidates);
+            if (timeSlice) yield return null;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!CanPrepareAndroidLoot()) yield break;
+#endif
+            // Publish, index and accept pending expansion receipts together.
+            // No coroutine can observe an empty room list or partial grid.
+            this.candidates = candidates;
+            this.choices = choices;
+            CompoundPlan = compound;
             roomHistory ??= new AarisCompoundLootPlan.RoomHistory();
             CompoundPlan.ApplyWeapons(choices, ref rng, roomHistory);
             for (int i = 0; i < CompoundPlan.AuthoredHomeCount; i++)
@@ -721,9 +754,7 @@ namespace Aaris.MapReview
                 var home = CompoundPlan.GetHome(i);
                 ApplyRoomPlan(home, RoomsFor(home.Origin));
             }
-            selected = 0;
-            for (int i = 0; i < choices.Length; i++) if (choices[i] != null) selected++;
-            IndexPlannedCandidates();
+            int selected = IndexPlannedCandidates();
             runtimeCompoundSource = FindFirstObjectByType<AarisSettlementExpansion>();
             if (runtimeCompoundSource != null) runtimeCompoundSource.FlushRuntimeLoot(this);
             Debug.Log("Aaris: match seed " + matchSeed + ", planned " + selected +
@@ -737,28 +768,34 @@ namespace Aaris.MapReview
         private static long CandidateCellKey(int x, int z) =>
             ((long)x << 32) ^ (uint)z;
 
-        private void IndexPlannedCandidates()
+        private int IndexPlannedCandidates()
         {
             // A fresh match changes the candidate list even at the same cell.
             nearbyCandidateCellsCached = false;
             nearbyCandidateIndices.Clear();
             candidateCells.Clear();
+            nextInCell = new int[candidates.Length];
+            int selected = 0;
             for (int i = 0; i < candidates.Length; i++)
             {
-                if (choices[i] != null) IndexWeapon(i);
+                if (choices[i] == null) continue;
+                IndexWeapon(i);
+                selected++;
             }
+            return selected;
         }
 
         private void IndexWeapon(int i)
         {
             var c = candidates[i];
             long key = CandidateCellKey(CandidateCell(c.x), CandidateCell(c.z));
-            if (!candidateCells.TryGetValue(key, out List<int> cell))
+            nextInCell[i] = -1;
+            if (candidateCells.TryGetValue(key, out var cell))
             {
-                cell = new List<int>(8);
-                candidateCells.Add(key, cell);
+                nextInCell[cell.last] = i;
+                candidateCells[key] = (cell.first, i);
             }
-            cell.Add(i);
+            else candidateCells.Add(key, (i, i));
         }
 
         internal bool TryRegisterRuntimeCompound(AarisSettlementExpansion source, int receiptIndex)
@@ -830,9 +867,8 @@ namespace Aaris.MapReview
                 for (int z = CandidateCell(proposed.z - 48f); z <= CandidateCell(proposed.z + 48f); z++)
                 {
                     if (!candidateCells.TryGetValue(CandidateCellKey(x, z), out var cell)) continue;
-                    for (int j = 0; j < cell.Count; j++)
+                    for (int i = cell.first; i >= 0; i = nextInCell[i])
                     {
-                        int i = cell[j];
                         if (consumed[i]) continue;
                         var c = candidates[i];
                         float dx = c.x - proposed.x, dz = c.z - proposed.z;
@@ -865,8 +901,9 @@ namespace Aaris.MapReview
             nearbyCandidateIndices.Clear();
             for (int x = firstX; x <= lastX; x++)
                 for (int z = firstZ; z <= lastZ; z++)
-                    if (candidateCells.TryGetValue(CandidateCellKey(x, z), out List<int> cell))
-                        nearbyCandidateIndices.AddRange(cell);
+                    if (candidateCells.TryGetValue(CandidateCellKey(x, z), out var cell))
+                        for (int i = cell.first; i >= 0; i = nextInCell[i])
+                            nearbyCandidateIndices.Add(i);
             // Stable baseline for all cells before giving the closest room priority.
             nearbyCandidateIndices.Sort();
         }
