@@ -26,6 +26,14 @@ namespace Aaris.MapReview
             rooms = new Room[count];
         }
 
+        // Expansion receipts can be delivered in any order during gameplay.
+        internal static uint HouseSeed(string origin, uint seed)
+        {
+            for (int i = 0; i < origin.Length; i++)
+                seed = unchecked((seed ^ origin[i]) * 16777619u);
+            return seed;
+        }
+
         internal static AarisRoomLoot Create(AarisArchitecturalTraversal traversal, string origin, uint seed)
         {
             if (!traversal || !traversal.TryGetComponent(out AarisArchitecturalCover cover) ||
@@ -36,8 +44,7 @@ namespace Aaris.MapReview
 
             // Give each house an independent stream. Even when expansion houses
             // finish in a different order, their positions stay reproducible.
-            for (int i = 0; i < origin.Length; i++)
-                seed = unchecked((seed ^ origin[i]) * 16777619u);
+            seed = HouseSeed(origin, seed);
 
             float rise = traversal.UpperRoomRise(out bool insideStairs);
             int perFloor = partition > 0f ? 2 : 1;

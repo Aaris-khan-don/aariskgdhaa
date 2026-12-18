@@ -113,7 +113,7 @@ class Cases {
   Check(!plan.TryFindHome("NeverPlaced",out extra),"unplaced origin absent");
  }
  static int Main(string[] args){try{
-  switch(args[0]){case "timing":BeforeAndAfter();break;case "reset":LimitsAndRestart();break;case "capacity":StableReservedTail();break;case "variety":Variety();break;default:throw new Exception("unknown case");}
+  switch(args[0]){case "timing":BeforeAndAfter();break;case "reset":LimitsAndRestart();break;case "capacity":StableReservedTail();break;case "variety":Variety();break;case "rematch":Rematch();break;default:throw new Exception("unknown case");}
   Console.WriteLine("PASS "+args[0]+" assertions="+checks);return 0;
  }catch(Exception e){Console.Error.WriteLine(e);return 1;}}
  static void Variety(){
@@ -133,12 +133,45 @@ class Cases {
     var third=AarisCompoundLootPlan.SelectRoomPrimary(first,second,second,ref seed);
     var fourth=AarisCompoundLootPlan.SelectRoomPrimary(first,second,third,ref seed);
     Check(second!=null&&third!=null&&fourth!=null,"empty room");
-    Check(second!=first&&third!=second&&third!=first&&fourth!=third,"room variety");
+    Check(second!=first&&third!=second&&third!=first&&fourth!=third&&fourth!=second&&fourth!=first,"room variety");
     if(i>=12)Check(fourth!=second&&fourth!=first,"premium home repeats basic role");
    }
    for(int i=0;i<slots.Length;i+=3)
     Check(choices[i]!=null&&choices[i+1]==null&&choices[i+2]==null,"preserve primary, ammo and healing roles");
   }
+ }
+ static void Rematch(){
+  var history=new AarisCompoundLootPlan.RoomHistory();
+  var slots=StaticSlots(6);
+  for(int i=12;i<slots.Length;i++)slots[i].origin="Town_warehouse_loading_dock_"+(i/3);
+  var seen=new string[7,4];
+  var extras=new System.Collections.Generic.HashSet<string>();
+  for(uint match=1;match<=512;match++){
+   var plan=new AarisCompoundLootPlan(slots);
+   var choices=new AarisWeaponSpec[slots.Length];
+   uint seed=match%7==0?1u:match;
+   plan.ApplyWeapons(choices,ref seed,history);
+   for(int i=0;i<=6;i++){
+    bool expansion=i==6;
+    string origin=expansion?"Added_Home":slots[i*3].origin;
+    var room=new AarisWeaponSpec[4];
+    room[0]=expansion?AarisCompoundLootPlan.SelectPrimary(default(AarisCompoundLootPlan.Home),
+     ref seed,history.Previous(origin,0)):choices[i*3];
+    if(expansion)history.Remember(origin,0,room[0]);
+    for(int j=0;j<room.Length;j++){
+     if(j>0){
+      room[j]=AarisCompoundLootPlan.SelectRoomPrimary(room[0],room[1],room[j-1],
+       ref seed,history.Previous(origin,j));
+      history.Remember(origin,j,room[j]);
+      extras.Add(room[j].id);
+     }
+     Check(room[j]!=null&&room[j].id!=seen[i,j],"same address repeated on replay");
+     for(int k=0;k<j;k++)Check(room[k]!=room[j],"duplicate primary inside home");
+     seen[i,j]=room[j].id;
+    }
+   }
+  }
+  Check(extras.Count==6,"room rolls exclude a fighting primary");
  }
 }
 '''
@@ -184,6 +217,9 @@ class RuntimeCompoundReceipts(unittest.TestCase):
 
     def test_nearby_home_loadouts_keep_both_tiers_varied(self):
         self.run_case("variety")
+
+    def test_four_different_primaries_and_no_same_room_repeat_across_512_matches(self):
+        self.run_case("rematch")
 
     def test_duplicate_production_hook_cannot_clear_consumption(self):
         source = (SCRIPTS / "AarisWeaponLootWorld.cs").read_text()

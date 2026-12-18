@@ -249,6 +249,11 @@ namespace Aaris.MapReview
         private bool allowInitialAutoPickup = true;
         private bool starterLootSettled;
         private uint rng, matchSeed;
+        // Lives across offline scene restarts, never across app sessions.
+        // Only the island's fixed home names and short catalog IDs survive.
+        private static AarisCompoundLootPlan.RoomHistory roomHistory;
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetRoomHistory() => roomHistory = null;
         public bool HasPickupInRange => ManualPickup != null;
         internal AarisWeaponPickup ManualPickup => InPickupRange(manualPickup) ? manualPickup : null;
 
@@ -621,7 +626,9 @@ namespace Aaris.MapReview
                 int slot = nextRoomIndex++;
                 SetRoomCandidate(slot, i + 2, layout.rooms[i].gun);
                 layout.rooms[i].gunIndex = slot;
-                var gun = AarisCompoundLootPlan.SelectRoomPrimary(first, second, previous, ref seed);
+                var gun = AarisCompoundLootPlan.SelectRoomPrimary(first, second, previous, ref seed,
+                    roomHistory.Previous(home.Origin, i));
+                roomHistory.Remember(home.Origin, i, gun);
                 if (i == 1) second = gun;
                 choices[slot] = previous = gun;
             }
@@ -707,7 +714,8 @@ namespace Aaris.MapReview
                 guaranteedHomes++;
             }
             CompoundPlan = new AarisCompoundLootPlan(candidates);
-            CompoundPlan.ApplyWeapons(choices, ref rng);
+            roomHistory ??= new AarisCompoundLootPlan.RoomHistory();
+            CompoundPlan.ApplyWeapons(choices, ref rng, roomHistory);
             for (int i = 0; i < CompoundPlan.AuthoredHomeCount; i++)
             {
                 var home = CompoundPlan.GetHome(i);
@@ -764,9 +772,12 @@ namespace Aaris.MapReview
                 return CompoundPlan.GetHome(existing).IsRuntime; // Never restock an accepted/consumed pack.
             int first = authoredCandidateCount + CompoundPlan.RuntimeHomeCount * 3;
             if (first < 0 || first + 2 >= candidates.Length) return false;
-            AarisWeaponSpec primary = AarisCompoundLootPlan.SelectPrimary(default, ref rng);
+            uint homeSeed = AarisRoomLoot.HouseSeed(receipt.Origin, matchSeed) ^ 0xA341316Cu;
+            AarisWeaponSpec primary = AarisCompoundLootPlan.SelectPrimary(default, ref homeSeed,
+                roomHistory.Previous(receipt.Origin, 0));
             if (primary == null || !CompoundPlan.TryAppendRuntimeHome(receipt,
                 first, first + 1, first + 2, out int homeIndex)) return false;
+            roomHistory.Remember(receipt.Origin, 0, primary);
             FillRuntimeCandidate(candidates[first], receipt.Origin, 0, receipt.Primary);
             FillRuntimeCandidate(candidates[first + 1], receipt.Origin, 1, receipt.Ammo);
             FillRuntimeCandidate(candidates[first + 2], receipt.Origin, 2, receipt.Medical);

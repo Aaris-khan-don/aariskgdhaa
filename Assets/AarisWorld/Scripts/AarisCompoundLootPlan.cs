@@ -22,6 +22,21 @@ namespace Aaris.MapReview
         }
 
         private readonly Home[] homes;
+        // Offline rematches only need the last model ID at each address. Keep
+        // no scene objects, pickup state or inventory references between maps.
+        internal sealed class RoomHistory
+        {
+            private readonly Dictionary<(string, int), string> ids =
+                new Dictionary<(string, int), string>(256);
+
+            internal string Previous(string origin, int room) =>
+                ids.TryGetValue((origin, room), out string id) ? id : null;
+
+            internal void Remember(string origin, int room, AarisWeaponSpec choice)
+            {
+                if (choice != null) ids[(origin, room)] = choice.id;
+            }
+        }
         private int homeCount;
         public int HomeCount => homeCount;
         public int AuthoredHomeCount { get; }
@@ -91,7 +106,7 @@ namespace Aaris.MapReview
                   origin.IndexOf("_HanokVillage_", StringComparison.OrdinalIgnoreCase) >= 0));
         }
 
-        internal void ApplyWeapons(AarisWeaponSpec[] choices, ref uint seed)
+        internal void ApplyWeapons(AarisWeaponSpec[] choices, ref uint seed, RoomHistory history = null)
         {
             AarisWeaponSpec[] basic = ResolvePrimaries(BasicPrimaryIds);
             AarisWeaponSpec[] premium = ResolvePrimaries(PremiumPrimaryIds);
@@ -113,15 +128,21 @@ namespace Aaris.MapReview
                         if (assigned != null && assigned == tier[role])
                         { nearby[role]++; break; }
                 }
-                int selected = preferred;
-                for (int step = 1; step < tier.Length; step++)
+                // Balance neighbours among the remaining choices. A missing
+                // model must never cost a room its only usable primary.
+                string last = history?.Previous(home.Origin, 0);
+                int selected = -1;
+                for (int step = 0; step < tier.Length; step++)
                 {
                     int role = (preferred + step) % tier.Length;
-                    if (tier[role] != null && (tier[selected] == null || nearby[role] < nearby[selected]))
+                    if (tier[role] != null && tier[role].id != last &&
+                        (selected < 0 || nearby[role] < nearby[selected]))
                         selected = role;
                 }
-                AarisWeaponSpec primary = tier[selected] ?? basic[0];
+                AarisWeaponSpec primary = selected >= 0 ? tier[selected] :
+                    AarisWeaponCatalog.Get(last) ?? basic[0] ?? basic[1] ?? basic[2];
                 if (primary != null) choices[home.FirstIndex] = primary;
+                history?.Remember(home.Origin, 0, primary);
                 // The other two authored slots now have distinct useful roles.
                 // Medical HUD streams these same positions, so a cabin cannot
                 // roll three pistols while containing no healing or spare ammo.
@@ -130,29 +151,42 @@ namespace Aaris.MapReview
             }
         }
 
-        internal static AarisWeaponSpec SelectPrimary(Home home, ref uint seed)
+        internal static AarisWeaponSpec SelectPrimary(Home home, ref uint seed, string last = null)
         {
             int role = PreferredPrimary(home.IsPremium, ref seed);
             string[] tier = home.IsPremium ? PremiumPrimaryIds : BasicPrimaryIds;
-            return AarisWeaponCatalog.Get(tier[role]) ?? AarisWeaponCatalog.Get(BasicPrimaryIds[0]);
+            for (int i = 0; i < tier.Length; i++)
+            {
+                var spec = AarisWeaponCatalog.Get(tier[(role + i) % tier.Length]);
+                if (spec != null && spec.id != last) return spec;
+            }
+            return AarisWeaponCatalog.Get(last) ?? AarisWeaponCatalog.Get(BasicPrimaryIds[0]);
         }
 
-        // Spend each basic role once before repeating. On a fourth
-        // room a repeated role must still differ from the adjacent room.
+        // Try all six fighting primaries without replacement. A large home
+        // can now have a distinct fourth weapon. Keep long-range guns rare
+        // in the smaller homes and never spend a room on a pistol.
         internal static AarisWeaponSpec SelectRoomPrimary(AarisWeaponSpec first,
-            AarisWeaponSpec second, AarisWeaponSpec previous, ref uint seed)
+            AarisWeaponSpec second, AarisWeaponSpec previous, ref uint seed, string last = null)
         {
-            int start = PreferredPrimary(false, ref seed);
+            bool bonus = AarisWeaponRandom.Next01(ref seed) < .125f;
             int direction = AarisWeaponRandom.Next01(ref seed) < .5f ? 1 : 2;
-            AarisWeaponSpec fallback = null;
-            for (int i = 0; i < BasicPrimaryIds.Length; i++)
+            AarisWeaponSpec repeat = null, fallback = null;
+            for (int pass = 0; pass < 2; pass++)
             {
-                var spec = AarisWeaponCatalog.Get(BasicPrimaryIds[(start + i * direction) % BasicPrimaryIds.Length]);
-                if (spec == null || spec == previous) continue;
-                if (spec != first && spec != second) return spec;
-                if (fallback == null) fallback = spec;
+                bool premium = pass == 0 ? bonus : !bonus;
+                var tier = premium ? PremiumPrimaryIds : BasicPrimaryIds;
+                int start = PreferredPrimary(premium, ref seed);
+                for (int i = 0; i < tier.Length; i++)
+                {
+                    var spec = AarisWeaponCatalog.Get(tier[(start + i * direction) % tier.Length]);
+                    if (spec == null || spec == previous) continue;
+                    if (spec == first || spec == second) { fallback = fallback ?? spec; continue; }
+                    if (spec.id != last) return spec;
+                    repeat = spec;
+                }
             }
-            return fallback ?? previous;
+            return repeat ?? fallback ?? previous;
         }
 
         private static AarisWeaponSpec[] ResolvePrimaries(string[] ids)
