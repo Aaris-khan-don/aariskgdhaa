@@ -833,7 +833,9 @@ namespace Aaris.MapReview
             }
             float laid = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.12f,.63f,proneBlend));
             Vector3 up = Vector3.Slerp(actorUp, torsoUp, laid);
-            Vector3 forward = Vector3.Cross(actorRight, up).normalized;
+            Vector3 panelRight = supported ? Vector3.Slerp(actorRight,
+                Vector3.Cross(normal, torsoUp).normalized, laid) : actorRight;
+            Vector3 forward = Vector3.Cross(panelRight, up).normalized;
             if (forward.sqrMagnitude < .5f) forward = actorForward;
             Quaternion frame = Quaternion.LookRotation(forward, up);
             float time = Time.time;
@@ -863,8 +865,18 @@ namespace Aaris.MapReview
                     float clear=Mathf.Acos(Mathf.Clamp01(available/panelLengths[i]))*Mathf.Rad2Deg;
                     tilt=Mathf.Max(tilt,Mathf.Max(clear+7f,crouchBlend*40f));
                 }
+                float rootTilt = tilt * damping;
+                if(!front && supported && laid > 0f)
+                {
+                    // The squat uses vertical clearance from the boots.
+                    // In prone that flares the coat into the air. Drape the
+                    // rear panels over each thigh, including the crawl stroke.
+                    float thighAngle = Mathf.Atan2(Vector3.Dot(leg, normal),
+                        Mathf.Max(.1f, -Vector3.Dot(leg, torsoUp))) * Mathf.Rad2Deg;
+                    rootTilt = Mathf.Lerp(rootTilt, Mathf.Clamp(thighAngle + 3f, -5f, 9f), laid);
+                }
                 tailRoots[i].SetPositionAndRotation(anchor, frame * Quaternion.Euler(
-                    tilt * damping, turnLag * damping,
+                    rootTilt, turnLag * damping,
                     (left ? -1.5f : 1.5f) + sideClearance * damping + idleSway));
                 float hemTilt=(front?5f:-6f)+speedBlend*6f;
                 if(front)
