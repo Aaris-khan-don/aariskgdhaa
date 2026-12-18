@@ -141,7 +141,7 @@ namespace Aaris.MapReview.Editor
             Vector3 arm = camera.position - motor.transform.position;
             float step = Vector3.Distance(arm, previous);
             float turn = Mathf.Abs(Mathf.DeltaAngle(camera.eulerAngles.y, lastYaw));
-            if (float.IsNaN(step) || float.IsNaN(turn) || (motor.transform.position - feet).sqrMagnitude > 1f)
+            if (!float.IsFinite(step) || !float.IsFinite(turn) || (motor.transform.position - feet).sqrMagnitude > 1f)
                 throw new InvalidOperationException("Invalid pose during the stationary sweep");
             if ((int)HitFrame.GetValue(motor) == Time.frameCount) hits++;
             if (step > 21f / hz + .01f) jumps++;
@@ -153,6 +153,11 @@ namespace Aaris.MapReview.Editor
             if (t < 8f) return;
             if (hits == 0) throw new InvalidOperationException("Route missed the terrain-side obstacle");
             Debug.Log($"QA_ROUTE hz={hz} touches={hits} jumps={jumps} maxTreeStep={worst:F4} maxYawStep={worstTurn:F3} maxLandingStep={worstLanding:F4}");
+            // The controlled line lands without lateral input. Respect the
+            // controller's 21 m/s handoff bound, allowing for float rounding.
+            if (jumps != 0 || !float.IsFinite(worstLanding) || worstLanding > 21f / hz + .01f ||
+                worstTurn < 60f / hz || worstTurn > 240f / hz)
+                throw new InvalidOperationException("Camera discontinuity or stalled turn on the fixed route");
             SessionState.SetBool(Key, false);
             EditorApplication.update -= Step;
             EditorApplication.Exit(0);

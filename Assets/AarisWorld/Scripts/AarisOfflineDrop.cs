@@ -44,6 +44,11 @@ namespace Aaris.MapReview
         private float sampledGroundClearance = float.PositiveInfinity;
         private float noGroundContactSince = -1f;
         private GameObject plane, canopy, preparedCanopy;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private GameObject landedCanopy;
+        private float retireCanopyAt = -1f;
+        private int retiredVisualFrame = -1;
+#endif
         private bool planeReady;
         private Transform[] propellers;
         private Renderer[] initialPlayerRenderers;
@@ -63,6 +68,7 @@ namespace Aaris.MapReview
         private const float AircraftCullDistance = 850f;
         private const float AircraftVisualRadius = 50f;
         private int lookFinger = -1;
+        internal int LookFingerId => controlsSuspended ? lookFinger : -1;
         private Vector2 lastLookPosition;
         private Vector3 previousMouse;
         private DropPhase phase = DropPhase.InPlane;
@@ -134,6 +140,7 @@ namespace Aaris.MapReview
         private void Awake()
         {
             footMotor = GetComponent<AarisThirdPersonPlayer>();
+            if (footMotor != null) footMotor.Flight = this;
             characterVisual = GetComponent<AarisCharacterVisual>();
             capsule = GetComponent<CharacterController>();
             combat = GetComponent<AarisBattleActions>();
@@ -343,6 +350,12 @@ namespace Aaris.MapReview
         private void Update()
         {
             cameraTravel = Vector3.zero;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // The detached model outlives flight authority and may outlive
+            // the flyaway plane or a camera replacement.
+            if (retireCanopyAt >= 0f && Time.time >= retireCanopyAt && TryReserveRetirement(retireCanopyAt))
+                RetireLandedCanopy();
+#endif
             if (!planeReady || view == null) return;
             // Keep up to 200 ms of elapsed flight time on slower mobile frames.
             // MoveAirborne below uses bounded capsule sweeps rather than one long step.
@@ -454,8 +467,36 @@ namespace Aaris.MapReview
             // Keep path authority independent from the visual micro-bank above.
             plane.transform.position += planeFlightDirection * planeSpeed * dt;
             ApplyPlaneVisualInertia();
-            if (ShouldRetireAircraft(Time.time)) RetireAircraft();
+            if (ShouldRetireAircraft(Time.time) && TryReserveRetirement(aircraftOutsideViewSince + 2f))
+                RetireAircraft();
         }
+
+        private bool TryReserveRetirement(float due)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Destroy runs at the end of the frame. Avoid pairing two native
+            // hierarchies, a look gesture or an import with this work. Keep
+            // the delay bounded even when the thumb stays down.
+            if (retiredVisualFrame == Time.frameCount) return false;
+            if (AarisMobileStreamingFrameGate.PaceOptionalWork)
+            {
+                if (Time.time < due + .5f && (AarisMobileStreamingFrameGate.CameraTurning ||
+                    AarisMobileStreamingFrameGate.LateFrameBusy)) return false;
+                AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+            }
+            retiredVisualFrame = Time.frameCount;
+#endif
+            return true;
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private void RetireLandedCanopy()
+        {
+            if (landedCanopy != null) Destroy(landedCanopy);
+            landedCanopy = null;
+            retireCanopyAt = -1f;
+        }
+#endif
 
         private bool ShouldRetireAircraft(float now)
         {
@@ -987,7 +1028,12 @@ namespace Aaris.MapReview
             if (canopy != null)
             {
                 canopy.transform.SetParent(null, true);
+#if UNITY_ANDROID && !UNITY_EDITOR
+                landedCanopy = canopy;
+                retireCanopyAt = Time.time + 1.25f;
+#else
                 Destroy(canopy, 1.25f);
+#endif
                 canopy = null;
             }
             // Eject already restored the renderers. Replaying the aircraft
@@ -1194,6 +1240,9 @@ namespace Aaris.MapReview
         private void OnDisable()
         {
             RetireAircraft();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            RetireLandedCanopy();
+#endif
             if (!controlsSuspended) return;
             if (canopy != null) { Destroy(canopy); canopy = null; }
             // An interrupted drop must not register an airborne location as

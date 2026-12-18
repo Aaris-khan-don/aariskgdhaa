@@ -396,7 +396,8 @@ namespace Aaris.MapReview
                 // Give the first uncertified continuation first access to the next frame's casts.
                 firstFlightSlot = resumeAt >= 0 ? resumeAt : (firstFlightSlot + 1) % Capacity;
                 ReleaseDue(now);
-                if (view != null && now >= naturalCheckAt && queryCount < MaximumQueriesPerFrame)
+                if (view != null && now >= naturalCheckAt && queryCount < MaximumQueriesPerFrame &&
+                    !DeferWind(now, naturalCheckAt))
                 {
                     naturalCheckAt = now + 0.35d;
                     ScheduleNatural(now);
@@ -404,6 +405,13 @@ namespace Aaris.MapReview
             }
             DrawLeaves();
         }
+
+        // The old due time remains fixed. A long pan can delay a new wind
+        // scan or release by at most 150 ms plus one simulation step. Existing
+        // paths and combat effects do not wait for a quiet camera.
+        private static bool DeferWind(double now, double due) =>
+            now < due + .15d && AarisMobileStreamingFrameGate.PaceOptionalWork &&
+            (AarisMobileStreamingFrameGate.CameraTurning || AarisMobileStreamingFrameGate.IsInteractionFrame);
 
         private void ReleaseDue(double now)
         {
@@ -442,6 +450,7 @@ namespace Aaris.MapReview
             {
                 ref Slot slot = ref slots[i];
                 if (slot.state != State.Reserved || now < slot.due) continue;
+                if (slot.cause == Cause.Wind && DeferWind(now, slot.due)) continue;
                 if (next < 0 || ReleasePriority(slot.cause) < ReleasePriority(slots[next].cause) ||
                     ReleasePriority(slot.cause) == ReleasePriority(slots[next].cause) &&
                     slot.due < slots[next].due)
