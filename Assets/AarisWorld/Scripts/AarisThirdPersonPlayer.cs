@@ -392,6 +392,13 @@ namespace Aaris.MapReview
             // The saved player and any later player spawn use the same audio setup.
             if (GetComponent<AarisAudioDirector>() == null)
                 gameObject.AddComponent<AarisAudioDirector>();
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
+            // AfterSceneLoad ran on the loading scene. Publish the aircraft
+            // and its camera mask before the island's sceneLoaded callbacks
+            // and the mobile renderer's early Start. Leave preview rigs alone.
+            if (isActiveAndEnabled && gameObject.scene.path == AarisMatchLoading.WorldScenePath)
+                AarisOfflineDrop.EnsureForPlayer(this);
+#endif
         }
 
         // Recover gameplay systems when a player is added after the scene-load

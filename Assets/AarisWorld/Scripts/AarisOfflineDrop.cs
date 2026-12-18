@@ -256,6 +256,17 @@ namespace Aaris.MapReview
             // their expensive plane hierarchy/material integration frame.
             yield return AarisOfflineDropVisuals.PrewarmAircraftFinishes();
             if (!isActiveAndEnabled) yield break;
+            // The rig request runs in parallel with the plane. Its final
+            // clip hydration, graph evaluation and BakeMesh must not share
+            // the first interactive flight frame. Never strand a match if a
+            // rig fails or a device cannot finish the request in time.
+            double rigDeadline = Time.realtimeSinceStartupAsDouble + 4d;
+            while (characterVisual != null && characterVisual.isActiveAndEnabled &&
+                   !characterVisual.HasWorkingHumanoid && Time.realtimeSinceStartupAsDouble < rigDeadline)
+            {
+                yield return null;
+                if (!isActiveAndEnabled) yield break;
+            }
             // Avoid integrating materials and meshes in the async completion frame.
             // The plane is essential: never delay its build waiting on optional
             // cars/houses/Foley, but reserve its NEXT frame so those streamers

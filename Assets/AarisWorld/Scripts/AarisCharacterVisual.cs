@@ -53,7 +53,7 @@ namespace Aaris.MapReview
         // 21 cm beyond the standing ankle-to-head bone span. The generic
         // 14 cm allowance makes this specific outfit about 1.86 m tall.
         private const float TacticalEndAllowance = .21f;
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
         // One imported FBX clip group per frame, never all 14 on the same
         // rig-integration frame. Preserve every original AnimationClip.
         private static readonly string[] AndroidAnimationNames =
@@ -280,7 +280,7 @@ namespace Aaris.MapReview
 
         private void Start()
         {
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             // Keep the original player visible while Unity asynchronously
             // deserializes the large, unchanged full-quality character mesh.
             StartCoroutine(LoadCharacterAsynchronously());
@@ -298,7 +298,7 @@ namespace Aaris.MapReview
 #endif
         }
 
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
         private IEnumerator LoadCharacterAsynchronously()
         {
             // One request at a time: do not load all fallback rigs into RAM.
@@ -471,11 +471,11 @@ namespace Aaris.MapReview
 #endif
             if (source == null) return false;
 
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             double rigInstantiateStarted = Time.realtimeSinceStartupAsDouble;
 #endif
             visual = Instantiate(source, transform, false);
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             AndroidRigInstantiateMs = Mathf.Max(AndroidRigInstantiateMs,
                 (float)((Time.realtimeSinceStartupAsDouble - rigInstantiateStarted) * 1000d));
 #endif
@@ -542,13 +542,13 @@ namespace Aaris.MapReview
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             // Keep clip-level foot stabilization below the terrain-aware solve.
             animator.stabilizeFeet = true;
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             double graphStarted = Time.realtimeSinceStartupAsDouble;
 #endif
             SetupAnimations();
             if (!graphReady) return false;
             graph.Evaluate(0f);
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             AndroidRigGraphSetupMs = Mathf.Max(AndroidRigGraphSetupMs,
                 (float)((Time.realtimeSinceStartupAsDouble - graphStarted) * 1000d));
 #endif
@@ -559,11 +559,11 @@ namespace Aaris.MapReview
             var posed = new Mesh();
             try
             {
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
                 double bakeStarted = Time.realtimeSinceStartupAsDouble;
 #endif
                 bodySkin.BakeMesh(posed);
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
                 AndroidRigBakeMeshMs = Mathf.Max(AndroidRigBakeMeshMs,
                     (float)((Time.realtimeSinceStartupAsDouble - bakeStarted) * 1000d));
 #endif
@@ -987,7 +987,7 @@ namespace Aaris.MapReview
         {
             // Unity imports each local FBX as an AnimationClip subasset.
             string location = primaryLoaded ? PrimaryClips + name : KenneyClips + name;
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             // This is already resident on the normal Android startup path.
             // Preserve synchronous fallback only for a future alternate
             // setup route that did not run the prewarm coroutine.
@@ -1048,7 +1048,7 @@ namespace Aaris.MapReview
             // locomotion set. Mixing one or two mocap clips with older KayKit
             // gait clips produces mismatched contacts/arm cadence, so any
             // missing or invalid Humanoid clip falls back to the reviewed set.
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             AnimationClip[] naturalClips = CalibratedSoldierLoaded
                 ? androidNaturalClips ?? Resources.LoadAll<AnimationClip>(MocapLocomotion)
                 : Array.Empty<AnimationClip>();
@@ -4212,7 +4212,7 @@ namespace Aaris.MapReview
 
         private void OnDestroy()
         {
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             androidClipGroups.Clear();
             androidNaturalClips = null;
 #endif
