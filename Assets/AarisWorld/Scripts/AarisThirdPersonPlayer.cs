@@ -435,6 +435,8 @@ namespace Aaris.MapReview
         private void ClearInput()
         {
             pendingOrbitYaw = 0f;
+            pendingFireDrag = Vector2.zero;
+            fireDragFrame = -1;
             backingUp = false;
             moveFinger = lookFinger = -1;
             moveInput = Vector2.zero;
