@@ -1,3 +1,7 @@
+## 2026-12-18 — PR #312 validated through sustained combat
+
+Source head `5a260d1` passed the applicable PR workflows. Dedicated Editor runs covered async boarding at 30 and 60 fixed steps, eight live loot locations, core gameplay and 180 seconds of compact-HUD combat with all 100 initial rivals. The 256-roll room fixture and three-match restart acceptance also passed during the branch work. A separate extended visit probe was interrupted by provider shutdown. Same-machine START #314 was confirmed and a fresh terminal check succeeded. Repeating only the extended validation in a separate temporary project. No device FPS claim or APK. Merge and verify the same Codespace checkout after final review.
+
 ## 2026-12-18 — Aircraft entry, house loot and rival pacing in PR #312
 
 Ready PR #312 on `codex/match-entry-loot-rival-pacing` is at `5a260d10208201c73a99414bc82e15f94889e765` against `b598423a`. The selected Codespace checkout remains on its original revision during isolated validation. Initial Unity room, flight, input, rival and tactical probes passed. The latest revision adds paced auto-pickups and an opt-in asynchronous flight probe. Recheck those and current PR checks before merging and fast-forwarding. No APK or handset measurement.
