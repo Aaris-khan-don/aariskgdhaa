@@ -1,3 +1,11 @@
+## 18 December 2026 | Forest turns and room loot in verification
+
+Work on perf/aris-forest-rematches from main b192c8a3f701d7b41ce11999e644798b52806831 has reached 2b46b1e20557d5b1c555b037f1767fd02179b4a4. The existing checkout remains on the base while a disposable copy runs Unity 6000.3.26f1 tests. No APK or phone run.
+
+The camera probe follows a fixed line through the native landing surface, then repeats yaw sweeps beside a real terrain tree. The base at 30 simulation steps per second had 111 obstacle contacts and no jumps above the test bound. The mobile foliage shader uses ambient lighting for indirect specular. All 192 requested shader variants compiled without errors or warnings. Actual mobile GPU timing and visual quality still need a phone.
+
+Room selection avoids repeating the previous gun where alternatives exist. Floor priority and the Gloo visual pool were exercised in the real scene. A warm Editor benchmark with all 1,685 loot candidates selected measured 1,670 GC allocation events per index rebuild before the compact grid and one afterward. Across 128 rebuilds per version mean time changed from 911 to 139 microseconds. This measures the index alone. Flight cleanup and final regression tests are in progress.
+
 ## 18 December 2026 | PR #306 merged and synchronized
 
 Main b192c8a3f701d7b41ce11999e644798b52806831 contains reviewed head cd5040b5b6c5eb78e057b892917cf35df1025212 on base c9c752dc26cf98423e3d91afd2f95fbcb0dc8a72. The main tree matches 73a73411d7ecef16ef38e0496d822f1d9eb1f6d6. Nine PR checks passed, two were skipped, and all eight push workflows succeeded. The existing checkout was fast-forwarded safely. HEAD and origin main match, the working tree is clean, all seven files matched SHA-256 and all 2,020 LFS payloads matched sizes and hashes.
