@@ -1,3 +1,7 @@
+## Forest turn and landing measurements on 9292f938
+
+The current investigation reproduced camera-dependent rendering cost at one forest trunk on the saved island. In a 640 × 360 software GLCore comparison the two 28 m detail views used 19.72M and 12.78M fragment invocations. Changing only the detail radius to 16 m gave 15.45M and 9.14M. These counters describe the Editor reference, without phone frame or draw-call measurements. The candidate preserves normal and scoped ranges. The temporary Android flight/recovery and range changes passed 25,439 C# assertions. Initial room arrival tests now prioritize the correct primary and Gloo at every one of the 175 existing house rooms. Further rematch, dock and full scene validation, source review and publication are pending. Main remains at 9292f938be05f687f8d5ced8c25a316bbba764be. No APK build.
+
 ## 18 December 2026 | Forest and room arrival investigation
 
 Baseline main 9292f938be05f687f8d5ced8c25a316bbba764be remains clean. A separate copy verified 2,020 LFS files. On the 30 Hz fixed drop route Unity recorded 97 terrain contacts and zero out-of-bound camera steps. At seed 0xAABBCCDD the existing scans chose the gun in the occupied room on 140 of 175 approaches from its canister and chose that room's canister on 142 approaches from its gun. Ten gun priorities went to another floor. A prototype uses the baked slab and partition to rank the occupied room first. Rendering comparisons, landmark floor checks, Android timing fixtures, native verification and review are pending. No Android build or release requested.
