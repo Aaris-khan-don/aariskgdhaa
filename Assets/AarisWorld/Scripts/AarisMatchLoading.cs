@@ -79,6 +79,12 @@ namespace Aaris.MapReview
 
         private void OnGUI()
         {
+            float progress = worldLoad == null ? 0f : Mathf.Clamp01(worldLoad.progress / .9f);
+            if (DrawStatus(ref statusStyle, failed, progress)) StartCoroutine(LoadWorld());
+        }
+
+        internal static bool DrawStatus(ref GUIStyle statusStyle, bool failed, float progress)
+        {
             // Use only the built-in GUI resources. Keep loading UI rendering
             // independent of any world camera, texture or material.
             Rect safe = Screen.safeArea;
@@ -104,16 +110,61 @@ namespace Aaris.MapReview
                         width, Mathf.Max(4f, safe.height * .01f));
                     GUI.color = new Color(.18f, .23f, .29f);
                     GUI.DrawTexture(bar, Texture2D.whiteTexture);
-                    float progress = worldLoad == null ? 0f : Mathf.Clamp01(worldLoad.progress / .9f);
                     bar.width *= progress;
                     GUI.color = new Color(.34f, .76f, .77f);
                     if (bar.width > 0f) GUI.DrawTexture(bar, Texture2D.whiteTexture);
                 }
                 GUI.color = originalColor;
             }
-            if (failed && GUI.Button(new Rect(centerX - width * .25f,
-                centerY + textHeight * .25f, width * .5f, textHeight), "Retry"))
-                StartCoroutine(LoadWorld());
+            return failed && GUI.Button(new Rect(centerX - width * .25f,
+                centerY + textHeight * .25f, width * .5f, textHeight), "Retry");
+        }
+    }
+
+    // Single-scene loading destroys the launch camera before Android's async
+    // aircraft request finishes. Keep the gameplay camera discoverable, but
+    // submit no island geometry until the owner publishes the flight pose.
+    internal sealed class AarisBoardingScreen : MonoBehaviour
+    {
+        private Camera view;
+        private int mask;
+        private Color background;
+        private CameraClearFlags clear;
+        private GUIStyle style;
+
+        internal void Begin(Camera camera)
+        {
+            useGUILayout = false;
+            view = camera;
+            mask = view.cullingMask;
+            clear = view.clearFlags;
+            background = view.backgroundColor;
+            view.cullingMask = 0;
+            view.clearFlags = CameraClearFlags.SolidColor;
+            view.backgroundColor = new Color(.055f, .075f, .095f);
+        }
+
+        private void OnGUI()
+        {
+            if (Event.current.type != EventType.Repaint || view == null) return;
+            int depth = GUI.depth;
+            Color color = GUI.color;
+            GUI.depth = -32000;
+            GUI.color = view.backgroundColor;
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            AarisMatchLoading.DrawStatus(ref style, false, 1f);
+            GUI.color = color;
+            GUI.depth = depth;
+        }
+
+        private void OnDisable()
+        {
+            if (view == null) return;
+            view.cullingMask = mask;
+            view.clearFlags = clear;
+            view.backgroundColor = background;
+            view = null;
         }
     }
 }

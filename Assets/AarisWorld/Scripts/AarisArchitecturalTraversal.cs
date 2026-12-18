@@ -115,15 +115,20 @@ namespace Aaris.MapReview
         internal bool TryRoofLanding(out Vector3 landing)
         {
             landing = default;
-            if (worldPoints == null || routes == null) return false;
+            if (routes == null) return false;
             for (int i = 0; i < routes.Length; i++)
             {
-                if (routes[i].kind != "roof_stairs" || routes[i].clearWidth < .8f) continue;
-                var points = worldPoints[i];
-                int end = points.Length - 1;
-                if (end < 2 || points[end].y - points[0].y < 1.8f ||
-                    Mathf.Abs(points[end].y - points[end - 1].y) > .15f) continue;
-                landing = points[end];
+                var route = routes[i];
+                if (route.kind != "roof_stairs" || route.clearWidth < .8f || !ValidRoute(route)) continue;
+                // Loot planning can run before the navigation index. Read
+                // just the three endpoints without waking the entire house.
+                int end = route.points.Length - 1;
+                if (end < 2) continue;
+                Vector3 top = Point(end);
+                if (top.y - Point(0).y < 1.8f || Mathf.Abs(top.y - Point(end - 1).y) > .15f) continue;
+                landing = top;
+                Vector3 Point(int j) => worldPoints != null ? worldPoints[i][j] :
+                    transform.TransformPoint(route.points[j]);
                 return Finite(landing);
             }
             return false;

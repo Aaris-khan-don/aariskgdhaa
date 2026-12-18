@@ -381,7 +381,7 @@ namespace Aaris.MapReview
             // the deadlines for active fighters independent of presentation.
             bool budgeted = AarisMobileStreamingFrameGate.PaceOptionalWork;
             int turnLimit = RivalCount;
-            float catchupMs = 5f;
+            float catchupMs = 5f, normalMs = 1f;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // A single late present should not be followed by a burst of
             // 30 full AI turns, even on phones outside the low-memory profile.
@@ -391,7 +391,15 @@ namespace Aaris.MapReview
             // 5 ms even after a large stall. Never stretch the budget to match
             // the hitch itself. A started simulation step runs to completion.
             catchupMs = Mathf.Clamp(frameSeconds * 150f, 1f, 5f);
-            bool checkedCatchup = false;
+            // Swipes and drop transitions share their frame with camera
+            // sweeps. Keep overdue distant actors in the same fair heap, but
+            // avoid borrowing a full catch-up slice during the gesture.
+            bool checkedCatchup = budgeted && AarisMobileStreamingFrameGate.IsInteractionFrame;
+            if (checkedCatchup)
+            {
+                normalMs = .65f;
+                catchupMs = Mathf.Clamp(catchupMs, normalMs, 1.2f);
+            }
 #endif
             long start = budgeted ? AarisMobileStreamingFrameGate.Timestamp() : 0;
             while (dormantRivalHeapCount != 0 && processed < RivalCount)
@@ -426,7 +434,7 @@ namespace Aaris.MapReview
                                 catchupMs = 1f + (catchupMs - 1f) / 3f;
                         }
 #endif
-                        if (spent >= (canCatchUp ? catchupMs : 1f)) break;
+                        if (spent >= (canCatchUp ? catchupMs : normalMs)) break;
                     }
                 }
                 RemoveDormantHeapAt(0);
@@ -3440,6 +3448,12 @@ namespace Aaris.MapReview
             if (now < breakawayUntil) return true;
             if (!seesPlayer || now < nextBreakaway || distance > 7f || distance < .05f)
                 return false;
+            // A loaded close-range weapon can contest a doorway. Only
+            // create space at point blank or when the reload is vulnerable.
+            if (carriedMagazine > 0 && now >= reloadUntil &&
+                ((carriedGun.category == "Shotgun" && distance > 2.8f) ||
+                 (carriedGun.category == "SMG" && approach == Approach.Push && distance > 4f)))
+                return false;
             breakawayHeading = -.8f * toward +
                 (.6f * avoidanceHandedness) * Vector3.Cross(Vector3.up, toward);
             breakawayUntil = now + 1.35f;
@@ -3503,6 +3517,8 @@ namespace Aaris.MapReview
                     preferred = FireRange * (owner.VisibleRecovery ? .22f : .44f);
                 else if (approach == Approach.Patient) preferred = FireRange * .78f;
             }
+            if (carriedGun.category == "Shotgun" && carriedMagazine > 0 && Time.time >= reloadUntil)
+                preferred = approach == Approach.Cautious ? 11f : 8f;
             float near = Mathf.Max(5f, preferred - 4f);
             float far = Mathf.Max(near + 4f, preferred + 4f);
             if (holdingEngagementRange)
@@ -5476,7 +5492,12 @@ namespace Aaris.MapReview
             Vector3 travelDirection = seekingCover ? coverHeading.normalized : toward;
             // Unarmed rivals close to contact range; no imaginary SMG shots.
             ObserveOpponent(hasTarget && canSee ? target : null, now);
-            bool aimingHold = HoldToAim(now, distance, canSee, searching, seekingCover);
+            // Move off the last firing line during a burst pause. A
+            // shelter, reload, lost sight or a new target cancels the step.
+            bool shifting = combatStep.Shifting(now, canSee && !breakingContact &&
+                !holdingCover && !healing && !groundWindowVaultActive && carriedGun != null &&
+                carriedMagazine > 0 && now >= reloadUntil && now >= rivalCrouchUntil);
+            bool aimingHold = !shifting && HoldToAim(now, distance, canSee, searching, seekingCover);
             bool inspecting = searching && !holdingCover && !healing && !breakingContact &&
                 now >= reactionAt && contactSearch.AtContact(distance);
             // Repeated hit reactions and time spent roaming can accumulate
@@ -5509,12 +5530,17 @@ namespace Aaris.MapReview
             // opponent sideways at sprint speed. The existing settled-fire
             // gate still requires a real stop before a ranged shot.
             bool strafing = !breakingContact && !healing && !holdingCover && !aimingHold &&
-                canSee && carriedGun != null && holdingEngagementRange;
+                canSee && carriedGun != null && (holdingEngagementRange || shifting);
             if (strafing)
             {
-                moveSpeed = Mathf.Min(1.1f, owner.RivalCombatSpeed);
-                desired = Vector3.Cross(Vector3.up, toward) *
-                    (combatStep.Choose(now, spatialSlot, avoidanceHandedness) * moveSpeed);
+                moveSpeed = Mathf.Min(shifting ? 2.35f : 1.1f, owner.RivalCombatSpeed);
+                Vector3 lateral = Vector3.Cross(Vector3.up, toward) *
+                    combatStep.Choose(now, spatialSlot, avoidanceHandedness);
+                // Pushers close diagonally, cautious rivals give ground.
+                // Keep the normal collision, acceleration and settling tests.
+                float advance = !shifting ? 0f : distance < 5f ? -.55f :
+                    approach == Approach.Push ? .55f : approach == Approach.Cautious ? -.35f : 0f;
+                desired = (lateral + toward * advance).normalized * moveSpeed;
             }
             if (canSee && !seekingCover && carriedGun != null)
                 desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);
@@ -5710,6 +5736,13 @@ namespace Aaris.MapReview
                 if (carriedGun != null)
                 {
                     carriedMagazine--;
+                    if (burstRemaining == 0 && carriedMagazine > 0 && now >= coverUntil &&
+                        now >= rivalCrouchUntil && approach != Approach.Patient &&
+                        combatStep.AfterBurst(now, fireInterval, spatialSlot, approach == Approach.Push))
+                    {
+                        aimHoldUntil = 0f;
+                        nextAimHoldAt = nextAttack - .12f;
+                    }
                     // Enemy fire must be directional world audio, not an
                     // unattenuated local player gunshot in the 4-voice mix.
                     AarisAudioDirector.GunShot(carriedGun.category, carriedGun.id,

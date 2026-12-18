@@ -101,6 +101,10 @@ namespace Aaris.MapReview
                 // leaving the primary decision and attack clocks alone.
                 if (alternative && seats > 2 && AarisMobileStreamingFrameGate.SeverePhysicsCatchup)
                     seats = 2;
+                // A fallback can trace six enemies. Keep one FIFO turn
+                // during a swipe or ejection, with primary sight untouched.
+                if (alternative && AarisMobileStreamingFrameGate.IsInteractionFrame)
+                    seats = 1;
                 while (seats > 0 && waiters.Count > 0)
                 {
                     int next = waiters.Dequeue();

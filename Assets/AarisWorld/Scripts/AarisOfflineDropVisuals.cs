@@ -40,7 +40,7 @@ namespace Aaris.MapReview
             cordCombineUnavailable = false;
         }
 
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
         private static GameObject prewarmedCanopyPrefab;
         private static bool canopyVisualsPrewarmed;
         // Five authored PBR finishes were previously loaded synchronously
@@ -100,17 +100,18 @@ namespace Aaris.MapReview
                 prewarmedCanopyPrefab = request.asset as GameObject;
             }
             if (canopyVisualsPrewarmed) yield break;
-            // Each potentially expensive Shader.Find/Material allocation gets
-            // its own later flight frame, not the initial aircraft renderer.
-            yield return null;
+            // Skip protected input frames while preparing optional art.
+            // OPEN can still use the regular immediate construction path.
+            // The gesture gate releases a slot even during a sustained pan.
+            do { yield return null; } while (AarisMobileStreamingFrameGate.IsInteractionFrame);
             Paint(ref canopyBlue, new Color(0.05f, 0.23f, 0.39f));
-            yield return null;
+            do { yield return null; } while (AarisMobileStreamingFrameGate.IsInteractionFrame);
             Paint(ref canopyWhite, new Color(0.91f, 0.91f, 0.83f));
-            yield return null;
+            do { yield return null; } while (AarisMobileStreamingFrameGate.IsInteractionFrame);
             Paint(ref canopyOrange, new Color(0.97f, 0.45f, 0.13f));
-            yield return null;
+            do { yield return null; } while (AarisMobileStreamingFrameGate.IsInteractionFrame);
             Paint(ref rope, new Color(0.09f, 0.12f, 0.15f));
-            yield return null;
+            do { yield return null; } while (AarisMobileStreamingFrameGate.IsInteractionFrame);
             EnsureCombinedCanopyCords();
             canopyVisualsPrewarmed = true;
         }
@@ -201,7 +202,7 @@ namespace Aaris.MapReview
             ref Material fallback, Color fallbackColor, float metallic, float smoothness)
         {
             Material saved;
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             // Android flight prewarm resolves all five entries first. Keep
             // the original sync fallback for an unexpected immediate spawn.
             if (!aircraftFinishesPrewarmed ||
@@ -704,7 +705,7 @@ namespace Aaris.MapReview
             rig.SetParent(root.transform, false);
             rig.localPosition = Vector3.down * harnessHeight;
 
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             // Usually already loaded during aircraft flight. If the user opens
             // immediately before prewarm finishes, retain the exact original
             // model/fallback contract rather than showing a different canopy.

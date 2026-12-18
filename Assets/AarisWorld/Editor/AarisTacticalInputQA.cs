@@ -168,7 +168,7 @@ namespace Aaris.MapReview.Editor
                 else if (kind.StartsWith("aim-", StringComparison.Ordinal))
                 {
                     wall.BeginAim();
-                    passed = !wall.Aiming && wall.Count == 5;
+                    passed = !wall.Aiming && wall.Count == 1;
                 }
                 else passed = wall.CanUse == (kind == "wall-valid");
 
@@ -267,7 +267,15 @@ namespace Aaris.MapReview.Editor
             switch (name)
             {
                 case "Backpack": Set(hud, "medkits", 4); break;
-                case "GlooCanister": Set(wall, "carriedWalls", 14); break;
+                case "GlooCanister":
+                    if (wall.Count != 1) return false;
+                    for (int count = 2; count <= 6; count++)
+                        if (!(bool)collect.Invoke(hud, new[] { Enum.Parse(kind, name) }) || wall.Count != count)
+                            return false;
+                    wall.ResetForNewMatch();
+                    if (wall.Count != 1) return false;
+                    Set(wall, "carriedWalls", 14);
+                    break;
                 case "FragPickup": Set(hud, "fragGrenades", 9); break;
             }
 

@@ -117,7 +117,24 @@ namespace Aaris.MapReview
         private struct CombatStep
         {
             private float side, changeAt, reverseAfter;
-            private int rhythm;
+            private int rhythm, bursts;
+            private float shiftUntil;
+
+            internal bool AfterBurst(float now, float pause, int slot, bool aggressive)
+            {
+                // Do not spend combat RNG or synchronize every weapon at a
+                // shared interval. Leave time to brake before the next shot.
+                int beat = (slot + ++bursts * 3) & 3;
+                if (pause < .5f || beat == 0 || (!aggressive && beat == 2)) return false;
+                shiftUntil = now + System.Math.Min(pause - .20f, .32f + .07f * beat);
+                return true;
+            }
+
+            internal bool Shifting(float now, bool free)
+            {
+                if (!free) shiftUntil = 0f;
+                return now < shiftUntil;
+            }
 
             internal float Choose(float now, int slot, float preferredSide)
             {

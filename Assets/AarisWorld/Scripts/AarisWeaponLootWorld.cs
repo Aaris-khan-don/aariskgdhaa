@@ -12,6 +12,7 @@ namespace Aaris.MapReview
         public float x, y, z;
         public int slot;
         [NonSerialized] internal Collider roomFloor;
+        [NonSerialized] internal bool rooftop;
     }
 
     [Serializable]
@@ -621,11 +622,12 @@ namespace Aaris.MapReview
                 }
                 if (layout == null || roomPlans.ContainsKey(origin)) continue;
                 roomPlans.Add(origin, layout);
-                additionalRoomCount += layout.rooms.Length - 1;
+                additionalRoomCount += layout.AdditionalWeapons;
             }
         }
 
-        private void ApplyRoomPlan(AarisCompoundLootPlan.Home home, AarisRoomLoot layout)
+        private void ApplyRoomPlan(AarisCompoundLootPlan.Home home, AarisRoomLoot layout,
+            AarisLootCandidate[] candidates, AarisWeaponSpec[] choices)
         {
             if (layout == null || home.SecondIndex < 0 || home.ThirdIndex < 0) return;
             // Copy the three shared JSON anchors into this match. Keep home
@@ -648,6 +650,40 @@ namespace Aaris.MapReview
                 roomHistory.RememberSpots(home.Origin, i, layout.rooms[i].gun, layout.rooms[i].gloo);
                 if (i == 1) second = gun;
                 choices[slot] = previous = gun;
+            }
+
+            // Reserve separate history keys even when the ground bonus
+            // changed to a supply on this roll. Never replace a room primary.
+            if (layout.extraWeapon) layout.extraIndex = AddBonus(layout.extra, false);
+            if (layout.hasRoof) layout.roofIndex = AddBonus(layout.roofGun, true);
+
+            int AddBonus(Vector3 point, bool rooftop)
+            {
+                int key = AarisRoomLoot.MaxRooms + (rooftop ? 1 : 0);
+                string last = roomHistory.Previous(home.Origin, key);
+                var specs = AarisWeaponCatalog.LoadedSpecs;
+                if (specs == null || specs.Count == 0) return -1;
+                int start = (int)(AarisWeaponRandom.Next(ref seed) % (uint)specs.Count);
+                AarisWeaponSpec gun = null;
+                for (int j = 0; j < specs.Count; j++)
+                {
+                    var candidate = specs[(start + j) % specs.Count];
+                    if (candidate == null || (layout.extraIndex >= 0 && choices[layout.extraIndex] == candidate))
+                        continue;
+                    bool duplicate = false;
+                    for (int k = 0; k < layout.rooms.Length; k++)
+                        if (choices[layout.rooms[k].gunIndex] == candidate) { duplicate = true; break; }
+                    if (duplicate) continue;
+                    gun = candidate;
+                    if (gun.id != last) break;
+                }
+                if (gun == null) return -1;
+                int index = nextRoomIndex++;
+                SetRoomCandidate(index, key + 2, point);
+                candidates[index].rooftop = rooftop;
+                choices[index] = gun;
+                roomHistory.Remember(home.Origin, key, gun);
+                return index;
             }
 
             void SetRoomCandidate(int index, int slot, Vector3 point)
@@ -677,7 +713,7 @@ namespace Aaris.MapReview
             authoredCandidateCount = allCandidates.Count;
             nextRoomIndex = authoredCandidateCount + AarisCompoundLootPlan.MaximumRuntimeHomes * 3;
             int extraRooms = additionalRoomCount +
-                AarisCompoundLootPlan.MaximumRuntimeHomes * (AarisRoomLoot.MaxRooms - 1);
+                AarisCompoundLootPlan.MaximumRuntimeHomes * (AarisRoomLoot.MaxRooms - 1 + 2);
             var candidates = new AarisLootCandidate[authoredCandidateCount + extraRooms +
                 AarisCompoundLootPlan.MaximumRuntimeHomes * 3];
             allCandidates.CopyTo(candidates, 0);
@@ -755,18 +791,25 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (!CanPrepareAndroidLoot()) yield break;
 #endif
+            // Keep the plan private while distributing the room work.
+            // Otherwise the HUD or a late expansion receipt could observe
+            // a house before its weapon and canister indices exist.
+            roomHistory ??= new AarisCompoundLootPlan.RoomHistory();
+            compound.ApplyWeapons(choices, ref rng, roomHistory);
+            for (int i = 0; i < compound.AuthoredHomeCount; i++)
+            {
+                if (timeSlice && i % 12 == 0) yield return null;
+                var home = compound.GetHome(i);
+                ApplyRoomPlan(home, RoomsFor(home.Origin), candidates, choices);
+            }
+            if (timeSlice) yield return null;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!CanPrepareAndroidLoot()) yield break;
+#endif
             // Publish, index and accept pending expansion receipts together.
-            // No coroutine can observe an empty room list or partial grid.
             this.candidates = candidates;
             this.choices = choices;
             CompoundPlan = compound;
-            roomHistory ??= new AarisCompoundLootPlan.RoomHistory();
-            CompoundPlan.ApplyWeapons(choices, ref rng, roomHistory);
-            for (int i = 0; i < CompoundPlan.AuthoredHomeCount; i++)
-            {
-                var home = CompoundPlan.GetHome(i);
-                ApplyRoomPlan(home, RoomsFor(home.Origin));
-            }
             int selected = IndexPlannedCandidates();
             runtimeCompoundSource = FindFirstObjectByType<AarisSettlementExpansion>();
             if (runtimeCompoundSource != null) runtimeCompoundSource.FlushRuntimeLoot(this);
@@ -839,9 +882,11 @@ namespace Aaris.MapReview
                 if (layout != null)
                 {
                     roomPlans[receipt.Origin] = layout;
-                    ApplyRoomPlan(CompoundPlan.GetHome(homeIndex), layout);
+                    ApplyRoomPlan(CompoundPlan.GetHome(homeIndex), layout, candidates, choices);
                     for (int i = 1; i < layout.rooms.Length; i++)
                         IndexWeapon(layout.rooms[i].gunIndex);
+                    if (layout.extraIndex >= 0) IndexWeapon(layout.extraIndex);
+                    if (layout.roofIndex >= 0) IndexWeapon(layout.roofIndex);
                 }
             }
             IndexWeapon(first);
@@ -1124,7 +1169,16 @@ namespace Aaris.MapReview
             }
             if (!foundFloor) return false;
 
-            if (indoor)
+            if (c.rooftop)
+            {
+                // Only an authored stair landing can create this slot.
+                // Verify the exact supporting mesh, flatness and headroom
+                // even if the collider was streamed out between visits.
+                if (!indoor || !c.roomFloor || floor.collider != c.roomFloor ||
+                    floor.normal.y < .96f || c.roomFloor.Raycast(
+                        new Ray(floor.point + Vector3.up * .1f, Vector3.up), out _, 2f)) return false;
+            }
+            else if (indoor)
             {
                 // AABB alone NEVER proves that an area has an interior.
                 // Require a physical ceiling and a flat solid support.
@@ -1193,7 +1247,7 @@ namespace Aaris.MapReview
             if (TryResolve(candidate, terrains, out spot, out normal)) return true;
             // Room loot retains its exact spot when blocked temporarily.
             // Never relocate an upstairs weapon to a courtyard or another room.
-            if (candidate.roomFloor != null) return false;
+            if (candidate.roomFloor != null || candidate.rooftop) return false;
             bool relocateIndoor = candidate.kind == "indoor";
 
             uint hash = matchSeed ^ (unchecked((uint)(index + 1)) * 2654435761u);

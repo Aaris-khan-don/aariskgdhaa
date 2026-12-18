@@ -52,12 +52,15 @@ namespace Aaris.MapReview
             public Vector2 compoundOffset;
             public float retry;
         }
-        private readonly List<MedicalSite> medicalSites = new List<MedicalSite>(80);
+        // 88 entry packs, their room canisters, bonus sites and field supplies.
+        private readonly List<MedicalSite> medicalSites = new List<MedicalSite>(640);
         private const int RuntimeMedicalCapacity = AarisCompoundLootPlan.MaximumRuntimeHomes * 2;
         private readonly MedicalSite[] runtimeMedicalSites = CreateRuntimeMedicalSlots();
         private readonly MedicalSite[] runtimeGlooSites =
             CreateRuntimeMedicalSlots(AarisCompoundLootPlan.MaximumRuntimeHomes * AarisRoomLoot.MaxRooms);
-        private int runtimeMedicalSlotsUsed, runtimeGlooSlotsUsed;
+        private readonly MedicalSite[] runtimeBonusSites =
+            CreateRuntimeMedicalSlots(AarisCompoundLootPlan.MaximumRuntimeHomes);
+        private int runtimeMedicalSlotsUsed, runtimeGlooSlotsUsed, runtimeBonusSlotsUsed;
         public int RuntimeMedicalCompoundCount => runtimeMedicalSlotsUsed / 2;
         private readonly List<MedicalSite> activeMedicalSites = new List<MedicalSite>(MaxMedicalVisuals);
         private bool medicalSitesLoaded, medicalCandidatesCached;
@@ -705,6 +708,15 @@ namespace Aaris.MapReview
                 }
                 if (layout != null)
                 {
+                    if (layout.hasExtra && !layout.extraWeapon)
+                    {
+                        var bonus = home.IsRuntime ? runtimeBonusSites[runtimeBonusSlotsUsed++] : new MedicalSite();
+                        bonus.position = layout.extra;
+                        bonus.kind = layout.extraSupply;
+                        bonus.compoundCandidate = home.FirstIndex;
+                        bonus.compoundOffset = RoomOffset(layout.extra, layout.rooms[0].gun);
+                        medicalSites.Add(bonus);
+                    }
                     foreach (var room in layout.rooms)
                     {
                         var site = home.IsRuntime ? runtimeGlooSites[runtimeGlooSlotsUsed++] : new MedicalSite();
@@ -942,7 +954,11 @@ namespace Aaris.MapReview
                 int added = inventory.AddFieldAmmo(site.rounds, site.ammoSource);
                 if (added == 0) return false;
                 site.rounds -= added;
-                if (site.rounds > 0) return true;
+                if (site.rounds > 0)
+                {
+                    ProtectSupplyTransfer();
+                    return true;
+                }
             }
             else if (site.ownerDropped &&
                 (site.kind == AarisSupplyKind.Helmet || site.kind == AarisSupplyKind.VestKit))
@@ -957,12 +973,21 @@ namespace Aaris.MapReview
                 if (!equipped) return false;
             }
             else if (!CollectSupply(site.kind)) return false;
+            ProtectSupplyTransfer();
             site.taken = true;
             RecycleMedicalCase(site);
             activeMedicalSites.RemoveAt(index);
             if (site.ownerDropped) ownerDrops.Remove(site);
             if (manualSupply == site) manualSupply = null;
             return true;
+        }
+
+        private static void ProtectSupplyTransfer()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Loot, tailFrames: 0);
+#endif
         }
 
         private void StartHealing()
@@ -1225,7 +1250,8 @@ namespace Aaris.MapReview
             if (medicalSiteIndex == null)
             {
                 int reservedCount = medicalSites.Count + RuntimeMedicalCapacity - runtimeMedicalSlotsUsed +
-                    runtimeGlooSites.Length - runtimeGlooSlotsUsed + RoofCapacity;
+                    runtimeGlooSites.Length - runtimeGlooSlotsUsed +
+                    runtimeBonusSites.Length - runtimeBonusSlotsUsed + RoofCapacity;
                 if (medicalSites.Capacity < reservedCount) medicalSites.Capacity = reservedCount;
                 medicalSiteIndex = new AarisChunkSpatialIndex(reservedCount, 64d);
             }
@@ -1269,6 +1295,9 @@ namespace Aaris.MapReview
                 manualSupply = null;
             }
 
+            // On a constrained phone, let a dense pile retire one case per
+            // frame. Keep scanning for manual prompts and far retirements.
+            bool collectedThisFrame = false;
             // Pickup follows nearby live cases only. At sprint speed a player
             // can cross several metres between the slower streaming scans.
             if (refresh || checkPickup)
@@ -1287,11 +1316,17 @@ namespace Aaris.MapReview
                     float dz = liveSitePosition.z - playerPosition.z;
                     float distanceSq = dx * dx + dz * dz;
                     bool canAutoTake = site.ownerLock.AllowsAutoPickup(distanceSq, now);
-                    if (checkPickup && InSupplyReach(liveSitePosition - playerPosition) &&
+                    if (checkPickup && (!canAutoTake || !collectedThisFrame) &&
+                        InSupplyReach(liveSitePosition - playerPosition) &&
                         CanReceiveSite(site) && CanCollectMedical(site))
                     {
                         if (canAutoTake && TransferSupply(i))
                         {
+                            if (AarisMobileStreamingFrameGate.PaceOptionalWork)
+                            {
+                                collectedThisFrame = true;
+                                nextMedicalPickup = now;
+                            }
                             if (!site.taken) i++;
                             continue;
                         }
@@ -1309,7 +1344,7 @@ namespace Aaris.MapReview
                 if (canCollect) RefreshSupplyCue(playerPosition);
             }
 
-            if (medicalSiteIndex == null || medicalSpawnCursor < 0) return;
+            if (collectedThisFrame || medicalSiteIndex == null || medicalSpawnCursor < 0) return;
             // The extra query margin keeps a resumed scan valid during movement.
             // A larger move (including a teleport) requires a fresh local scan.
             Vector2 playerXZ = new Vector2(playerPosition.x, playerPosition.z);
@@ -1385,7 +1420,7 @@ namespace Aaris.MapReview
                 // House floors may be waking just as the player enters.
                 // Retry them on the next local scan, without increasing the
                 // probe budget or polling unreachable outdoor points faster.
-                else if (site.compoundCandidate >= 0) site.retry = now + .65f;
+                else if (site.compoundCandidate >= 0 || site.rooftop) site.retry = now + .65f;
                 else site.retry = now + 5f;
                 // Spread floor/overlap queries and new hierarchies across
                 // rendered frames. Resume at the same authored slot order.

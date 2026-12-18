@@ -2,6 +2,16 @@
 
 ## What changed
 
+### Boarding, swipe response and house loot
+
+On Android the island camera is masked during asynchronous aircraft setup. The original mask and clear settings return after EJECT and the flight camera are ready. Native model creation and the first visible flight frame land on separate frames. The plane camera uses the requested orbit directly. After ejection, the camera carries the previous offset around the subject before applying position smoothing and collision checks.
+
+Use the batch Editor with the `AARIS_ASYNC_FLIGHT_QA` scripting define in an isolated project to exercise this path in `AarisForestDropProbe.Run`. The probe checks the mask while waiting, then the restored camera and two consecutive half-turns. Repeat with `AARIS_FOREST_HZ` set to 30 and 60. These are fixed simulation steps. A handset trace is still needed for frame delivery, memory pressure and GPU time.
+
+The director keeps combat decisions near the player available while limiting distant catch-up during protected input. The flight planner carries unfinished work forward. Rivals holding a loaded shotgun will contest close cover, and some change position during a burst pause. Sight, reload, cover and settling rules still apply.
+
+Every saved residence has at least two different weapon choices. Room canisters replenish the one starting wall up to 15. Accessible flat roofs with stairs add a separate gun beside the roof supply. With `AARIS_EXTENDED_ROOMS=1`, `AarisTacticalSystemsAcceptanceQA.RunRoomLoot` checks 256 placement rolls. The single-match inventory check separately verifies the weapon mix, roofs and extra supplies. On constrained phones, a pile releases one automatic supply per frame, with the next pickup check due immediately.
+
 ### Sudden camera movement beside a tree
 
 At about (−514, 15.3, −137) on the saved island, one 7 cm walking step made the shoulder camera jump forward 3.35 m. The Editor interval was 16.8 ms. A tree clipped the camera path near the player while most of the arm was still clear. This can feel like a hitch even with regular frame intervals.

@@ -11,7 +11,7 @@ internal sealed class RivalPacingTests
     static class AarisMobileStreamingFrameGate
     {
         internal static bool constrained, temporary;
-        internal static bool SeverePhysicsCatchup;
+        internal static bool SeverePhysicsCatchup, IsInteractionFrame;
         internal static bool LateFrameBusy;
         internal static bool PaceOptionalWork => constrained || temporary;
         internal static long Timestamp() => 0;
@@ -408,6 +408,27 @@ internal sealed class RivalPacingTests
         Console.WriteLine("RIVAL_BUSY_FRAME_PASS turns=" + served + " actors=100 frames=27 peak30=4 peak60=3");
     }
 
+    private static void TestSwipePressure()
+    {
+        AarisMobileStreamingFrameGate.constrained = true;
+        AarisMobileStreamingFrameGate.IsInteractionFrame = true;
+        var wave = new RivalPacingTests(true);
+        turnMs = .61f;
+        for (int i = 0; i < 50; i++)
+        {
+            wave.Step(.2f + i / 30f, 30);
+            Check(turns == 2, "Gesture frame overran or starved distant turns");
+        }
+        foreach (var actor in wave.rivals) Check(actor.count > 0, "Gesture starved a distant actor");
+        wave.TestBlockedSearches(10, 1);
+        wave.TestSightTurns(30, 6);
+        AarisMobileStreamingFrameGate.IsInteractionFrame = false;
+        wave.Step(2f, 30);
+        Check(turns == 8, "Camera release left reduced AI allowance");
+        turnMs = 0f;
+        Console.WriteLine("SWIPE_PRESSURE_PASS sleepers=100 frames=50 turnsPerFrame=2 fallback=1");
+    }
+
     void TestThreatSelection()
     {
         var random = new System.Random(68410);
@@ -552,6 +573,12 @@ internal sealed class RivalPacingTests
             }
 
             var step = new CombatStep();
+            Check(step.AfterBurst(1f, .55f, 0, false) && step.Shifting(1.30f, true) &&
+                !step.Shifting(1.36f, true), "Missing burst step or no braking margin");
+            Check(!step.AfterBurst(2f, .8f, 0, false), "Balanced actor moved on every burst");
+            Check(step.AfterBurst(3f, .9f, 0, false) && !step.Shifting(3.1f, false) &&
+                !step.Shifting(3.2f, true), "Interrupted combat step resumed");
+            Check(!step.AfterBurst(4f, .18f, 0, true), "Strafed between individual rounds");
             Check(step.Choose(10, 6, hand) == hand, "initial side");
             step.Blocked(10.1f);
             Check(step.Choose(10.2f, 6, hand) == -hand, "continued into wall");
@@ -663,6 +690,7 @@ internal sealed class RivalPacingTests
         TestMidMatchPressure();
         TestExpensiveDormantTurns();
         TestContendedDormantTurns();
+        TestSwipePressure();
         TestPatrolProgress();
         TestPatrolGuidance();
         foreach (bool constrained in new[] { false, true })

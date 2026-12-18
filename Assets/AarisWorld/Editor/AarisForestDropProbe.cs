@@ -19,7 +19,7 @@ namespace Aaris.MapReview.Editor
         static AarisThirdPersonPlayer motor;
         static AarisOfflineDrop flight;
         static Transform camera;
-        static int hz, stage, start, previousFrame, hits, jumps, samples;
+        static int hz, stage, start, previousFrame, hits, jumps, samples, coveredFrames;
         static Vector3 previous, feet;
         static float worst, worstLanding, worstTurn, lastYaw;
 
@@ -55,7 +55,7 @@ namespace Aaris.MapReview.Editor
                 EditorApplication.Exit(1);
                 return;
             }
-            if (!EditorApplication.isPlaying || Time.frameCount < 5 || Time.frameCount == previousFrame) return;
+            if (!EditorApplication.isPlaying || Time.frameCount < 1 || Time.frameCount == previousFrame) return;
             previousFrame = Time.frameCount;
             try { Advance(); }
             catch (Exception error)
@@ -72,7 +72,25 @@ namespace Aaris.MapReview.Editor
                 motor = UnityEngine.Object.FindFirstObjectByType<AarisThirdPersonPlayer>();
                 if (motor == null) return;
                 flight = motor.GetComponent<AarisOfflineDrop>();
-                if (flight == null || !(bool)flight.GetType().GetField("planeReady", Hidden).GetValue(flight)) return;
+                if (flight == null) return;
+                var screen = (Behaviour)typeof(AarisOfflineDrop).GetField("boarding", Hidden).GetValue(flight);
+                if (!(bool)typeof(AarisOfflineDrop).GetField("planeReady", Hidden).GetValue(flight))
+                {
+                    if (!screen || !screen.isActiveAndEnabled || motor.AimCamera.cullingMask != 0 ||
+                        motor.AimCamera.clearFlags != CameraClearFlags.SolidColor)
+                        throw new InvalidOperationException("World visible while waiting for aircraft");
+                    coveredFrames++;
+                    return;
+                }
+                if (Time.frameCount < 5) return;
+                if (screen || motor.AimCamera.cullingMask == 0 ||
+                    !(bool)typeof(AarisOfflineDrop).GetProperty("IsRidingAircraft", Hidden).GetValue(flight) ||
+                    Vector3.Distance(motor.AimCamera.transform.position, motor.transform.position) > 45f)
+                    throw new InvalidOperationException("Camera did not reveal the aircraft");
+#if AARIS_ASYNC_FLIGHT_QA
+                if (coveredFrames == 0) throw new InvalidOperationException("Async boarding was not exercised");
+#endif
+                Debug.Log($"QA_AIRCRAFT coveredFrames={coveredFrames} restoredMask={motor.AimCamera.cullingMask}");
                 camera = motor.AimCamera.transform;
                 hz = Environment.GetEnvironmentVariable("AARIS_FOREST_HZ") == "60" ? 60 : 30;
                 Time.captureFramerate = hz;
@@ -92,6 +110,24 @@ namespace Aaris.MapReview.Editor
             int elapsed = Time.frameCount - start;
             if (stage == 1)
             {
+                // Reverse the flight orbit on consecutive frames. Compare
+                // the actual camera to the moving aircraft after each drag.
+                if (elapsed == 5 || elapsed == 6)
+                {
+                    float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), .75f, 1.5f);
+                    typeof(AarisOfflineDrop).GetMethod("ApplyLookDrag", Hidden).Invoke(flight,
+                        new object[] { new Vector2((elapsed == 5 ? 1000f : -1000f) / scale, 0f) });
+                }
+                if (elapsed == 6 || elapsed == 7)
+                {
+                    Vector3 center = motor.transform.position + Vector3.up * 6f;
+                    float along = camera.position.x - center.x;
+                    if ((elapsed == 6 ? along : -along) < 22f ||
+                        Vector3.Angle(camera.forward, center + Vector3.right * 2.8f + Vector3.up * .8f -
+                            camera.position) > .1f)
+                        throw new InvalidOperationException("Half-turn crossed the plane or lagged behind the subject");
+                    Debug.Log($"QA_AIRCRAFT hz={hz} reversalStep={elapsed - 5} offset={along:F3}");
+                }
                 if (elapsed < 2 * hz) return;
                 flight.OnAction();
                 if (!flight.IsFreefall) throw new InvalidOperationException("Eject failed");

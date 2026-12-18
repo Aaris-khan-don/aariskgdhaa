@@ -94,11 +94,23 @@ class HierarchyAdmission(unittest.TestCase):
         self.assertIn("medicalSpawnCursor--;", scan)
         blocked = scan.index("else if (deferredByBudget)")
         rewind = scan.index("medicalSpawnCursor--;", blocked)
-        retry = scan.index("else if (site.compoundCandidate >= 0) site.retry = now + .65f;")
+        retry = scan.index("else if (site.compoundCandidate >= 0 || site.rooftop) site.retry = now + .65f;")
         self.assertLess(rewind, retry)
         self.assertIn("return;", scan[rewind:retry])
         self.assertLess(retry, scan.index("else site.retry = now + 5f;"))
         self.assertIn("private const int MaxMedicalVisuals = 8;", MEDICAL)
+
+    def test_paced_auto_pickup_yields_before_replacement_but_keeps_manual_access(self):
+        scan = MEDICAL.split("private void StreamMedicalSites()", 1)[1].split(
+            "private static float FloorPenalty", 1)[0]
+        self.assertIn("!canAutoTake || !collectedThisFrame", scan)
+        pickup = scan.index("canAutoTake && TransferSupply(i)")
+        limit = scan.index("if (AarisMobileStreamingFrameGate.PaceOptionalWork)", pickup)
+        retry = scan.index("nextMedicalPickup = now;", limit)
+        stop = scan.index("if (collectedThisFrame ||", retry)
+        self.assertIn("collectedThisFrame = true;", scan[limit:retry])
+        self.assertIn("RefreshSupplyCue(playerPosition)", scan[retry:stop])
+        self.assertLess(stop, scan.index("TrySpawnMedicalCase(site, out bool deferredByBudget)"))
 
     def test_settlement_gates_placement_not_native_tree_scans(self):
         body = SETTLEMENT.split("private IEnumerator PlaceSitesAcrossFrames(", 1)[1].split(
