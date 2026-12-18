@@ -4,6 +4,8 @@ Main and the selected Codespace are at 7567f071b0f5e5813eb65af61576820dd5a255d3.
 
 Swipes rotate the camera arm, primary bot searches use a measured budget, blocked sidesteps pause, weapon indexing yields and unavailable district operations retry on a per-scene delay. Unity Editor passed 166 checks in each HUD mode, 3,749 stance assertions, 192 rival checks, 83 houses and 12 accessible roofs. Async launch remained masked until aircraft and rig readiness. The simulated forest route recorded 111 contacts with no discontinuity. Device FPS is unmeasured.
 
+The first attempt stopped at the signing directory permissions check before launching Unity. The selected checkout now passes the required owner and mode checks. The isolated signing setup and reuse checks both passed. Attempt 2 of the same Actions run is the current request.
+
 The requested isolated test build was dispatched through #317. Follow [Actions run 50259019964](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/50259019964) for the authoritative install tests and release outcome. Preserve the private test signer. Do not dispatch a duplicate. The current handoff precedes APK verification, publication and physical handset testing.
 
 ## 2026-12-18 — Match update merged in #315
