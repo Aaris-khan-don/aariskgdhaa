@@ -1498,6 +1498,22 @@ namespace Aaris.MapReview
                      combat.Stance == AarisBattleActions.PlayerStance.Prone))))
                     forward = view.transform.forward;
                 if (forward.sqrMagnitude < 0.01f) forward = transform.forward;
+                // A relaxed rifle can rest along a bank instead of burying
+                // its muzzle in the soil. ADS and a live shot always retain
+                // the camera direction and the existing cover checks.
+                if (!aiming && combat != null && !combat.FireHeld &&
+                    combat.MovementStance == AarisBattleActions.PlayerStance.Prone &&
+                    combat.TryGetProneSupportPlane(out _, out Vector3 plane) &&
+                    Vector3.Dot(forward, plane) < 0f)
+                {
+                    Vector3 along = Vector3.ProjectOnPlane(forward, plane);
+                    if (along.sqrMagnitude > .01f)
+                    {
+                        float relax = Mathf.SmoothStep(0f, 1f,
+                            Mathf.InverseLerp(.14f, .32f, Time.time - combat.LastShootTime));
+                        forward = Vector3.Slerp(forward, along.normalized, relax);
+                    }
+                }
                 Quaternion aimRotation = Quaternion.LookRotation(forward, Vector3.up);
                 // A sprinting, armed Humanoid keeps the gun in both hands,
                 // lowered slightly rather than teleporting it to the back.

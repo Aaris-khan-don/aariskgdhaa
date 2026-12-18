@@ -182,6 +182,16 @@ namespace Aaris.MapReview.Editor
                     string shot = "terrain-" + slopeView + "-" + battle.Stance;
                     Log("MAP_POSE " + shot + " min=" + min.ToString("F4") +
                         " bone=" + bone + " feet=" + player.transform.position.ToString("F3"));
+                    if (battle.Stance == Stance.Prone && battle.IsArmed)
+                    {
+                        var rifle = player.GetComponent<AarisWeaponInventory>().Current;
+                        Vector3 tip = rifle.transform.TransformPoint(Vector3.forward *
+                            (rifle.Spec.presentationLengthMetres * .62f));
+                        float muzzleGap = tip.y - baseY - slopeTile.SampleHeight(tip);
+                        Log("MAP_MUZZLE " + shot + " gap=" + muzzleGap.ToString("F4"));
+                        if (!float.IsFinite(muzzleGap) || muzzleGap < 0f)
+                            throw new InvalidOperationException("Resting muzzle below ground");
+                    }
                     if (!MetricsOnly) TerrainPhoto(player, shot, battle.Stance == Stance.Prone ? .35f : .74f);
                 }
             }
