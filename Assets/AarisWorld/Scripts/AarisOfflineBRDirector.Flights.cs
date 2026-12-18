@@ -12,6 +12,7 @@ namespace Aaris.MapReview
         private readonly float[] nextLandingProbe = new float[RivalCount];
         private readonly Matrix4x4[] airborneBodies = new Matrix4x4[RivalCount];
         private readonly Matrix4x4[] airborneWings = new Matrix4x4[RivalCount];
+        private readonly Plane[] flightFrustum = new Plane[6];
         private int plannedFlights, siteAttempts, landingSlot = -1;
         private float transportClock;
         private Mesh wingMesh;
@@ -237,26 +238,28 @@ namespace Aaris.MapReview
             wingMesh = BuildRivalWing();
         }
 
-        private void DrawFlights()
+        private void CollectFlightPoses(Camera camera, out int bodies, out int wings)
         {
-            if (plannedFlights == 0 || spawnComplete || flightPaint == null) return;
-            Camera camera = RivalCameraForFrame();
-            if (camera == null) return;
-            if (rivalFrustumFrame != rivalCameraFrame)
+            // The ground roster can sample the camera in Update. A swipe,
+            // lens change or drop follows in LateUpdate, before this draw.
+            // Use that final view without changing the ground probe cache.
+            GeometryUtility.CalculateFrustumPlanes(camera, flightFrustum);
+            // Every passenger has the same world-space 10 x 8 x 10 box.
+            // Expand the planes once by its projected half-extents instead
+            // of passing the planes and each box to the native API.
+            for (int i = 0; i < flightFrustum.Length; i++)
             {
-                GeometryUtility.CalculateFrustumPlanes(camera, rivalFrustum);
-                rivalFrustumFrame = rivalCameraFrame;
+                Vector3 n = flightFrustum[i].normal;
+                flightFrustum[i].distance += 5f * (Mathf.Abs(n.x) + Mathf.Abs(n.z)) + 4f * Mathf.Abs(n.y);
             }
-            int bodies = 0, wings = 0;
+            bodies = wings = 0;
             Vector3 eye = camera.transform.position;
             for (int i = 0; i < plannedFlights; i++)
             {
                 ref AarisRivalFlight f = ref flights[i];
                 if (populatedSlots[i] || transportClock < f.exitAt) continue;
                 Vector3 feet = f.Position(transportClock);
-                if ((eye - feet).sqrMagnitude > 850f * 850f ||
-                    !GeometryUtility.TestPlanesAABB(rivalFrustum, new Bounds(feet + Vector3.up * 3f,
-                        new Vector3(10f, 8f, 10f)))) continue;
+                if ((eye - feet).sqrMagnitude > 850f * 850f || !FlightInView(feet + Vector3.up * 3f)) continue;
                 float open = f.openAt == f.exitAt ? 1f : Mathf.Clamp01((transportClock - f.openAt) / .6f);
                 Quaternion pose = f.heading * Quaternion.Euler(72f * (1f - open), 0f, 0f);
                 airborneBodies[bodies++] = Matrix4x4.TRS(feet, pose, Vector3.one);
@@ -264,6 +267,21 @@ namespace Aaris.MapReview
                     airborneWings[wings++] = Matrix4x4.TRS(feet + Vector3.up * 1.3f,
                         f.heading, Vector3.one * open);
             }
+        }
+
+        private bool FlightInView(Vector3 center)
+        {
+            for (int i = 0; i < flightFrustum.Length; i++)
+                if (flightFrustum[i].GetDistanceToPoint(center) < 0f) return false;
+            return true;
+        }
+
+        private void DrawFlights()
+        {
+            if (plannedFlights == 0 || spawnComplete || flightPaint == null) return;
+            Camera camera = RivalCameraForFrame();
+            if (camera == null) return;
+            CollectFlightPoses(camera, out int bodies, out int wings);
             if (bodies == 0) return;
             var render = new RenderParams(flightPaint) {
                 camera = camera, shadowCastingMode = ShadowCastingMode.Off,

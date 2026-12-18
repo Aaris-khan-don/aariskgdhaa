@@ -976,6 +976,8 @@ namespace Aaris.MapReview.Editor
             finally { Object.DestroyImmediate(root); }
         }
 
+        private delegate void CollectFlights(Camera camera, out int bodies, out int wings);
+
         private static void VerifyCameraRecovery()
         {
             var delay = Unbound<Func<int, float>>("CameraProbeRecoveryDelay");
@@ -992,6 +994,69 @@ namespace Aaris.MapReview.Editor
                 Check(peak <= Mathf.CeilToInt(1000f / hz) + 1,
                     "100 simultaneous camera wakes at " + hz + " Hz, peak follow-up count " + peak);
             }
+            var root = new GameObject("Drop camera final view");
+            root.SetActive(false);
+            try
+            {
+                Camera camera = root.AddComponent<Camera>();
+                camera.farClipPlane = 800f;
+                camera.aspect = 1.8f;
+                var director = root.AddComponent<AarisOfflineBRDirector>();
+                Type type = director.GetType();
+                var plans = (Array)Field(type, "flights").GetValue(director);
+                var bodies = (Matrix4x4[])Field(type, "airborneBodies").GetValue(director);
+                var wings = (Matrix4x4[])Field(type, "airborneWings").GetValue(director);
+                Set(director, "plannedFlights", 2);
+                Set(director, "transportClock", 4f);
+                for (int i = 0; i < 2; i++)
+                {
+                    object plan = plans.GetValue(i);
+                    Set(plan, "exit", Vector3.forward * (i == 0 ? 100f : -100f));
+                    Set(plan, "exitAt", 4f);
+                    Set(plan, "openAt", 4f);
+                    Set(plan, "landAt", 16f);
+                    Set(plan, "heading", Quaternion.identity);
+                    plans.SetValue(plan, i);
+                }
+                var collect = Bound<CollectFlights>(director, "CollectFlightPoses");
+                var visible = Bound<Func<Vector3, bool>>(director, "FlightInView");
+                Plane[] ground = (Plane[])Field(type, "rivalFrustum").GetValue(director);
+                Set(director, "rivalCameraFrame", 120);
+                Set(director, "rivalFrustumFrame", 120);
+                GeometryUtility.CalculateFrustumPlanes(camera, ground);
+                for (int i = 0; i < 2; i++)
+                {
+                    camera.transform.rotation = Quaternion.Euler(0f, i == 0 ? 180f : 0f, 0f);
+                    collect(camera, out int people, out int canopies);
+                    float z = i == 0 ? -100f : 100f;
+                    Check(people == 1 && canopies == 1 && bodies[0].m23 == z && wings[0].m23 == z,
+                        "Final camera selects the correct passenger and wing on a same-frame reversal");
+                    Check(GeometryUtility.TestPlanesAABB(ground, new Bounds(Vector3.forward * 100f, Vector3.one)),
+                        "Late draw preserves the earlier simulation view");
+                }
+                // Compare the common-size box optimization with native culling
+                // through turns, vertical swipes and lens changes.
+                var random = new System.Random(116);
+                for (int i = 0; i < 24; i++)
+                {
+                    camera.fieldOfView = 12f + i * 3f;
+                    camera.transform.SetPositionAndRotation(new Vector3(120f, i * 10f, -200f),
+                        Quaternion.Euler(65f - i * 5f, i * 27f, i * 2f));
+                    collect(camera, out _, out _);
+                    GeometryUtility.CalculateFrustumPlanes(camera, ground);
+                    int seen = 0;
+                    for (int j = 0; j < 500; j++)
+                    {
+                        Vector3 center = camera.transform.TransformPoint(new Vector3(
+                            random.Next(-500, 500), random.Next(-230, 230), random.Next(-60, 860)));
+                        bool expected = GeometryUtility.TestPlanesAABB(ground, new Bounds(center, new Vector3(10f, 8f, 10f)));
+                        if (visible(center) != expected) throw new InvalidOperationException("FLIGHT_VIEW_BOX " + center);
+                        if (expected) seen++;
+                    }
+                    Check(seen > 0 && seen < 500, "500 airborne bounds match native frustum including rejected poses");
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
         }
 
         private static void VerifyAttackerBearings()
