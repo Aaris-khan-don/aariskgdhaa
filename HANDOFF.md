@@ -1,3 +1,15 @@
+## 2026-12-18 — Aaris Compat 0.3.6, Android install repair
+
+The reported invalid-package message concerned [Aaris Test 0.3.6](https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/tag/apk-test-50259019964-2). Its public download matched the original signed APK. The exact handset failure is unresolved without device diagnostics.
+
+[Compatibility APK release](https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/tag/apk-compat-50272303359-1) uses the same Unity source 7567f071b0f5e5813eb65af61576820dd5a255d3 and the same signing certificate. A separate copy of the generated Gradle project produced a shorter application ID, `com.aaris.fix.k33dfa0d465f9445d`, and compressed native libraries with extraction enabled. The Aaris Compat app keeps separate data. Version code 20261218. All 1,456 assets matched. Both ARM ABIs contain the six expected libraries. Only GNU build IDs changed in the two Swappy wrappers. The DEX string changes were confined to the three generated launcher resource class names. Android signatures v1, v2 and v3 and ZIP alignment passed.
+
+[Release job](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/50272303359) used delivery branch commit ca3f73989db5b48e820365fa034bc80b82641485. Pinned Android 13 and 15 emulators installed and reinstalled the signed file with the reported 0.3.6 APK already installed. Both installed hashes matched, the Unity activity resolved and the original app remained installed. Android 13 also retained the old game and install fix. No gameplay or physical device result is claimed.
+
+The delivery workflow is specific to this signed artifact. Main and the selected checkout remain at the game revision above, with a clean checkout and unchanged default package settings. Keep the original build and signer intact.
+
+Public anonymous download returned HTTP 200 and all 448,694,098 bytes. The file matched both the tested candidate and the published SHA-256 `4bd4ac7fe5ebce7062a8593e78af293309b6bba4e58f8b43a8db04d8d8925536`.
+
 ## 2026-12-18 — Aaris Test 0.3.6, PR #316 and Android run 50259019964
 
 Main and the selected Codespace are at 7567f071b0f5e5813eb65af61576820dd5a255d3. The checkout fast-forwarded cleanly from 250a96a. The tree 33a41c725a03fdf7e39d6f4544fe0fde84f08b0a matches the reviewed head e50fbb622b93a75432232fbf82afed21a2e0a6d2. All 13 applicable PR workflows passed. The historical feature-branch-only gunplay check was skipped. Verified all 2,020 Git LFS payloads, active Unity license, Editor 6000.3.26f1, Android modules, JDK 17 and NDK r27c.
