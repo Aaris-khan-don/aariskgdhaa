@@ -23,6 +23,7 @@ struct ProfilerRecorder
 static class AarisMobileStreamingFrameGate
 {
     public enum Work { General }
+    public enum FrameActivity { Turn = 1, Shot = 2, Loot = 512, BotWake = 1024 }
     public static int PreviousActivity, PreviousWork;
     public static void ReadCompletedFrame(out int activity, out int work)
     {
@@ -123,6 +124,9 @@ sealed class Camera { public Transform transform = new Transform(); public bool 
 sealed class AarisThirdPersonPlayer { public Camera AimCamera; public float AimLookScale = 1f; }
 sealed class AarisOfflineDrop
 {
+    public enum DropPhase { InPlane, Freefall, Opening, Gliding, Landing, Landed }
+    public DropPhase Phase;
+    public bool RouteReady;
     public bool isActiveAndEnabled = true, HasLanded, HighAltitudeView;
     public T GetComponent<T>() where T : new() => new T();
 }
@@ -146,6 +150,7 @@ static class MobileDiagnosticsTests
     private sealed class WorldFrameFixture
     {
         private readonly UniversalRenderPipelineAsset androidPipeline = new UniversalRenderPipelineAsset();
+        private readonly FrameInterval frameInterval = new FrameInterval();
         private readonly Terrain[] terrains;
         private AarisOfflineDrop startupDrop;
         private AarisThirdPersonPlayer scopedViewPlayer;
@@ -206,6 +211,25 @@ static class MobileDiagnosticsTests
             ObserveWorldFrame(dt);
             LateUpdate();
         }
+        public static void TestPresentedPhase()
+        {
+            var f = new WorldFrameFixture();
+            f.startupDrop = new AarisOfflineDrop { Phase = AarisOfflineDrop.DropPhase.InPlane };
+            f.Tick(1);
+            f.startupDrop.RouteReady = true;
+            f.frameInterval.Add(.2f);
+            f.Tick(2);
+            f.startupDrop.Phase = AarisOfflineDrop.DropPhase.Freefall;
+            f.frameInterval.Add(.03f);
+            f.Tick(3);
+            f.startupDrop.Phase = AarisOfflineDrop.DropPhase.Opening;
+            f.frameInterval.Add(.095f);
+            var sample = f.frameInterval.Finish(0);
+            Require(sample.loadingOrUnknown.maxMs == 200f && sample.plane.frames == 1 &&
+                sample.plane.atLeast50Ms == 0 && sample.freefall.atLeast50Ms == 1 &&
+                sample.canopy.frames == 0, "phase tags must describe the preceding presented frame");
+        }
+
         private void BusyView()
         {
             worldBudget.SetPressure(true);
@@ -1768,6 +1792,37 @@ static class MobileDiagnosticsTests
             marked.over100Ms == 1, "miss categories, equality and strict legacy counters");
         Require(marked.slowestActivityMask == 2 && marked.slowestStreamingMask == 32 &&
             marked.slowestFrameInInterval == 3, "worst interval activity and work");
+        Require(marked.shot.frames == 3 && marked.shot.atLeast50Ms == 2 && marked.shot.slowWithStreaming == 1 &&
+            marked.shot.atLeast100Ms == 1 && marked.shot.maxMs == 125f, "shot observations include ordinary frames");
+        history.Add(.03f);
+        history.PresentedPhase = AarisOfflineDrop.DropPhase.InPlane;
+        AarisMobileStreamingFrameGate.PreviousActivity = 1;
+        history.Add(.05f);
+        history.PresentedPhase = AarisOfflineDrop.DropPhase.Freefall;
+        AarisMobileStreamingFrameGate.PreviousWork = 16;
+        history.Add(.1f);
+        history.PresentedPhase = AarisOfflineDrop.DropPhase.Opening;
+        AarisMobileStreamingFrameGate.PreviousActivity = 1024;
+        history.Add(1.25f);
+        history.PresentedPhase = AarisOfflineDrop.DropPhase.Gliding;
+        history.Add(.015f);
+        history.PresentedPhase = AarisOfflineDrop.DropPhase.Landing;
+        AarisMobileStreamingFrameGate.PreviousWork = 0;
+        history.Add(.03f);
+        history.PresentedPhase = AarisOfflineDrop.DropPhase.Landed;
+        AarisMobileStreamingFrameGate.PreviousActivity = 513;
+        history.Add(.25f);
+        var views = history.Finish(10);
+        Require(views.loadingOrUnknown.frames == 1 && views.plane.frames == 1 && views.freefall.frames == 1 &&
+            views.canopy.frames == 3 && views.ground.frames == 1 && views.frames == 7, "one phase per presented frame");
+        Require(views.plane.atLeast50Ms == 1 && views.freefall.atLeast100Ms == 1 &&
+            views.canopy.maxMs == 1250f && views.canopy.atLeast100Ms == 1 && views.ground.maxMs == 250f,
+            "phase thresholds and exact long frame");
+        Require(views.turn.frames == 3 && views.turn.slowWithStreaming == 1 &&
+            views.loot.frames == 1 && views.loot.maxMs == 250f && views.botWake.frames == 3 &&
+            views.botWake.slowWithStreaming == 1 && views.shot.frames == 0,
+            "swipes, loot and wake-ups overlap without duplicating phase totals");
+        AarisMobileStreamingFrameGate.PreviousActivity = 0;
         for (int i = 0; i < 99; i++) history.Add(.01f);
         history.Add(2.75f);
         var second = history.Finish(10);
@@ -1777,17 +1832,25 @@ static class MobileDiagnosticsTests
             second.slowestActivityMask == 0 && second.slowestStreamingMask == 0,
             "previous activity leaked across reports");
         history.Add(3f);
+        history.PresentedPhase = AarisOfflineDrop.DropPhase.Landed;
         history.Reset(20);
         history.Add(float.NaN); history.Add(float.PositiveInfinity); history.Add(-.1f); history.Add(0f);
         history.Add(1f);
         var afterPause = history.Finish(21);
+        Require(afterPause.loadingOrUnknown.frames == 1 && afterPause.ground.frames == 0 &&
+            afterPause.turn.frames == 0, "resume clears pending view and activity counters");
         Require(afterPause.frames == 1 && afterPause.p50Ms == 1000f &&
             afterPause.maxMs == 1000f && afterPause.collections == 1, "resume boundary");
         long before = GC.GetAllocatedBytesForCurrentThread();
         int count = 0;
         for (int i = 0; i < 120; i++)
         {
-            for (int frame = 0; frame < 900; frame++) history.Add(frame % 60 == 0 ? .05f : 1f / 60);
+            for (int frame = 0; frame < 900; frame++)
+            {
+                history.PresentedPhase = (AarisOfflineDrop.DropPhase)(frame % 6);
+                AarisMobileStreamingFrameGate.PreviousActivity = frame % 2 == 0 ? 1539 : 0;
+                history.Add(frame % 60 == 0 ? .05f : 1f / 60);
+            }
             count += history.Finish(21).frames;
         }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -1914,6 +1977,7 @@ static class MobileDiagnosticsTests
         TestGroundCadence();
         TestSparseGroundStalls();
         WorldFrameFixture.Test();
+        WorldFrameFixture.TestPresentedPhase();
         TimingFixture.Test();
         TestWorldPressure();
         TestWarmMatch();

@@ -19,6 +19,8 @@ namespace Aaris.MapReview
     {
         private AarisEquippedGun equipped, stowed;
         private AarisEquippedGun preparedEffects;
+        private int preparedSteps;
+        private float nextEffectsStep;
         private Transform weaponRoot, stowedRoot;
         private AarisBattleActions combat;
         private AarisThirdPersonPlayer motor;
@@ -511,7 +513,16 @@ namespace Aaris.MapReview
             tacticalHud = GetComponent<AarisOfflineTacticalHUD>();
         }
 
-        public void BindLootWorld(AarisWeaponLootWorld world) => lootWorld = world;
+        public void BindLootWorld(AarisWeaponLootWorld world)
+        {
+            if (world != lootWorld && preparedEffects != null)
+            {
+                Destroy(preparedEffects.gameObject);
+                preparedEffects = null;
+                preparedSteps = 0;
+            }
+            lootWorld = world;
+        }
 
         private bool FlightEnded(AarisOfflineDrop drop) =>
             !isActiveAndEnabled || HasAnyGun || lootWorld == null || !lootWorld.isActiveAndEnabled || drop == null ||
@@ -526,6 +537,20 @@ namespace Aaris.MapReview
             return drop.RouteReady && AarisWeaponCatalog.Ready && Time.timeScale > 0f &&
                 drop.Phase != AarisOfflineDrop.DropPhase.Opening &&
                 !AarisMobileStreamingFrameGate.CameraTurning && !AarisMobileStreamingFrameGate.WorldWorkReserved;
+        }
+
+        private void PrepareNextEffectsStep()
+        {
+            if (preparedEffects == null)
+            {
+                var root = new GameObject("Aaris pending shot effects");
+                root.SetActive(false);
+                root.transform.SetParent(lootWorld.transform, false);
+                root.layer = gameObject.layer;
+                preparedEffects = root.AddComponent<AarisEquippedGun>();
+                preparedSteps = 0;
+            }
+            preparedEffects.PrepareEffects(preparedSteps++);
         }
 
         // No extra weapon mesh or third inventory slot. The loot world owns the
@@ -552,16 +577,7 @@ namespace Aaris.MapReview
                         if (visual != null && visual.HasWorkingHumanoid) ResolveHumanoidBones();
                         break;
                     }
-                    if (step == 0)
-                    {
-                        var root = new GameObject("Aaris pending shot effects");
-                        root.SetActive(false);
-                        root.transform.SetParent(lootWorld.transform, false);
-                        root.layer = gameObject.layer;
-                        preparedEffects = root.AddComponent<AarisEquippedGun>();
-                    }
-                    if (preparedEffects == null) yield break;
-                    preparedEffects.PrepareEffects(step);
+                    PrepareNextEffectsStep();
                 }
             }
 
@@ -783,7 +799,34 @@ namespace Aaris.MapReview
             AcceptsPlayerWeaponInput && !RequiresExchangeDrop &&
             TryInstallPickup(incoming, true, out _);
 
-        private bool TryInstallPickup(AarisWeaponState incoming, bool fillSpare, out AarisWeaponState dropped)
+        internal bool TryEquipFloorWeapon(AarisWeaponPickup pickup, bool automatic, out AarisWeaponState dropped)
+        {
+            dropped = null;
+            if (pickup == null || !AcceptsPlayerWeaponInput || (automatic && RequiresExchangeDrop)) return false;
+            return TryInstallPickup(pickup.State, automatic, out dropped, pickup);
+        }
+
+        private bool TryFitCatalogModel(AarisWeaponState incoming, GameObject root, GameObject prefab,
+            AarisEquippedGun prepared,
+            out Transform mesh, out Bounds combinedBounds, out Bounds visualBounds)
+        {
+            var visible = Instantiate(prefab, root.transform);
+            mesh = visible.transform;
+            if (prepared != null) visible.transform.SetAsFirstSibling();
+            SetHierarchyLayer(root, gameObject.layer);
+            var renderers = visible.GetComponentsInChildren<Renderer>(true);
+            AarisWeaponPickup.DisableImportedColliders(visible);
+            ApplyTextureAwareWeaponFinish(incoming.Spec, renderers);
+            mesh.localPosition = Vector3.zero;
+            mesh.localRotation = ImportedModelRotation(incoming.Spec);
+            // World-space Renderer.bounds can be stale immediately after
+            // scaling. Measure the same root-local mesh corners on both paths.
+            return AarisWeaponMeshBounds.TryMeasure(root.transform,
+                renderers, out combinedBounds, out visualBounds);
+        }
+
+        private bool TryInstallPickup(AarisWeaponState incoming, bool fillSpare, out AarisWeaponState dropped,
+            AarisWeaponPickup floor = null)
         {
             dropped = null;
             if (incoming == null || incoming.Spec == null || !incoming.Spec.Valid)
@@ -806,47 +849,30 @@ namespace Aaris.MapReview
                         " (replaced hand gun dropped)");
                 return true;
             }
-            GameObject prefab = AarisWeaponCatalog.ModelFor(incoming.Spec);
-            if (prefab == null) return false;
+            // A visible floor pickup already owns a fitted and finished FBX.
+            // Keep that hierarchy on the floor until configuration succeeds.
+            // The immediate starter, crates and invalidated models still use
+            // the catalog path. Ammo always comes from the immutable record.
+            Bounds combinedBounds = default, visualBounds = default;
+            bool transfer = floor != null && floor.TryMeasureForHand(incoming, out combinedBounds, out visualBounds);
+            GameObject prefab = transfer ? null : AarisWeaponCatalog.ModelFor(incoming.Spec);
+            if (!transfer && prefab == null) return false;
 
             // A flight may end before any or all preparation steps run.
             // Configure completes missing effects synchronously. Never make a
             // pickup wait for a speculative job or commit ahead of validation.
             var prepared = preparedEffects;
             preparedEffects = null;
+            preparedSteps = 0;
+            nextEffectsStep = Time.unscaledTime + .25f;
             var root = prepared != null ? prepared.gameObject : new GameObject();
             root.name = "Aaris Equipped " + incoming.Spec.id;
+            root.layer = gameObject.layer;
             root.transform.SetParent(transform, false);
             if (prepared != null) root.SetActive(true);
-            var visible = Instantiate(prefab, root.transform);
-            if (prepared != null) visible.transform.SetAsFirstSibling();
-            // Held/back-stowed weapons are visual children of this player.
-            // Keep their render layer with the owner so player-only cameras
-            // (portrait QA, scoped player passes) cannot silently cull the gun.
-            // Imported weapon colliders are disabled immediately below, so
-            // this does not make the visual participate in player collision.
-            SetHierarchyLayer(root, gameObject.layer);
-            // A multi-mesh FBX needs the bounds of ALL rendered parts.
-            // Get the renderers once; this runs only when a weapon is picked up.
-            var renderers = visible.GetComponentsInChildren<Renderer>(true);
-            if (renderers.Length == 0)
-            {
-                Destroy(root);
-                Debug.LogError("Aaris: gun has no visible mesh: " + incoming.Spec.id);
-                return false;
-            }
-            AarisWeaponPickup.DisableImportedColliders(visible);
-            ApplyTextureAwareWeaponFinish(incoming.Spec, renderers);
-            var mesh = visible.transform;
-            mesh.localPosition = Vector3.zero;
-            mesh.localRotation = ImportedModelRotation(incoming.Spec);
-            // Renderer.bounds is an asynchronously updated world-space AABB.
-            // Reading it again immediately after scaling the FBX caused
-            // 5-9 metre guns in a real Unity Play Mode audit on the Android
-            // character. Measure the source MESH corners instead and scale
-            // those root-local bounds mathematically (one-off equip only).
-            if (!AarisWeaponMeshBounds.TryMeasure(root.transform,
-                renderers, out Bounds combinedBounds, out Bounds visualBounds))
+            Transform mesh = null;
+            if (!transfer && !TryFitCatalogModel(incoming, root, prefab, prepared,
+                    out mesh, out combinedBounds, out visualBounds))
             {
                 Destroy(root);
                 Debug.LogError("Aaris: weapon has invalid mesh geometry: " +
@@ -858,13 +884,17 @@ namespace Aaris.MapReview
             float scale = Mathf.Clamp(
                 incoming.Spec.presentationLengthMetres / longest,
                 0.0000001f, 10f) * incoming.Spec.handScale;
-            mesh.localScale *= scale;
             // Keep the entire gun body centered a short distance forward
             // from the animated right wrist, regardless of imported FBX pivot.
             // Keep the receiver/trigger near the grip for all five real-size FBXs.
             Vector3 bodyCenter = new Vector3(0f, -0.025f,
                 incoming.Spec.presentationLengthMetres * 0.22f);
-            mesh.localPosition = bodyCenter - combinedBounds.center * scale;
+            Vector3 offset = bodyCenter - combinedBounds.center * scale;
+            if (!transfer)
+            {
+                mesh.localScale *= scale;
+                mesh.localPosition = offset;
+            }
 
             var next = prepared != null ? prepared : root.AddComponent<AarisEquippedGun>();
             next.Configure(incoming);
@@ -873,7 +903,11 @@ namespace Aaris.MapReview
                 Destroy(root);
                 return false;
             }
-
+            if (transfer)
+            {
+                mesh = floor.TransferModelTo(root.transform, scale, offset);
+                SetHierarchyLayer(root, gameObject.layer);
+            }
             // Scale and translate the measured envelopes together. Optics
             // only enlarge the visual sling envelope and keep the stock anchor.
             var bodyBounds = new Bounds(bodyCenter, combinedBounds.size * scale);
@@ -912,7 +946,8 @@ namespace Aaris.MapReview
             fistMode = false;
             if (combat != null) combat.Equip(equipped);
             AttachModelsToSockets();
-            DestroyGunRoot(removedRoot);
+            if (!transfer || !TryKeepShotEffects(removedRoot))
+                DestroyGunRoot(removedRoot);
             if (Debug.isDebugBuild)
                 Debug.Log("Aaris: equipped " + next.DisplayName +
                     (dropped != null ? " (replaced hand gun dropped)" :
@@ -954,6 +989,35 @@ namespace Aaris.MapReview
             if (combat != null) combat.Equip(equipped);
             DestroyGunRoot(discarded);
             AttachModelsToSockets();
+            return true;
+        }
+
+        // The dropped gun already has an independent immutable world record.
+        // Keep at most one inactive set of effects, never its FBX, slot or
+        // ammunition. Direct drops and failed transactions use normal cleanup.
+        private bool TryKeepShotEffects(Transform discarded)
+        {
+            if (discarded == null || discarded == weaponRoot || discarded == stowedRoot ||
+                preparedEffects != null || lootWorld == null || !lootWorld.isActiveAndEnabled ||
+                !backWeaponFits.TryGetValue(discarded, out BackWeaponFit fit) ||
+                fit.model == null || fit.model.parent != discarded ||
+                !discarded.TryGetComponent(out AarisEquippedGun spent))
+                return false;
+            backWeaponFits.Remove(discarded);
+            discarded.gameObject.SetActive(false);
+            // Destroy is deferred. A second transaction in this very frame
+            // must be able to activate the effects without the outgoing mesh.
+            fit.model.gameObject.SetActive(false);
+            fit.model.SetParent(null, false);
+            Destroy(fit.model.gameObject);
+            spent.RetireForReuse();
+            discarded.SetParent(lootWorld.transform, false);
+            discarded.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            discarded.localScale = Vector3.one;
+            discarded.name = "Aaris pending shot effects";
+            spent.enabled = true;
+            preparedEffects = spent;
+            preparedSteps = AarisEquippedGun.PreparationSteps;
             return true;
         }
 
@@ -2085,6 +2149,27 @@ namespace Aaris.MapReview
             if (supply != null) PoseHeldSupply(supply);
         }
 
+        // A second pickup can follow immediately after landing. Opportunistic
+        // work shares the streaming slot and stops once a single set is ready.
+        // A rushed pickup still completes all missing steps synchronously.
+        private void PrepareGroundEffects()
+        {
+            if (preparedSteps >= AarisEquippedGun.PreparationSteps || equipped == null ||
+                Time.unscaledTime < nextEffectsStep || lootWorld == null || !lootWorld.isActiveAndEnabled ||
+                aiming || (combat != null && combat.FireHeld) || Time.timeScale <= 0f ||
+                AarisMobileStreamingFrameGate.CameraTurning || AarisMobileStreamingFrameGate.WorldWorkReserved ||
+                AarisMobileStreamingFrameGate.LateFrameBusy || AarisAndroidThermalGovernor.SuspendSpeculativePrefetch)
+                return;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (AarisMobileStreamingFrameGate.LimitViewPrefetch) return;
+#endif
+            const AarisMobileStreamingFrameGate.Work work = AarisMobileStreamingFrameGate.Work.GroundLoot;
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work)) return;
+            using (new AarisMobileStreamingFrameGate.WorkTimer(work))
+                PrepareNextEffectsStep();
+            nextEffectsStep = Time.unscaledTime + .09f;
+        }
+
         private void Update()
         {
             if (!AcceptsPlayerWeaponInput)
@@ -2106,6 +2191,9 @@ namespace Aaris.MapReview
             // Mouse-right is already used by the camera-look motor.
             // ADS on desktop uses V; mobile has the explicit ADS button.
             if (Input.GetKeyDown(KeyCode.V)) ToggleAim();
+#if UNITY_ANDROID || UNITY_EDITOR
+            PrepareGroundEffects();
+#endif
         }
 
         private void OnDisable()

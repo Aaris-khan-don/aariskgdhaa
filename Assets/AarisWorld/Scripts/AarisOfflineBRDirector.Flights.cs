@@ -12,6 +12,7 @@ namespace Aaris.MapReview
         private readonly float[] nextLandingProbe = new float[RivalCount];
         private readonly Matrix4x4[] airborneBodies = new Matrix4x4[RivalCount];
         private readonly Matrix4x4[] airborneWings = new Matrix4x4[RivalCount];
+        private readonly Plane[] flightFrustum = new Plane[6];
         private int plannedFlights, siteAttempts, landingSlot = -1;
         private float transportClock;
         private Mesh wingMesh;
@@ -25,9 +26,24 @@ namespace Aaris.MapReview
         internal int LocalKills => playerEliminations;
         private const float ArrivalLookahead = 7f;
         private float firstTouchdown = float.PositiveInfinity;
+        private const int GlideSamples = 20;
+        private AarisRivalFlight pendingFlight;
+        private int nextGlideSample;
+
+        // Share native terrain reads across frames while the next passenger
+        // still has time. Never publish a partial route or reroll its pad.
+        // A stall consumes the lead, so the next call can finish it at once.
+        private static int GlideSampleBudget(float lead, float frameSeconds)
+        {
+            if (lead < .8f || frameSeconds >= .15f) return 4 * GlideSamples;
+            if (frameSeconds <= .045f) return 5;
+            if (frameSeconds <= .085f || lead >= 1.5f) return 10;
+            return GlideSamples;
+        }
 
         private bool AdvanceFlights(Vector3 start, Vector3 end, float duration, float clock)
         {
+            float elapsed = clock - transportClock;
             transportClock = clock;
             // Even at 10 Hz the normal route has > 200 frames. Bound terrain
             // and overlap work independently of the number already in flight.
@@ -45,15 +61,19 @@ namespace Aaris.MapReview
             bool protectingInput = AarisMobileStreamingFrameGate.PaceOptionalWork &&
                 AarisMobileStreamingFrameGate.IsInteractionFrame;
             if (protectingInput && lead >= 1.25f) budget = lead >= 2f ? 0 : 1;
-            while (plannedFlights < RivalCount && budget-- > 0)
+            float safety = plannedFlights == 0 ? .04f * duration - clock : lead;
+            int samples = AarisMobileStreamingFrameGate.PaceOptionalWork ?
+                GlideSampleBudget(safety, elapsed) : 4 * GlideSamples;
+            while (plannedFlights < RivalCount && budget-- > 0 && samples > 0)
             {
-                if (TryPlanFlight(plannedFlights, start, end, duration, out var plan))
+                if (TryPlanFlight(plannedFlights, start, end, duration, ref samples, out var plan))
                 {
                     flights[plannedFlights++] = plan;
                     if (plan.landAt < firstTouchdown) firstTouchdown = plan.landAt;
                     siteAttempts = 0;
                     if (flights[plannedFlights - 1].exitAt > clock + .5f) break;
                 }
+                else if (nextGlideSample != 0) break;
                 else if (++siteAttempts >= 96)
                 {
                     // Never silently drop a passenger or award a short match.
@@ -113,6 +133,34 @@ namespace Aaris.MapReview
         }
 
         private bool TryPlanFlight(int slot, Vector3 start, Vector3 end, float duration,
+            ref int samples, out AarisRivalFlight result)
+        {
+            if (nextGlideSample == 0 && !TryChooseFlight(slot, start, end, duration, out pendingFlight))
+            {
+                result = default;
+                return false;
+            }
+            result = pendingFlight;
+            // Stop before the first untested sample. A blocked ridge counts as
+            // one rejected site regardless of the number of preceding slices.
+            while (nextGlideSample < GlideSamples && samples > 0)
+            {
+                samples--;
+                Vector3 p = result.Position(Mathf.Lerp(result.openAt, result.landAt,
+                    .9f * nextGlideSample / GlideSamples));
+                if (!TrySampleIsland(p.x, p.z, out float y, 0f, false) || y > p.y - 10f)
+                {
+                    nextGlideSample = 0;
+                    return false;
+                }
+                nextGlideSample++;
+            }
+            if (nextGlideSample < GlideSamples) return false;
+            nextGlideSample = 0;
+            return true;
+        }
+
+        private bool TryChooseFlight(int slot, Vector3 start, Vector3 end, float duration,
             out AarisRivalFlight result)
         {
             result = default;
@@ -129,14 +177,7 @@ namespace Aaris.MapReview
             if (slot >= RivalCount * 4 / 5) forward -= 260f;
             Vector3 site = origin + along * forward + across * drift;
             if (!TryLandingPad(site, slot, 38f, out Vector3 pad)) return false;
-            var plan = AarisRivalFlight.Plan(start, end, duration, fraction, pad, (float)random.NextDouble());
-            // Reject a final glide through a ridge, even if the pad is flat.
-            for (int i = 0; i < 20; i++)
-            {
-                Vector3 p = plan.Position(Mathf.Lerp(plan.openAt, plan.landAt, .9f * i / 20f));
-                if (!TrySampleIsland(p.x, p.z, out float y, 0f, false) || y > p.y - 10f) return false;
-            }
-            result = plan;
+            result = AarisRivalFlight.Plan(start, end, duration, fraction, pad, (float)random.NextDouble());
             return true;
         }
 
@@ -197,26 +238,28 @@ namespace Aaris.MapReview
             wingMesh = BuildRivalWing();
         }
 
-        private void DrawFlights()
+        private void CollectFlightPoses(Camera camera, out int bodies, out int wings)
         {
-            if (plannedFlights == 0 || spawnComplete || flightPaint == null) return;
-            Camera camera = RivalCameraForFrame();
-            if (camera == null) return;
-            if (rivalFrustumFrame != rivalCameraFrame)
+            // The ground roster can sample the camera in Update. A swipe,
+            // lens change or drop follows in LateUpdate, before this draw.
+            // Use that final view without changing the ground probe cache.
+            GeometryUtility.CalculateFrustumPlanes(camera, flightFrustum);
+            // Every passenger has the same world-space 10 x 8 x 10 box.
+            // Expand the planes once by its projected half-extents instead
+            // of passing the planes and each box to the native API.
+            for (int i = 0; i < flightFrustum.Length; i++)
             {
-                GeometryUtility.CalculateFrustumPlanes(camera, rivalFrustum);
-                rivalFrustumFrame = rivalCameraFrame;
+                Vector3 n = flightFrustum[i].normal;
+                flightFrustum[i].distance += 5f * (Mathf.Abs(n.x) + Mathf.Abs(n.z)) + 4f * Mathf.Abs(n.y);
             }
-            int bodies = 0, wings = 0;
+            bodies = wings = 0;
             Vector3 eye = camera.transform.position;
             for (int i = 0; i < plannedFlights; i++)
             {
                 ref AarisRivalFlight f = ref flights[i];
                 if (populatedSlots[i] || transportClock < f.exitAt) continue;
                 Vector3 feet = f.Position(transportClock);
-                if ((eye - feet).sqrMagnitude > 850f * 850f ||
-                    !GeometryUtility.TestPlanesAABB(rivalFrustum, new Bounds(feet + Vector3.up * 3f,
-                        new Vector3(10f, 8f, 10f)))) continue;
+                if ((eye - feet).sqrMagnitude > 850f * 850f || !FlightInView(feet + Vector3.up * 3f)) continue;
                 float open = f.openAt == f.exitAt ? 1f : Mathf.Clamp01((transportClock - f.openAt) / .6f);
                 Quaternion pose = f.heading * Quaternion.Euler(72f * (1f - open), 0f, 0f);
                 airborneBodies[bodies++] = Matrix4x4.TRS(feet, pose, Vector3.one);
@@ -224,6 +267,21 @@ namespace Aaris.MapReview
                     airborneWings[wings++] = Matrix4x4.TRS(feet + Vector3.up * 1.3f,
                         f.heading, Vector3.one * open);
             }
+        }
+
+        private bool FlightInView(Vector3 center)
+        {
+            for (int i = 0; i < flightFrustum.Length; i++)
+                if (flightFrustum[i].GetDistanceToPoint(center) < 0f) return false;
+            return true;
+        }
+
+        private void DrawFlights()
+        {
+            if (plannedFlights == 0 || spawnComplete || flightPaint == null) return;
+            Camera camera = RivalCameraForFrame();
+            if (camera == null) return;
+            CollectFlightPoses(camera, out int bodies, out int wings);
             if (bodies == 0) return;
             var render = new RenderParams(flightPaint) {
                 camera = camera, shadowCastingMode = ShadowCastingMode.Off,

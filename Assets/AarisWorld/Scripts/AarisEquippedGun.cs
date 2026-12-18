@@ -171,7 +171,7 @@ namespace Aaris.MapReview
         public string ModelResource => spec != null ? spec.modelResource : null;
         public AarisWeaponSpec Spec => spec;
 
-        // Only the local player's first pickup uses this dormant root.
+        // Only the local player's inventory owns this dormant root.
         // No weapon, ammunition, random roll or firing authority exists yet.
         internal const int PreparationSteps = 3;
         internal void PrepareEffects(int step)
@@ -183,6 +183,36 @@ namespace Aaris.MapReview
                 case 1: EnsureCasingVisual(); break;
                 case 2: EnsureTracer(); break;
             }
+        }
+
+        // Called after the replacement has committed and OnDisable has
+        // finished. Empty the gun completely before keeping its effects.
+        // A casing can still be parentless after its last shot. Bring it
+        // home now so even an abandoned cache has one lifetime/owner.
+        internal void RetireForReuse()
+        {
+            Debug.Assert(!gameObject.activeSelf);
+            BreakAutomaticCadence();
+            ResetShotVisuals();
+            HideCasing();
+            for (int i = 0; i < shellTrail.Length; i++)
+            {
+                Transform pose = shellTrail[i].pose;
+                if (pose == null || pose.parent == transform) continue;
+                pose.SetParent(transform, false);
+                pose.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            }
+            shellCursor = tracerCursor = 0;
+            spec = null;
+            combatFeel = default;
+            magazine = reserve = 0;
+            nextFire = reloadUntil = muzzleFlashUntil = casingUntil = 0f;
+            reloading = false;
+            spreadSeed = 0;
+            cachedOwner = null;
+            cachedActions = null;
+            cachedMotor = null;
+            cachedInventory = null;
         }
 
         public void Configure(AarisWeaponSpec weapon, uint matchSeed) =>

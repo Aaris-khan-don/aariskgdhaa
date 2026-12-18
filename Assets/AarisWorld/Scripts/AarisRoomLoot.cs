@@ -17,10 +17,11 @@ namespace Aaris.MapReview
         internal readonly Room[] rooms;
         internal readonly Collider floor;
         internal readonly uint weaponSeed;
-        internal Vector3 ammo, medical, armor, extra, roofGun;
+        internal Vector3 ammo, medical, armor, extra, roofGun, roofStock;
         internal int extraIndex = -1, roofIndex = -1;
         internal bool hasExtra, extraWeapon, hasRoof;
-        internal AarisSupplyKind extraSupply;
+        internal AarisSupplyKind extraSupply, roofSupply;
+        internal const int EntryBonusSlot = MaxRooms + 2;
         internal int AdditionalWeapons => rooms.Length - 1 + (extraWeapon ? 1 : 0) + (hasRoof ? 1 : 0);
         private Vector3 center, right, forward;
         private float halfWidth, halfDepth, partition, rise;
@@ -33,11 +34,14 @@ namespace Aaris.MapReview
             float z = Vector3.Dot(delta, forward);
             if (Mathf.Abs(z) > halfDepth || Mathf.Abs(Vector3.Dot(delta, right)) > halfWidth)
                 return false;
+            if (hasRoof && Mathf.Abs(player.y - roofGun.y) <= 1.8f)
+                return roofIndex >= 0 && gunIndex == roofIndex;
             bool upstairs = rise > 0f && delta.y > rise * .5f;
             if (Mathf.Abs(delta.y - (upstairs ? rise : 0f)) > 1.8f) return false;
             int room = upstairs ? rooms.Length / 2 : 0;
             if (partition > 0f && z > partition) room++;
-            return rooms[room].gunIndex == gunIndex;
+            return rooms[room].gunIndex == gunIndex ||
+                (room == 0 && extraIndex >= 0 && extraIndex == gunIndex);
         }
 
         private AarisRoomLoot(Collider collider, int count, uint seed)
@@ -104,6 +108,16 @@ namespace Aaris.MapReview
                 plan.hasRoof = true;
                 plan.roofGun = Vector3.Lerp(landing, target,
                     Mathf.Lerp(.48f, .94f, AarisWeaponRandom.Next01(ref seed)));
+                // Keep the stair medkit. Place a separate refill on the far
+                // side of the centre, clear of both the gun and the landing.
+                // The gun's collider, height and headroom checks apply to both.
+                Vector3 away = (target - landing).normalized;
+                Vector3 across = Vector3.Cross(Vector3.up, away);
+                plan.roofStock = target + away * 1.45f + across *
+                    Mathf.Lerp(-.85f, .85f, AarisWeaponRandom.Next01(ref seed));
+                float roll = AarisWeaponRandom.Next01(ref seed);
+                plan.roofSupply = roll < .45f ? AarisSupplyKind.GlooCanister :
+                    roll < .85f ? AarisSupplyKind.Ammo : AarisSupplyKind.FragPickup;
             }
             return plan;
         }

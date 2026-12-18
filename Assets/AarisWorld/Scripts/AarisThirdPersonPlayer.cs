@@ -71,6 +71,7 @@ namespace Aaris.MapReview
         internal int LookFingerId => lookFinger;
         internal AarisOfflineDrop Flight { get; set; }
         private Vector2 moveInput, lastLookPosition;
+        private bool backingUp;
 #if UNITY_EDITOR
         // An Editor-only override drives the REAL CharacterController for
         // screenshot QA; it is absent from Android builds and normal input.
@@ -392,6 +393,13 @@ namespace Aaris.MapReview
             // The saved player and any later player spawn use the same audio setup.
             if (GetComponent<AarisAudioDirector>() == null)
                 gameObject.AddComponent<AarisAudioDirector>();
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
+            // AfterSceneLoad ran on the loading scene. Publish the aircraft
+            // and its camera mask before the island's sceneLoaded callbacks
+            // and the mobile renderer's early Start. Leave preview rigs alone.
+            if (isActiveAndEnabled && gameObject.scene.path == AarisMatchLoading.WorldScenePath)
+                AarisOfflineDrop.EnsureForPlayer(this);
+#endif
         }
 
         // Recover gameplay systems when a player is added after the scene-load
@@ -423,6 +431,7 @@ namespace Aaris.MapReview
         private void OnApplicationPause(bool paused) { if (paused) ClearInput(); }
         private void ClearInput()
         {
+            backingUp = false;
             moveFinger = lookFinger = -1;
             moveInput = Vector2.zero;
             jumpUntil = -10f;
@@ -522,8 +531,10 @@ namespace Aaris.MapReview
         internal static bool TryFinishLook(Touch sample, Vector2 previous, out Vector2 delta)
         {
             delta = sample.position - previous;
+            // A coalesced lift can have a new absolute position and a zero
+            // native delta. Consume only new travel from the owning finger.
             return sample.phase == TouchPhase.Ended && delta.sqrMagnitude > 0f &&
-                Vector2.Dot(delta, sample.deltaPosition) > 0f;
+                (sample.deltaPosition.sqrMagnitude == 0f || Vector2.Dot(delta, sample.deltaPosition) > 0f);
         }
 
         private void Look(Vector2 delta)
@@ -801,7 +812,8 @@ namespace Aaris.MapReview
                 intent.y < Mathf.Abs(intent.x) * 0.5f))
                 sprinting = false;
 
-            Vector3 wish = Quaternion.Euler(0f, yaw, 0f) *
+            Quaternion heading = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 wish = heading *
                 new Vector3(intent.x, 0f, intent.y);
             wish = Vector3.ClampMagnitude(wish, 1f);
 
@@ -855,8 +867,7 @@ namespace Aaris.MapReview
             bool turnAfterMove = false;
             if (combatFacing)
             {
-                nextFacing = Quaternion.Slerp(transform.rotation,
-                    Quaternion.Euler(0f, yaw, 0f),
+                nextFacing = Quaternion.Slerp(transform.rotation, heading,
                     1f - Mathf.Exp(-weaponTurnResponse * dt));
                 turnAfterMove = true;
             }
@@ -925,13 +936,19 @@ namespace Aaris.MapReview
             // travel direction, and a blocked player must not pivot into cover.
             // Keep camera-facing aim/fire as its separate, authoritative path.
             Vector3 velocity = controller.velocity;
+            // Retain reverse through the braking part of a step. Otherwise
+            // releasing the stick turns a retreating body around at rest.
+            if (intent.y < -.05f) backingUp = true;
+            else if (backingUp && (sprinting || velocity.x * velocity.x + velocity.z * velocity.z <= .0025f ||
+                     Vector3.Dot(velocity, heading * Vector3.forward) >= 0f))
+                backingUp = false;
             if (!combatFacing)
             {
                 Vector3 resolvedPlanarVelocity = new Vector3(velocity.x, 0f, velocity.z);
                 if (resolvedPlanarVelocity.sqrMagnitude > 0.0025f)
                 {
                     nextFacing = Quaternion.Slerp(transform.rotation,
-                        Quaternion.LookRotation(resolvedPlanarVelocity),
+                        TravelFacing(resolvedPlanarVelocity, heading, backingUp),
                         1f - Mathf.Exp(-14f * dt));
                     turnAfterMove = true;
                 }
@@ -962,6 +979,18 @@ namespace Aaris.MapReview
                         : Mathf.Lerp(currentFov, targetFov,
                             1f - Mathf.Exp(-(weaponAimFov > 0f ? 14f : 10f) * dt));
             }
+        }
+
+        private static Quaternion TravelFacing(Vector3 resolvedPlanarVelocity, Quaternion heading, bool reverse)
+        {
+            Quaternion along = Quaternion.LookRotation(resolvedPlanarVelocity);
+            if (!reverse) return along;
+            // A backwards stick should play the reversed walk/crawl, not
+            // spin the character 180 degrees. Retain tangent facing on a
+            // wall slide and blend into a camera-facing retreat on diagonals.
+            float retreat = -Vector3.Dot(along * Vector3.forward, heading * Vector3.forward);
+            float weight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.15f, .64f, retreat));
+            return Quaternion.Slerp(along, heading, weight);
         }
 
         private Vector3 IntegratePlanarStep(Vector3 desiredVelocity, bool airborneIntent, float dt)
@@ -1500,6 +1529,7 @@ namespace Aaris.MapReview
             lastJumpStarted = jumpUntil = -10f;
             travelSpeed = gait = 0f;
             legacyIdlePoseApplied = false;
+            backingUp = false;
             running = jumpButtonHeld = false;
             moveFinger = lookFinger = -1;
             moveInput = Vector2.zero;

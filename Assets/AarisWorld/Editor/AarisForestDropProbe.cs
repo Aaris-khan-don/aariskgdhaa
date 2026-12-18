@@ -22,6 +22,18 @@ namespace Aaris.MapReview.Editor
         static int hz, stage, start, previousFrame, hits, jumps, samples, coveredFrames;
         static Vector3 previous, feet;
         static float worst, worstLanding, worstTurn, lastYaw;
+#if AARIS_ASYNC_FLIGHT_QA
+        static bool LaunchThroughLoader => Environment.GetEnvironmentVariable("AARIS_FOREST_LAUNCH") == "1";
+        static bool maskedOnActivation;
+
+        static void InspectActivation(Scene scene, LoadSceneMode mode)
+        {
+            if (scene.path != AarisMatchLoading.WorldScenePath) return;
+            var player = UnityEngine.Object.FindFirstObjectByType<AarisThirdPersonPlayer>();
+            maskedOnActivation = player && player.AimCamera && player.AimCamera.cullingMask == 0 &&
+                player.GetComponent<AarisOfflineDrop>() != null;
+        }
+#endif
 
         public static void Run()
         {
@@ -29,7 +41,11 @@ namespace Aaris.MapReview.Editor
                 throw new InvalidOperationException("Run in a dedicated idle batch Editor.");
             for (int i = 0; i < SceneManager.sceneCount; i++)
                 if (SceneManager.GetSceneAt(i).isDirty) throw new InvalidOperationException("Unsaved scene");
-            EditorSceneManager.OpenScene("Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity");
+            string path = AarisMatchLoading.WorldScenePath;
+#if AARIS_ASYNC_FLIGHT_QA
+            if (LaunchThroughLoader) path = AarisMatchLoading.LaunchScenePath;
+#endif
+            EditorSceneManager.OpenScene(path);
             SessionState.SetBool(Key, true);
             SessionState.SetFloat(Key + "End", (float)EditorApplication.timeSinceStartup + 180f);
             Attach();
@@ -40,6 +56,10 @@ namespace Aaris.MapReview.Editor
         static void Attach()
         {
             if (!Application.isBatchMode || !SessionState.GetBool(Key, false)) return;
+#if AARIS_ASYNC_FLIGHT_QA
+            SceneManager.sceneLoaded -= InspectActivation;
+            SceneManager.sceneLoaded += InspectActivation;
+#endif
             EditorApplication.update -= Step;
             EditorApplication.update += Step;
         }
@@ -63,6 +83,31 @@ namespace Aaris.MapReview.Editor
                 Debug.LogException(error);
                 EditorApplication.Exit(1);
             }
+        }
+
+        // Reverse a vertical gesture on consecutive frames in settled flight.
+        // Compare both the actual arm and optical axis to the commanded view.
+        static void CheckPitch(int tick)
+        {
+            if (tick < 0 || tick > 2) return;
+            if (tick > 0)
+            {
+                float pitch = tick == 1 ? 53f : 13f;
+                float radius = flight.IsFreefall ? 9.5f : 8.5f;
+                float pivot = flight.IsFreefall ? 3.2f : 4.6f;
+                Vector3 goal = Quaternion.Euler(-pitch, 90f, 0f) * Vector3.back * radius
+                    + Vector3.up * (pivot - 2.8f);
+                Vector3 live = camera.position - (motor.transform.position + Vector3.up * 2.8f);
+                float armError = Vector3.Angle(goal, live);
+                float aimError = Vector3.Angle(-goal, camera.forward);
+                Debug.Log($"QA_PITCH hz={hz} canopy={flight.IsUnderCanopy} step={tick} armError={armError:F3} aimError={aimError:F3}");
+                if (!(aimError < 1f && armError < 1f && live.sqrMagnitude > 16f))
+                    throw new InvalidOperationException("Airborne look lagged a vertical reversal");
+            }
+            if (tick == 2) return;
+            float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), .75f, 1.5f);
+            typeof(AarisOfflineDrop).GetMethod("ApplyLookDrag", Hidden).Invoke(flight,
+                new object[] { new Vector2(0f, (tick == 0 ? 40f : -40f) / (.15f * scale)) });
         }
 
         static void Advance()
@@ -89,6 +134,12 @@ namespace Aaris.MapReview.Editor
                     throw new InvalidOperationException("Camera did not reveal the aircraft");
 #if AARIS_ASYNC_FLIGHT_QA
                 if (coveredFrames == 0) throw new InvalidOperationException("Async boarding was not exercised");
+                if (LaunchThroughLoader && !maskedOnActivation)
+                    throw new InvalidOperationException("Island camera exposed at scene activation");
+                var rig = motor.GetComponent<AarisCharacterVisual>();
+                if (!rig || !rig.HasWorkingHumanoid)
+                    throw new InvalidOperationException("Aircraft revealed before the player rig finished loading");
+                Debug.Log($"QA_AIRCRAFT loader={LaunchThroughLoader} maskedOnActivation={maskedOnActivation} rigReady=true");
 #endif
                 Debug.Log($"QA_AIRCRAFT coveredFrames={coveredFrames} restoredMask={motor.AimCamera.cullingMask}");
                 camera = motor.AimCamera.transform;
@@ -139,6 +190,7 @@ namespace Aaris.MapReview.Editor
                 if (!flight.HasLanded)
                 {
                     if (flight.IsUnderCanopy) samples++;
+                    CheckPitch(flight.IsFreefall ? elapsed - hz * 4 : samples - hz * 2);
                     previous = camera.position;
                     return;
                 }

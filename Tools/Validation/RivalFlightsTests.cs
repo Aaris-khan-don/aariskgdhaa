@@ -58,6 +58,8 @@ namespace Aaris.MapReview
         int plannedFlights, siteAttempts, landingSlot = -1, spawnedRivals, activeRivals, playerEliminations;
         float transportClock;
         bool blocked, failed;
+        int glideReads;
+        static int slicedFrames, peakThirtyHz;
         Vector3? occupied;
         static readonly float[][] terrain = new float[4][];
         Fixture(int seed) { random = new Random(seed); matchEnd = nearbyColliders = this; }
@@ -91,6 +93,7 @@ namespace Aaris.MapReview
         bool TryGetGround(float x, float z, out float height) => TrySampleIsland(x,z,out height,2,true);
         bool TrySampleIsland(float x, float z, out float height, float margin, bool walkable)
         {
+            if (!walkable) glideReads++;
             height = 0;
             if (Math.Abs(x) > 1000-margin || Math.Abs(z) > 1000-margin ||
                 Math.Abs(x) < margin || Math.Abs(z) < margin) return false;
@@ -116,12 +119,36 @@ namespace Aaris.MapReview
             float duration = 1840f/76;
             bool diverted = false;
             int lastPlanned = 0;
+            int completedSamples = 0;
             for (float clock = 0; clock < 95 && spawnedRivals < RivalCount; clock += dt)
             {
                 bool ahead = lastPlanned > 0 && flights[lastPlanned - 1].exitAt - clock >= 2f;
+                int beforeSample = nextGlideSample;
+                glideReads = 0;
                 bool due = AdvanceFlights(start,end,duration,clock);
+                // Count only production terrain queries. The independent
+                // path replay below also calls the same native API fixture.
+                completedSamples += glideReads;
+                if (AarisMobileStreamingFrameGate.PaceOptionalWork && dt <= 1f/30)
+                {
+                    peakThirtyHz = Math.Max(peakThirtyHz, glideReads);
+                    Check(glideReads <= 5, "stacked glide probes despite available lead");
+                    if (nextGlideSample != 0)
+                    {
+                        slicedFrames++;
+                        Check(nextGlideSample < 20 && plannedFlights == lastPlanned,
+                            "partial seat published");
+                        Check(!populatedSlots[plannedFlights], "partial flight spawned a bot");
+                    }
+                    if (beforeSample > 0 && plannedFlights > lastPlanned)
+                        Check(beforeSample + glideReads >= 20, "skipped resumed glide checks");
+                }
                 if (ahead && AarisMobileStreamingFrameGate.IsInteractionFrame)
+                {
                     Check(plannedFlights == lastPlanned, "unnecessary planning on swipe");
+                    Check(glideReads == 0 && nextGlideSample == beforeSample,
+                        "swipe discarded or advanced a deferred glide");
+                }
                 Check(!failed, "no site found");
                 Check(plannedFlights-lastPlanned <= 4, "planning burst");
                 if (lastPlanned == 0 || flights[lastPlanned-1].exitAt >= clock + 2f)
@@ -172,6 +199,7 @@ namespace Aaris.MapReview
                 Check(AllowRivalDuel == (spawnedRivals>=2), "duel gating");
             }
             Check(spawnedRivals == 100 && (terrain[0]!=null || diverted), "incomplete manifest");
+            Check(completedSamples >= 100*20 && nextGlideSample == 0, "incomplete safety sampling");
             activeRivals--;
             Check(LivingContestants == 100 && LocalKills == 0, "bot credit");
             activeRivals--; playerEliminations++;
@@ -205,6 +233,11 @@ namespace Aaris.MapReview
             for (int i=0;i<120;i++) new Fixture(i).Run(i,1f/(i%2==0?10:60));
             AarisMobileStreamingFrameGate.PaceOptionalWork = AarisMobileStreamingFrameGate.IsInteractionFrame = true;
             for (int i=0;i<120;i++) new Fixture(i).Run(i,1f/(i%2==0?10:60));
+            AarisMobileStreamingFrameGate.IsInteractionFrame = false;
+            for (int i=0;i<24;i++) new Fixture(i).Run(i,1f/30);
+            Check(slicedFrames > 10000 && peakThirtyHz == 5, "glide slicing was not exercised");
+            Console.WriteLine("PACED_FLIGHTS extra_seats=2400 partial_frames=" + slicedFrames +
+                " peak_glide_reads_at_30_or_60=" + peakThirtyHz);
             AarisMobileStreamingFrameGate.PaceOptionalWork = AarisMobileStreamingFrameGate.IsInteractionFrame = false;
             var impossible = new Fixture(0) { blocked=true };
             for(int i=0;i<24;i++) impossible.AdvanceFlights(Vector3.up*500, new Vector3(900,500,0),24,i*.1f);

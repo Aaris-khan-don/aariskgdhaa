@@ -67,10 +67,13 @@ namespace Aaris.MapReview.Editor
             var guns = (AarisWeaponSpec[])Read(world, "choices");
             var candidates = (Array)Read(world, "candidates");
             var gloo = new Dictionary<int, object>();
+            var rooftop = new Dictionary<int, object>();
             foreach (object site in (System.Collections.IEnumerable)Read(hud, "medicalSites"))
             {
                 int index = (int)Read(site, "compoundCandidate");
-                if (index >= 0 && Read(site, "kind").ToString() == "GlooCanister") gloo.Add(index, site);
+                if (index < 0) continue;
+                if ((bool)Read(site, "rooftop")) rooftop.Add(index, site);
+                else if (Read(site, "kind").ToString() == "GlooCanister") gloo.Add(index, site);
             }
             var used = new HashSet<int>();
             int saved = 0, added = 0;
@@ -81,6 +84,14 @@ namespace Aaris.MapReview.Editor
                 object layout = Call(world, "RoomsFor", home.Origin);
                 if (layout == null) continue;
                 var rooms = (Array)Read(layout, "rooms");
+                if ((bool)Read(layout, "hasRoof"))
+                {
+                    int roofIndex = (int)Read(layout, "roofIndex");
+                    Require(roofIndex >= 0 && rooftop.TryGetValue(roofIndex, out var refill) &&
+                        Read(refill, "kind").Equals(Read(layout, "roofSupply")) &&
+                        (Vector3)Read(refill, "position") == (Vector3)Read(layout, "roofStock") &&
+                        rooftop.Remove(roofIndex), "MISSING_ROOF_STOCK_" + home.Origin);
+                }
                 if (home.IsRuntime) added += rooms.Length;
                 else saved += rooms.Length;
                 var roles = new HashSet<string>();
@@ -103,7 +114,8 @@ namespace Aaris.MapReview.Editor
                         (wall - gun).sqrMagnitude >= 2.499f * 2.499f, "ROOM_GLOO_MISSING_" + home.Origin);
                 }
             }
-            Require(saved == SavedRooms && added == world.RuntimeCompoundCount * 2 && gloo.Count == used.Count,
+            Require(saved == SavedRooms && added == world.RuntimeCompoundCount * 2 &&
+                gloo.Count == used.Count && rooftop.Count == 0,
                 "ROOM_REGISTRATION_MISMATCH_" + saved + "_" + added + "_" + gloo.Count);
             VerifyLootGrid(world);
             Debug.Log("ROOM_REGISTRATION_PASS saved=" + saved + " expansion=" + added + " pairs=" + used.Count);
@@ -283,6 +295,22 @@ namespace Aaris.MapReview.Editor
                 if (extra >= 0)
                 {
                     Require(ids.Add(choices[extra].id), "Duplicate entry weapon " + home.Origin);
+                    var firstRoom = ((Array)Read(layout, "rooms")).GetValue(0);
+                    int first = (int)Read(firstRoom, "gunIndex");
+                    var entry = (Vector3)Read(firstRoom, "gloo");
+                    var taken = (bool[])Read(world, "consumed");
+                    Call(world, "CollectNearbyCandidateIndices", entry);
+                    Require((bool)Call(world, "InPlayerRoom", extra, entry), "Bonus lost its room");
+                    bool original = taken[first];
+                    taken[first] = true;
+                    try
+                    {
+                        Require((int)Call(world, "PrioritizeRoom", entry, 1f) == extra,
+                            "Bonus lost its turn after first gun " + home.Origin);
+                    }
+                    finally { taken[first] = original; }
+                    Require((int)Call(world, "PrioritizeRoom", entry, 1f) == first,
+                        "Cached bonus displaced the primary " + home.Origin);
                     extraGuns++;
                 }
                 else if ((bool)Read(layout, "hasExtra")) supplies++;
@@ -293,6 +321,9 @@ namespace Aaris.MapReview.Editor
                     Require(roof >= 0 && (bool)Read(candidates.GetValue(roof), "rooftop") &&
                         ids.Add(choices[roof].id), "Missing or duplicate roof weapon " + home.Origin);
                     Vector3 p = (Vector3)Read(layout, "roofGun");
+                    Require((bool)Call(world, "InPlayerRoom", roof, (Vector3)Read(layout, "roofStock")) &&
+                        !(bool)Call(world, "InPlayerRoom", roof, (Vector3)Read(layout, "ammo")),
+                        "Roof selection crossed a floor " + home.Origin);
                     Call(world, "CollectNearbyCandidateIndices", p);
                     Require((int)Call(world, "PrioritizeRoom", p, 1f) == roof, "Roof lost arrival priority");
                     roofs++;
@@ -318,12 +349,28 @@ namespace Aaris.MapReview.Editor
             var sites = (System.Collections.IList)Read(hud, "medicalSites");
             var grid = Read(hud, "medicalSiteIndex");
             var plan = world.CompoundPlan;
-            int count = 0, guns = 0, walls = 0, wrongFloor = 0;
+            int count = 0, guns = 0, walls = 0, wrongFloor = 0, roofStock = 0;
             for (int h = 0; h < plan.AuthoredHomeCount; h++)
             {
                 var home = plan.GetHome(h);
                 var layout = Call(world, "RoomsFor", home.Origin);
                 if (layout == null) continue;
+                if ((bool)Read(layout, "hasRoof"))
+                {
+                    Vector3 p = (Vector3)Read(layout, "roofGun");
+                    Call(hud, "RefreshMedicalCandidates", p);
+                    int n = (int)Read(hud, "medicalCandidateCount");
+                    for (int cursor = 0; cursor < n; cursor += 48)
+                        Call(hud, "PrioritizeRoomCanister", p, 1f, n, 48, 0);
+                    int selected = (int)Read(hud, "firstCanisterOrdinal");
+                    Require(selected >= 0, "NO_ROOF_STOCK_" + home.Origin);
+                    object pack = sites[(int)Call(grid, "CandidateAt", selected)];
+                    Require((bool)Read(pack, "rooftop") &&
+                        (int)Read(pack, "compoundCandidate") == (int)Read(layout, "roofIndex") &&
+                        (Vector3)Read(pack, "position") == (Vector3)Read(layout, "roofStock"),
+                        "ANOTHER_FLOOR_WON_ROOF_" + home.Origin);
+                    roofStock++;
+                }
                 foreach (object room in (Array)Read(layout, "rooms"))
                 {
                     int index = (int)Read(room, "gunIndex");
@@ -355,6 +402,8 @@ namespace Aaris.MapReview.Editor
                 }
             }
             Debug.Log($"ROOM_ARRIVAL rooms={count} gunFirst={guns} wallFirst={walls} otherFloor={wrongFloor}");
+            Require(roofStock == 12, "ROOF_STOCK_COUNT_" + roofStock);
+            Debug.Log("ROOF_STOCK_PASS roofs=" + roofStock);
             Require(count == SavedRooms && guns == count && walls == count, "ANOTHER_ROOM_WON_ARRIVAL");
         }
 
@@ -492,7 +541,14 @@ namespace Aaris.MapReview.Editor
                 {
                     Require(rooms.Length >= 2 || (bool)Read(plan, "extraWeapon"), "Single gun " + origin);
                     if ((bool)Read(plan, "hasExtra")) CheckExtra("extra", false);
-                    if ((bool)Read(plan, "hasRoof")) CheckExtra("roofGun", true);
+                    if ((bool)Read(plan, "hasRoof"))
+                    {
+                        CheckExtra("roofGun", true);
+                        CheckExtra("roofStock", true);
+                        Require(((Vector3)Read(plan, "roofGun") - (Vector3)Read(plan, "roofStock")).sqrMagnitude >=
+                            1.4f * 1.4f, "Roof supply overlaps gun " + origin);
+                        checks++;
+                    }
 
                     void CheckExtra(string field, bool rooftop)
                     {

@@ -234,6 +234,64 @@ internal sealed class RivalPacingTests
         Console.WriteLine("RIVAL_BLOCKED hz=" + fps + " scans=" + limit + " actors=100");
     }
 
+    void TestMeasuredSearches()
+    {
+        ResetSightTurns();
+        Time.smoothDeltaTime = .08f;
+        Time.frameCount++;
+        Check(TryBeginAlternativeSearch(0), "Fresh wave did not get an initial search");
+        RecordAlternativeCost(.73f);
+        for (int i = 1; i < RivalCount; ++i)
+            Check(!TryBeginAlternativeSearch(i), "Spent frame accepted an extra sight search");
+        var served = new int[RivalCount];
+        for (int frame = 1; frame <= 200; frame++)
+        {
+            Time.frameCount++;
+            int scans = 0, primary = 0;
+            for (int i = 0; i < RivalCount; i++)
+            {
+                int slot = (frame * 31 + i) % RivalCount;
+                if (TryBeginSightSearch(slot)) primary++;
+                if (!TryBeginAlternativeSearch(slot)) continue;
+                served[slot]++;
+                scans++;
+                RecordAlternativeCost(.73f);
+            }
+            Check(primary == 8 && scans == 1, "Expensive blocked checks interfered with a primary search");
+        }
+        foreach (int count in served) Check(count == 2, "Measured search cost stranded a waiter");
+
+        // A gap on a quieter part of the map forgets the old indoor cost.
+        Time.frameCount += 5;
+        for (int i = 0; i < 3; i++)
+        {
+            Check(TryBeginAlternativeSearch(i), "Peak cost outlived the fight");
+            RecordAlternativeCost(.12f);
+        }
+        Check(!TryBeginAlternativeSearch(3), "Excessive scans after cost recovery");
+        AarisMobileStreamingFrameGate.LateFrameBusy = true;
+        Time.frameCount++;
+        Check(TryBeginAlternativeSearch(3), "Oldest reservation denied by streaming");
+        RecordAlternativeCost(.34f);
+        Check(!TryBeginAlternativeSearch(4), "Expensive fallback overlapped other native work");
+        Time.frameCount++;
+        Check(TryBeginAlternativeSearch(4), "Busy frame dropped queued sight turn");
+        RecordAlternativeCost(.08f);
+        Check(TryBeginAlternativeSearch(5) && !TryBeginAlternativeSearch(6),
+            "Measured contention failed to bound the next reservation wave");
+        AarisMobileStreamingFrameGate.LateFrameBusy = false;
+        Time.frameCount++;
+        Check(TryBeginAlternativeSearch(6) && TryBeginAlternativeSearch(7) && TryBeginAlternativeSearch(8),
+            "Quiet frames could not restore full throughput");
+        RecordAlternativeCost(12f);
+        ResetSightTurns();
+        Time.frameCount++;
+        Check(TryBeginAlternativeSearch(0) && TryBeginAlternativeSearch(1) && TryBeginAlternativeSearch(2),
+            "New match inherited a previous spike");
+        ResetSightTurns();
+        Console.WriteLine("MEASURED_SIGHT_PASS actors=100 primary=8 busy=1 quiet=3 frames=200");
+    }
+
     // Supply a known blocking footprint. Use the production corner selection
     // and movement state. The island fixture also checks real collider hits.
     sealed class AarisOfflineBRDirector
@@ -488,6 +546,11 @@ internal sealed class RivalPacingTests
         {
             var search = new ContactSearch();
             search.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), .1f);
+            Check(search.WatchExit(9.8f, .4f, forward, 5f, 3).x * hand > .25f,
+                "Ignored a recent lateral sighting at the corner");
+            Check(search.WatchExit(9.8f, 1.5f, forward, 5f, 3) == forward &&
+                search.WatchExit(9.8f, .4f, forward, 20f, 3) == forward,
+                "Predicted from stale or distant contact");
             Check(!search.AtContact(2.2f) && search.AtContact(2f), "early angle check");
             Check(search.Look(10, forward, -hand) == forward, "no arrival pause");
             Check(search.AtContact(2.3f) && !search.AtContact(3f), "lost the arrival margin");
@@ -504,6 +567,10 @@ internal sealed class RivalPacingTests
             search.Hear(forward * 9.2f, true, 10.7f);
             Check(search.CheckSide(10.75f, 0, false) == default, "repeated a blocked step");
             Check(search.Look(11.3f, forward * -1f, -hand).x * hand < 0, "sweep drifted with turn");
+            Check(search.CheckSide(11.36f, 0, false).x * hand < 0f, "No opposite peek at blocked doorway");
+            search.BlockStep();
+            Check(search.CheckSide(11.45f, 0, false) == default &&
+                search.CheckSide(15.85f, 0, false) == default, "Repeated a blocked second peek");
             search.Hear(forward * 9.8f, true, 11.8f);
             Check(search.Look(12f, forward, -hand) == forward, "ignored moving footsteps");
             Check(search.CheckSide(12.6f, 3, false).x * hand < 0, "new clue kept blocked side");
@@ -512,6 +579,26 @@ internal sealed class RivalPacingTests
             search.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), 2f);
             search.Look(15, forward, -hand);
             Check(search.Look(15.4f, forward, -hand).x * hand < 0, "stale movement tracked");
+
+            var stopped = new ContactSearch();
+            stopped.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), .1f);
+            stopped.Observe(default, forward * 8f, forward * 8f, .12f);
+            Check(stopped.WatchExit(16f, .1f, forward, 4f, 0).x * hand > 0f, "Blink reset approach");
+            stopped.Observe(default, forward * 8f, forward * 8f, .18f);
+            Check(stopped.WatchExit(16f, .1f, forward, 4f, 0) == forward, "Carried a stale running direction");
+            stopped.Observe(default, forward * 8f, new Vector3(-1.8f * hand, 0, 8), .05f);
+            Check(stopped.WatchExit(16f, .1f, forward, 4f, 0) == forward, "Warp became a flanking cue");
+            float priorSpeed = 0f;
+            for (int i = 0; i <= 50; i++)
+            {
+                float d = 2f + .1f * i;
+                float careful = ContactSearch.ApproachSpeed(4.2f, d, false, true);
+                float normal = ContactSearch.ApproachSpeed(4.2f, d, false, false);
+                float push = ContactSearch.ApproachSpeed(4.2f, d, true, false);
+                Check(careful > 1.4f && careful >= priorSpeed && careful <= normal && normal <= push &&
+                    push <= 4.2001f && (d < 6f || careful == 4.2f), "Search speed or range changed");
+                priorSpeed = careful;
+            }
 
             var stairs = new ContactSearch();
             stairs.Hear(forward * 3f, false, 15f);
@@ -525,6 +612,8 @@ internal sealed class RivalPacingTests
             var early = new ContactSearch();
             early.Hear(forward * 3f, false, 0f);
             early.Hear(forward * 3f + new Vector3(2f * hand, 0, 0), true, .4f);
+            Check(early.WatchExit(.45f, 2f, forward, 6f, 1).x * hand > 0f &&
+                early.WatchExit(2f, 2f, forward, 6f, 1) == forward, "Sound approach ignored age or travel");
             early.Look(.5f, forward, -hand);
             Check(early.CheckSide(.9f, 0, false).x * hand > 0, "Lost first sound at match time zero");
 
@@ -691,6 +780,7 @@ internal sealed class RivalPacingTests
         TestExpensiveDormantTurns();
         TestContendedDormantTurns();
         TestSwipePressure();
+        new RivalPacingTests(true).TestMeasuredSearches();
         TestPatrolProgress();
         TestPatrolGuidance();
         foreach (bool constrained in new[] { false, true })

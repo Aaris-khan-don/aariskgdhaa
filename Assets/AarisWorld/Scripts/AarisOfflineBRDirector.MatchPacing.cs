@@ -62,6 +62,8 @@ namespace Aaris.MapReview
         private readonly System.Collections.Generic.Queue<int> alternativeWaiters =
             new System.Collections.Generic.Queue<int>(RivalCount);
         private int alternativeFrame, alternativesAvailable;
+        private int lastAlternativeSample;
+        private float alternativePeakMs, alternativeRemainingMs;
 
         private void ResetSightTurns()
         {
@@ -71,6 +73,8 @@ namespace Aaris.MapReview
             alternativeWaiters.Clear();
             Array.Clear(alternativeTurns, 0, alternativeTurns.Length);
             alternativeFrame = alternativesAvailable = 0;
+            lastAlternativeSample = 0;
+            alternativePeakMs = alternativeRemainingMs = 0f;
         }
 
         internal bool TryBeginSightSearch(int slot) =>
@@ -80,7 +84,32 @@ namespace Aaris.MapReview
             TryReserveSearch(slot, alternativeTurns, alternativeWaiters,
                 ref alternativeFrame, ref alternativesAvailable, true);
 
-        private static bool TryReserveSearch(int slot, SightTurn[] turns,
+        // A failed primary can fan out into six more LOS checks. One cheap
+        // outdoor search predicts little about a crowded stairwell. Use the
+        // local high-water mark, forgetting it after a quiet gap. The oldest
+        // waiter always gets a turn even if the last search was an outlier.
+        private int FitAlternativeSearches(int frame, int seats)
+        {
+            if (frame - lastAlternativeSample > 3) alternativePeakMs = 0f;
+            else alternativePeakMs *= .8f;
+            alternativeRemainingMs = seats > 1 && AarisMobileStreamingFrameGate.LateFrameBusy ? .6f : .9f;
+            while (seats > 1 && seats * alternativePeakMs > alternativeRemainingMs) seats--;
+            return seats;
+        }
+
+        internal void RecordAlternativeCost(float elapsedMs)
+        {
+            int frame = Time.frameCount + 1;
+            if (frame != alternativeFrame || elapsedMs < 0f) return;
+            lastAlternativeSample = frame;
+            alternativePeakMs = Math.Max(alternativePeakMs, Math.Min(1.2f, elapsedMs));
+            alternativeRemainingMs -= elapsedMs;
+            // Never take away an existing FIFO reservation. New requests join
+            // the tail when another search of this cost would exceed the slice.
+            if (alternativeRemainingMs < alternativePeakMs) alternativesAvailable = 0;
+        }
+
+        private bool TryReserveSearch(int slot, SightTurn[] turns,
             System.Collections.Generic.Queue<int> waiters, ref int frameStamp, ref int seats, bool alternative)
         {
             if ((uint)slot >= RivalCount) return true;
@@ -105,6 +134,7 @@ namespace Aaris.MapReview
                 // during a swipe or ejection, with primary sight untouched.
                 if (alternative && AarisMobileStreamingFrameGate.IsInteractionFrame)
                     seats = 1;
+                if (alternative) seats = FitAlternativeSearches(frame, seats);
                 while (seats > 0 && waiters.Count > 0)
                 {
                     int next = waiters.Dequeue();
@@ -382,9 +412,10 @@ namespace Aaris.MapReview
             const float rangeSquared = CompoundCrowdRadius * CompoundCrowdRadius;
             for (int i = 0; i < RivalCount; i++)
                 if (strategicKinds[i] == 2 && strategicUntil[i] > now &&
-                    rivalSpatialRegistered[i] && rivals[i] != null && rivals[i].IsAlive &&
+                    rivalSpatialRegistered[i] &&
                     HorizontalDistanceSquared(strategicWaypoints[i], destination) < rangeSquared &&
                     HorizontalDistanceSquared(rivalSpatialPositions[i], destination) >= rangeSquared &&
+                    rivals[i] != null && rivals[i].IsAlive &&
                     ++count >= CompoundCapacity) return false;
             return true;
         }
@@ -422,10 +453,10 @@ namespace Aaris.MapReview
                     {
                         if (++examined > 64) return stopAt;
                         if (rivalSpatialKeys[i] != key || !rivalSpatialRegistered[i]) continue;
+                        if (!(HorizontalDistanceSquared(rivalSpatialPositions[i], position) < square)) continue;
                         if (requirePlayerEncounter && (rivals[i] == null || !rivals[i].HasLivePlayerEncounter))
                             continue;
-                        if (HorizontalDistanceSquared(rivalSpatialPositions[i], position) < square &&
-                            ++found >= stopAt) return found;
+                        if (++found >= stopAt) return found;
                     }
                 }
             return found;

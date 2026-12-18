@@ -5415,6 +5415,10 @@ namespace Aaris.MapReview
                 bool valid = !canSee && owner.AllowRivalDuel && target != null && target != playerTarget &&
                     targetHealth != null && !targetHealth.IsDead &&
                     (target.position - selfPosition).sqrMagnitude < SightRange * SightRange;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                bool measureSearch = valid && AarisMobileStreamingFrameGate.PaceOptionalWork;
+                long searchStarted = measureSearch ? AarisMobileStreamingFrameGate.Timestamp() : 0L;
+#endif
                 // Cover may have moved since our turn was requested.
                 if (valid && !decided) canSee = HasSight();
                 if (valid && !canSee && owner.TryFindVisibleRivalAlternative(this, target,
@@ -5427,6 +5431,10 @@ namespace Aaris.MapReview
                     // Revalidate after adopting the real target capsule.
                     canSee = HasSight();
                 }
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (measureSearch)
+                    owner.RecordAlternativeCost(AarisMobileStreamingFrameGate.ElapsedMs(searchStarted));
+#endif
             }
             if (decided)
             {
@@ -5508,6 +5516,10 @@ namespace Aaris.MapReview
             float moveSpeed = (holdingCover && !seekingCover) || aimingHold ? 0f :
                 searching && !seekingCover ? (!inspecting && now >= reactionAt ? owner.RivalJogSpeed : 0f) :
                 TacticalAdvanceSpeed(distance, canSee, false, seekingCover);
+            if (searching && distance < 6f && !holdingCover && !healing && !breakingContact &&
+                !inspecting && !groundWindowVaultActive && carriedGun != null)
+                moveSpeed = ContactSearch.ApproachSpeed(moveSpeed, distance, approach == Approach.Push,
+                    approach == Approach.Cautious || approach == Approach.Patient);
             if (peeking && seekingCover)
                 moveSpeed = Mathf.Min(moveSpeed, Mathf.Sqrt(2f * owner.RivalBraking * coverHeading.magnitude));
             Vector3 steering = seekingCover || searching ? travelDirection :
@@ -5634,7 +5646,8 @@ namespace Aaris.MapReview
             else if (inspecting)
                 facing = searchLook;
             else if (searching && now >= reactionAt && distance > .2f)
-                facing = toward;
+                facing = holdingCover || healing ? toward :
+                    contactSearch.WatchExit(now, now - lastConfirmedSightAt, toward, distance, spatialSlot);
             else if (!canSee && !searching && displacement.sqrMagnitude > 0.000001f)
                 facing = displacement.normalized;
             if (facing.sqrMagnitude > .01f)
@@ -6462,6 +6475,17 @@ namespace Aaris.MapReview
             return AarisTacticalSoundQueue.Finite(candidate);
         }
 
+        // A sphere query includes floors above and below this one. A cover
+        // ray ends 1 m above a supported point. Support lies between -0.8
+        // and +0.6 m from the feet, plus 8 cm of clearance and at most
+        // 12 cm of slope lift. Round outward to tolerate contact error.
+        // Keep elevated attackers in the interval, including stair fights.
+        internal static bool CanBlockCoverRay(Bounds obstacle, float muzzleY, float feetY)
+        {
+            return obstacle.max.y >= Mathf.Min(muzzleY, feetY + .25f) - .01f &&
+                obstacle.min.y <= Mathf.Max(muzzleY, feetY + 1.85f) + .01f;
+        }
+
         private bool TryGroundedCoverPoint(Vector3 candidate, out Vector3 grounded)
         {
             grounded = candidate;
@@ -6515,15 +6539,17 @@ namespace Aaris.MapReview
             }
             if (count == 0 || owner == null) return;
             var options = owner.coverOptions;
+            Vector3 coverFrom = attackerPosition + Vector3.up * 1.25f;
             int optionCount = 0;
             for (int i = 0; i < count; i++)
             {
                 Collider obstacle = candidates[i];
                 if (obstacle == null || obstacle is TerrainCollider ||
-                    obstacle is CharacterController || AarisRivalHitReceiver.IsQueryReceiver(obstacle) ||
-                    obstacle.transform.IsChildOf(selfTransform)) continue;
+                    obstacle is CharacterController || AarisRivalHitReceiver.IsQueryReceiver(obstacle)) continue;
                 Bounds bounds = obstacle.bounds;
                 if (bounds.size.y < .9f || bounds.size.y > 18f) continue;
+                if (!CanBlockCoverRay(bounds, coverFrom.y, selfPosition.y) ||
+                    obstacle.transform.IsChildOf(selfTransform)) continue;
                 // Only the far side relative to the sampled shooter is valid.
                 if (!TryTacticalCoverPoint(bounds, attackerPosition, selfPosition, out Vector3 candidate))
                     continue;
@@ -6537,7 +6563,6 @@ namespace Aaris.MapReview
             // bound. Equal final costs keep the original overlap order.
             float best = float.PositiveInfinity;
             int bestIndex = int.MaxValue;
-            Vector3 coverFrom = attackerPosition + Vector3.up * 1.25f;
             while (optionCount > 0)
             {
                 var option = AarisOfflineBRDirector.CoverOption.Pop(options, --optionCount);
