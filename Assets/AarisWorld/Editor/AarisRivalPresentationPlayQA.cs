@@ -156,6 +156,7 @@ namespace Aaris.MapReview.Editor
             public int completedProductionPoseFrames, fullCyclePhaseBins;
             public float leftLegMetres, rightLegMetres;
             public float completedRunCycles, maximumTurnRate, reversalTravel, strafeTravel;
+            public float approachTravel, rangeAtFirstStrafe;
             public float minimumRunPitch = 90f, maximumRunPitch = -90f;
             public int forwardPitchSamples;
             public float stoppedStrideDrift, crouchedHeadHeight, crouchedCapsuleHeight, crouchedQueryHeight, crouchedNativeQueryError;
@@ -569,6 +570,21 @@ namespace Aaris.MapReview.Editor
                 }
                 Require(Get<Transform>(bot, "target") == player.transform, "REAL_PLAYER_SELECTION_REQUIRED");
                 Set(bot, "nextThink", float.MaxValue);
+                motionOrigin = actor.transform.position;
+                motionBegan = Time.time; phase = 20; return;
+            }
+            if (phase == 20)
+            {
+                // Slot zero is an aggressive rifleman. At 40 metres he must
+                // first close to the push band, then reposition sideways.
+                // Observe both behaviours with the same stationary target.
+                Require(elapsed < 6f && Get<bool>(bot, "canSee") &&
+                    Get<Transform>(bot, "target") == player.transform, "RIFLE_PUSH_MUST_KEEP_SIGHT_AND_CLOSE");
+                if (!Get<bool>(bot, "holdingEngagementRange")) return;
+                report.approachTravel = Vector3.Distance(motionOrigin, actor.transform.position);
+                report.rangeAtFirstStrafe = Vector3.Distance(player.transform.position, actor.transform.position);
+                Require(report.approachTravel > 6f && report.rangeAtFirstStrafe >= 28f &&
+                    report.rangeAtFirstStrafe < 33f, "RIFLE_PUSH_MUST_REACH_THE_HOLD_BAND");
                 motionOrigin = actor.transform.position; lastMotionPosition = motionOrigin;
                 previousSlowSupportDrop = Get<float>(bot, "rivalSlowSupportDrop");
                 leftWasPlanted = rightWasPlanted = false;

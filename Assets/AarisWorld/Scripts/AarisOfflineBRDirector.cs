@@ -5508,6 +5508,10 @@ namespace Aaris.MapReview
             float moveSpeed = (holdingCover && !seekingCover) || aimingHold ? 0f :
                 searching && !seekingCover ? (!inspecting && now >= reactionAt ? owner.RivalJogSpeed : 0f) :
                 TacticalAdvanceSpeed(distance, canSee, false, seekingCover);
+            if (searching && distance < 6f && !holdingCover && !healing && !breakingContact &&
+                !inspecting && !groundWindowVaultActive && carriedGun != null)
+                moveSpeed = ContactSearch.ApproachSpeed(moveSpeed, distance, approach == Approach.Push,
+                    approach == Approach.Cautious || approach == Approach.Patient);
             if (peeking && seekingCover)
                 moveSpeed = Mathf.Min(moveSpeed, Mathf.Sqrt(2f * owner.RivalBraking * coverHeading.magnitude));
             Vector3 steering = seekingCover || searching ? travelDirection :
@@ -5634,7 +5638,8 @@ namespace Aaris.MapReview
             else if (inspecting)
                 facing = searchLook;
             else if (searching && now >= reactionAt && distance > .2f)
-                facing = toward;
+                facing = holdingCover || healing ? toward :
+                    contactSearch.WatchExit(now, now - lastConfirmedSightAt, toward, distance, spatialSlot);
             else if (!canSee && !searching && displacement.sqrMagnitude > 0.000001f)
                 facing = displacement.normalized;
             if (facing.sqrMagnitude > .01f)

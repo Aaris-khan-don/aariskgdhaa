@@ -488,6 +488,11 @@ internal sealed class RivalPacingTests
         {
             var search = new ContactSearch();
             search.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), .1f);
+            Check(search.WatchExit(9.8f, .4f, forward, 5f, 3).x * hand > .25f,
+                "Ignored a recent lateral sighting at the corner");
+            Check(search.WatchExit(9.8f, 1.5f, forward, 5f, 3) == forward &&
+                search.WatchExit(9.8f, .4f, forward, 20f, 3) == forward,
+                "Predicted from stale or distant contact");
             Check(!search.AtContact(2.2f) && search.AtContact(2f), "early angle check");
             Check(search.Look(10, forward, -hand) == forward, "no arrival pause");
             Check(search.AtContact(2.3f) && !search.AtContact(3f), "lost the arrival margin");
@@ -504,6 +509,10 @@ internal sealed class RivalPacingTests
             search.Hear(forward * 9.2f, true, 10.7f);
             Check(search.CheckSide(10.75f, 0, false) == default, "repeated a blocked step");
             Check(search.Look(11.3f, forward * -1f, -hand).x * hand < 0, "sweep drifted with turn");
+            Check(search.CheckSide(11.36f, 0, false).x * hand < 0f, "No opposite peek at blocked doorway");
+            search.BlockStep();
+            Check(search.CheckSide(11.45f, 0, false) == default &&
+                search.CheckSide(15.85f, 0, false) == default, "Repeated a blocked second peek");
             search.Hear(forward * 9.8f, true, 11.8f);
             Check(search.Look(12f, forward, -hand) == forward, "ignored moving footsteps");
             Check(search.CheckSide(12.6f, 3, false).x * hand < 0, "new clue kept blocked side");
@@ -512,6 +521,26 @@ internal sealed class RivalPacingTests
             search.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), 2f);
             search.Look(15, forward, -hand);
             Check(search.Look(15.4f, forward, -hand).x * hand < 0, "stale movement tracked");
+
+            var stopped = new ContactSearch();
+            stopped.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), .1f);
+            stopped.Observe(default, forward * 8f, forward * 8f, .12f);
+            Check(stopped.WatchExit(16f, .1f, forward, 4f, 0).x * hand > 0f, "Blink reset approach");
+            stopped.Observe(default, forward * 8f, forward * 8f, .18f);
+            Check(stopped.WatchExit(16f, .1f, forward, 4f, 0) == forward, "Carried a stale running direction");
+            stopped.Observe(default, forward * 8f, new Vector3(-1.8f * hand, 0, 8), .05f);
+            Check(stopped.WatchExit(16f, .1f, forward, 4f, 0) == forward, "Warp became a flanking cue");
+            float priorSpeed = 0f;
+            for (int i = 0; i <= 50; i++)
+            {
+                float d = 2f + .1f * i;
+                float careful = ContactSearch.ApproachSpeed(4.2f, d, false, true);
+                float normal = ContactSearch.ApproachSpeed(4.2f, d, false, false);
+                float push = ContactSearch.ApproachSpeed(4.2f, d, true, false);
+                Check(careful > 1.4f && careful >= priorSpeed && careful <= normal && normal <= push &&
+                    push <= 4.2001f && (d < 6f || careful == 4.2f), "Search speed or range changed");
+                priorSpeed = careful;
+            }
 
             var stairs = new ContactSearch();
             stairs.Hear(forward * 3f, false, 15f);
@@ -525,6 +554,8 @@ internal sealed class RivalPacingTests
             var early = new ContactSearch();
             early.Hear(forward * 3f, false, 0f);
             early.Hear(forward * 3f + new Vector3(2f * hand, 0, 0), true, .4f);
+            Check(early.WatchExit(.45f, 2f, forward, 6f, 1).x * hand > 0f &&
+                early.WatchExit(2f, 2f, forward, 6f, 1) == forward, "Sound approach ignored age or travel");
             early.Look(.5f, forward, -hand);
             Check(early.CheckSide(.9f, 0, false).x * hand > 0, "Lost first sound at match time zero");
 

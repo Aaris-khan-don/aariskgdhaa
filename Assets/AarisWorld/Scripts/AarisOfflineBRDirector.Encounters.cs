@@ -161,8 +161,8 @@ namespace Aaris.MapReview
         private struct ContactSearch
         {
             private Vector3 bearing, origin, lastSound, soundTravel;
-            private float side, startedAt, heardAt, travelAt;
-            private bool blocked, heard;
+            private float side, startedAt, heardAt, travelAt, lateralHold;
+            private bool blocked, heard, checkingOtherSide, bothBlocked;
 
             internal void Observe(Vector3 feet, Vector3 current, Vector3 previous, float seconds)
             {
@@ -171,21 +171,28 @@ namespace Aaris.MapReview
                 soundTravel = default;
                 heardAt = 0f;
                 heard = false;
-                blocked = false;
+                blocked = checkingOtherSide = bothBlocked = false;
                 if (seconds <= 0f || seconds > .4f)
                 {
-                    side = 0f;
+                    side = lateralHold = 0f;
                     return;
                 }
                 // Guess the exit side from two actual sightings. Ignore
                 // sub-step jitter, vertical motion and discontinuities.
                 Vector3 travel = current - previous;
                 travel.y = 0f;
-                if (travel.sqrMagnitude > 16f) { side = 0f; return; }
+                float reach = .25f + seconds * 8.5f;
+                if (travel.sqrMagnitude > reach * reach) { side = lateralHold = 0f; return; }
                 Vector3 across = Vector3.Cross(Vector3.up, current - feet);
                 float lateral = Vector3.Dot(travel, across);
                 if (lateral * lateral > .04f * .04f * across.sqrMagnitude)
+                {
                     side = lateral > 0f ? 1f : -1f;
+                    lateralHold = .28f;
+                }
+                // A single small step between two sightings is noise. A
+                // sustained stop cancels the old prediction of an exit side.
+                else if ((lateralHold -= seconds) <= 0f) side = lateralHold = 0f;
             }
 
             private void RememberSound(Vector3 sound, float now)
@@ -227,6 +234,37 @@ namespace Aaris.MapReview
             internal bool AtContact(float distance) =>
                 distance <= 2f || (bearing.sqrMagnitude > .01f && distance <= 2.8f);
 
+            private float HeardSide(float now, Vector3 toward)
+            {
+                if (now - travelAt > 1.4f) return 0f;
+                float cross = Vector3.Dot(Vector3.Cross(Vector3.up, toward), soundTravel);
+                return cross * cross > .25f ? (cross > 0f ? 1f : -1f) : 0f;
+            }
+
+            // Look a little past the last observed corner on approach. The
+            // travel goal stays at the observation. This changes only facing,
+            // never permission to acquire, fire, or see through a wall.
+            internal Vector3 WatchExit(float now, float sinceSight, Vector3 toward, float distance, int slot)
+            {
+                if (distance >= 12f || distance <= 2f || bearing.sqrMagnitude > .01f) return toward;
+                float sign = sinceSight >= 0f && sinceSight <= 1.4f && lateralHold > 0f ? side : 0f;
+                if (sign == 0f) sign = HeardSide(now, toward);
+                if (sign == 0f) return toward;
+                float influence = Mathf.Clamp((12f - distance) * .15f, 0f, 1f) *
+                    Mathf.Clamp((distance - 2f) * .65f, 0f, 1f);
+                return toward + Vector3.Cross(Vector3.up, toward) *
+                    (sign * influence * (.32f + (slot & 3) * .06f));
+            }
+
+            // Ease into the last two metres before inspecting a doorway. A
+            // rusher still closes faster than a cautious or patient rival.
+            internal static float ApproachSpeed(float speed, float distance, bool push, bool careful)
+            {
+                float fraction = push ? .74f : careful ? .38f : .54f;
+                float blend = Mathf.Clamp((distance - 2f) / 4f, 0f, 1f);
+                return speed * (fraction + (1f - fraction) * blend);
+            }
+
             // Take one short step to see around the likely exit. Its direction
             // comes only from the last observations, never a hidden Transform.
             // The normal motor, collision slide and firing checks still apply.
@@ -234,11 +272,24 @@ namespace Aaris.MapReview
             {
                 float age = now - startedAt;
                 float delay = (cautious ? .42f : .22f) + (slot & 3) * .04f;
-                if (blocked || age < delay || age >= .88f) return Vector3.zero;
+                if (blocked)
+                {
+                    // Wait for the second look before trying the other edge.
+                    // A second collision ends footwork for this contact.
+                    float retry = 1.08f + delay * .5f;
+                    if (bothBlocked || age < retry || age >= retry + .38f) return Vector3.zero;
+                    checkingOtherSide = true;
+                    return Vector3.Cross(Vector3.up, bearing) * (-side * (cautious ? .70f : .95f));
+                }
+                if (age < delay || age >= .88f) return Vector3.zero;
                 return Vector3.Cross(Vector3.up, bearing) * (side * (cautious ? .75f : 1.05f));
             }
 
-            internal void BlockStep() => blocked = true;
+            internal void BlockStep()
+            {
+                blocked = true;
+                if (checkingOtherSide) bothBlocked = true;
+            }
 
             internal Vector3 Look(float now, Vector3 toward, float preferredSide)
             {
@@ -248,9 +299,8 @@ namespace Aaris.MapReview
                     startedAt = now;
                     if (side == 0f)
                     {
-                        float cross = Vector3.Dot(Vector3.Cross(Vector3.up, bearing), soundTravel);
-                        side = now - travelAt <= 1.4f && cross * cross > .25f
-                            ? (cross > 0f ? 1f : -1f) : preferredSide;
+                        side = HeardSide(now, bearing);
+                        if (side == 0f) side = preferredSide;
                     }
                 }
                 // Inspect the likely exit, then check the opposite side.
