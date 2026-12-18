@@ -1,3 +1,9 @@
+## 2026-12-18 — Android setup passed and native build #182 started
+
+[PR #319](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/319) merged as 4f2aa8d67e8d092f88688c6e125c7438ee695a7d with all seven checks passing. Run #180 stopped at APK_CODESPACE_BUILD_UTILITY_MISSING before starting Unity. The owner requested prerequisite setup and verification before restarting. [Setup #181](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/50288797006) installed Xvfb, xvfb-run, xauth and SDK 33, verified software OpenGL, active Unity license, JDK 17, NDK r27c, SDK 33/35, Build Tools 36 and the isolated test signer. The Android target is now API 35 and the minimum is still 26. Resource packing is checked before publication.
+
+[Run #182](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/50289000797) from #321 is the requested fresh build. The selected checkout was clean. The actual Unity batch process, APK build method, Android target, nonempty editor log, both source revisions, all 2,020 LFS payloads and matching setup certificate were verified. Leave it running. The owner requested stopping at confirmed startup. Build outcome, package tests, release and physical phone installation are still pending.
+
 ## 2026-12-18 — New host rebuild requested for Aaris Test 0.3.6
 
 The handset also rejected the separate compatibility variant. The reported size is consistent with the published APK. No device-side hash or detailed Package Manager failure code is available. Both releases previously passed emulator installation checks. The handset issue remains open.
