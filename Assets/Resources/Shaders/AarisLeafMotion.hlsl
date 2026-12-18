@@ -147,14 +147,29 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
     float t = min(age, terminal.w);
     float3 center = age >= terminal.w ? contact.xyz :
         AarisLeafPosition(origin.xyz, initial.xyz, terminal.xyz, initial.w, motion, _LeafHeading[slot].xyz, t) + carry.xyz;
+    // An overhead release or a retreating camera can shrink a card
+    // below the source grid's horizontal visibility estimate. Fade it
+    // by its projected long edge, shared by colour and depth. Keep the
+    // real card size for contact, and skip the tumble once unresolved.
+    float3 cameraDelta = GetCameraPositionWS() - center;
+    float distanceSq = dot(cameraDelta, cameraDelta);
+    float pixelsAtOneMetre = 0.5 * _ScaledScreenParams.y * abs(UNITY_MATRIX_P._m11) * ground.w;
+    float projectionSq = pixelsAtOneMetre * pixelsAtOneMetre;
+    float footprintSq = projectionSq / max(lerp(distanceSq, 1.0, unity_OrthoParams.w), 0.01);
+    float resolved = smoothstep(2.0 * 2.0, 4.0 * 4.0, footprintSq);
+    UNITY_BRANCH if (resolved <= 0.0)
+    {
+        output.positionCS = float4(2.0, 2.0, 0.0, 1.0);
+        return output;
+    }
+
     float4 launch = _LeafLaunch[slot];
     float flattenedAt = max(terminal.w, origin.w + 0.23);
     float settle = saturate(launch.w) * smoothstep(origin.w, flattenedAt, age);
     float3 right, up, normal;
     AarisLeafFrame(launch.xyz, ground.xyz, initial.xyz - terminal.xyz,
         initial.w, motion, t, settle, right, up, normal);
-    float3 cameraDelta = GetCameraPositionWS() - center;
-    float nearFade = smoothstep(0.64, 3.06, dot(cameraDelta, cameraDelta));
+    float nearFade = smoothstep(0.64, 3.06, distanceSq);
     float endFade = smoothstep(0.0, 0.74, contact.w - age);
     float2 local = input.positionOS.xy * (ground.w * nearFade * lerp(0.3, 1.0, endFade));
     local.x *= motion.w;
@@ -176,7 +191,7 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
     output.uv = _LeafUV[slot].xy + input.uv * _LeafUV[slot].zw;
     // An object-space mask remains stable when the camera turns. The same
     // cutout and coverage are evaluated by the color and depth passes.
-    output.fade = (half)(smoothstep(0.0, 0.08, age) * endFade * nearFade);
+    output.fade = (half)(smoothstep(0.0, 0.08, age) * endFade * nearFade * resolved);
 #if !defined(AARIS_LEAF_DEPTH_PASS)
     output.normalWS = (half3)normal;
     output.fogAndTone = half2(ComputeFogFactor(output.positionCS.z), 0.94 + motion.x * 0.10);
@@ -224,7 +239,7 @@ half4 AarisLeafFragment(AarisLeafVaryings input,
     half wrapped = saturate(dot(normal, mainLight.direction) * 0.5h + 0.5h);
     half transmission = saturate(dot(-normal, mainLight.direction)) * 0.12h;
     // Detached leaves stay in the canopy palette with warmer, aging tips.
-    half3 albedo = texel.rgb * _Color.rgb * input.fogAndTone.y * half3(0.86h, 1.02h, 1.12h);
+    half3 albedo = texel.rgb * _Color.rgb * input.fogAndTone.y * half3(0.79h, 1.04h, 1.17h);
     half3 ambient = max(SampleSH(normal), 0.0h);
     half3 color = albedo * (ambient + mainLight.color * visibility * (wrapped + transmission));
     color = MixFog(color, input.fogAndTone.x);

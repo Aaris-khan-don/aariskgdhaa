@@ -67,7 +67,7 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
                 #if defined(EFFECT_SUBSURFACE) || defined(EFFECT_BILLBOARD)
                     #define _ENVIRONMENTREFLECTIONS_OFF 1
                 #endif
-                #if defined(EFFECT_BILLBOARD)
+                #if defined(EFFECT_BILLBOARD) || (defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BUMP))
                     #define _SPECULARHIGHLIGHTS_OFF 1
                 #endif
             #endif

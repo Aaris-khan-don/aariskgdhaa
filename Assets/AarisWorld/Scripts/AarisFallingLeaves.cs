@@ -362,7 +362,7 @@ namespace Aaris.MapReview
             int count = 0;
             for (int i = 0; i < found; i++)
             {
-                AarisLeafSourceIndex.Source source = candidates[i];
+                ref readonly AarisLeafSourceIndex.Source source = ref candidates[i];
                 if (!InRange(in source, eye)) continue;
                 Vector3 offset = source.position - eye;
                 // The grid ranks tree roots. Check the actual branch as well.
@@ -566,7 +566,7 @@ namespace Aaris.MapReview
             int budget = Mathf.Min(4, remaining);
             for (int i = 0; i < found && budget > 0; i++)
             {
-                AarisLeafSourceIndex.Source source = candidates[i];
+                ref readonly AarisLeafSourceIndex.Source source = ref candidates[i];
                 int h = History(source.treeId, now);
                 ref TreeHistory history = ref histories[h];
                 if (history.sampledIn == scan) continue;
@@ -657,21 +657,22 @@ namespace Aaris.MapReview
         {
             double now = AarisFoliageReactions.Now;
             BeginFrame();
-            if (!CameraReady(now) || blastCount >= AarisFoliageReactions.Capacity ||
-                (view.transform.position - position).sqrMagnitude >
+            if (!CameraReady(now) || blastCount >= AarisFoliageReactions.Capacity) return;
+            Vector3 eye = view.transform.position;
+            if ((eye - position).sqrMagnitude >
                     (VisibleDistance + radius) * (VisibleDistance + radius)) return;
             blastCount++;
             int found = sources.Query(position, radius, candidates);
             float total = 0f;
             for (int i = 0; i < found; i++)
             {
-                AarisLeafSourceIndex.Source source = candidates[i];
+                ref readonly AarisLeafSourceIndex.Source source = ref candidates[i];
                 // The spatial index is an XZ broad phase. Exposure must use
                 // the same sphere as the actual shared tree-shock response.
                 Vector3 delta = source.root - position;
                 float proximity = Mathf.Clamp01(1f - delta.magnitude / radius);
                 int h = History(source.treeId, now);
-                weights[i] = Relevant(in source) && !AnchorBusy(source.id) && histories[h].reserve >= 1f
+                weights[i] = InRange(in source, eye) && !AnchorBusy(source.id) && histories[h].reserve >= 1f
                     ? proximity * proximity * histories[h].reserve : 0f;
                 total += weights[i];
             }
@@ -736,8 +737,9 @@ namespace Aaris.MapReview
         {
             double now = AarisFoliageReactions.Now;
             BeginFrame();
-            if (now < bulletAfter || queryCount >= MaximumQueriesPerFrame || !CameraReady(now) ||
-                (view.transform.position - hitPoint).sqrMagnitude > VisibleDistance * VisibleDistance) return false;
+            if (now < bulletAfter || queryCount >= MaximumQueriesPerFrame || !CameraReady(now)) return false;
+            Vector3 eye = view.transform.position;
+            if ((eye - hitPoint).sqrMagnitude > VisibleDistance * VisibleDistance) return false;
             bool terrainTree = collider is TerrainCollider;
             if (terrainTree)
             {
@@ -752,8 +754,8 @@ namespace Aaris.MapReview
             float best = float.PositiveInfinity;
             for (int i = 0; i < count; i++)
             {
-                AarisLeafSourceIndex.Source source = candidates[i];
-                if (!Relevant(in source) || AnchorBusy(source.id)) continue;
+                ref readonly AarisLeafSourceIndex.Source source = ref candidates[i];
+                if (!InRange(in source, eye) || AnchorBusy(source.id)) continue;
                 Vector3 trunk = hitPoint - source.root;
                 float trunkDistance = trunk.x * trunk.x + trunk.z * trunk.z;
                 float trunkRadius = Mathf.Clamp(source.height * 0.045f, 0.3f, 1.1f);
@@ -765,7 +767,7 @@ namespace Aaris.MapReview
                 best = distance; nearest = i;
             }
             if (nearest < 0) return false;
-            return ReserveBullet(nearest, count, hitPoint, direction, best <= 9f, now);
+            return ReserveBullet(nearest, count, hitPoint, direction, eye, best <= 9f, now);
         }
 
         // A physical trunk hit has its own path above. Baked canopy hinges can
@@ -785,14 +787,16 @@ namespace Aaris.MapReview
             double now = AarisFoliageReactions.Now;
             BeginFrame();
             if (now < bulletAfter || now < bulletScanAfter || queryCount >= MaximumQueriesPerFrame ||
-                !CameraReady(now) || (view.transform.position - start).sqrMagnitude > 36f) return false;
+                !CameraReady(now)) return false;
+            Vector3 eye = view.transform.position;
+            if ((eye - start).sqrMagnitude > 36f) return false;
             Vector3 ray = end - start;
             float length = ray.magnitude;
             if (!AarisLeafMotion.Finite(length) || length < 1f) return false;
             Vector3 direction = ray / length;
             float span = Mathf.Min(length - 0.10f, VisibleDistance);
             bulletScanAfter = now + 0.10d;
-            return QueryCanopyRay(start, direction, span, now, Cause.Bullet);
+            return QueryCanopyRay(start, direction, span, eye, now, Cause.Bullet);
         }
 
         // Rival gunfire already ends at its first confirmed hit. Queue at most one
@@ -823,10 +827,14 @@ namespace Aaris.MapReview
                 else if (slots[i].cause == Cause.RivalBullet) return;
             }
             // One two-leaf response at a time and room for two subsequent player bursts.
-            if (free >= 10) QueryCanopyRay(rivalStart, rivalDirection, rivalSpan, now, Cause.RivalBullet);
+            if (free >= 10) QueryCanopyRay(rivalStart, rivalDirection, rivalSpan,
+                view.transform.position, now, Cause.RivalBullet);
         }
 
-        private bool QueryCanopyRay(Vector3 start, Vector3 direction, float span, double now, Cause cause)
+        // A query and all follow-up selections are synchronous. Read the
+        // native camera transform once per shot, even in a dense 64-anchor cell.
+        private bool QueryCanopyRay(Vector3 start, Vector3 direction, float span,
+            Vector3 eye, double now, Cause cause)
         {
             float half = span * 0.5f;
             queryCount++;
@@ -835,8 +843,8 @@ namespace Aaris.MapReview
             float distance = span;
             for (int i = 0; i < found; i++)
             {
-                AarisLeafSourceIndex.Source source = candidates[i];
-                if (!Relevant(in source) || AnchorBusy(source.id)) continue;
+                ref readonly AarisLeafSourceIndex.Source source = ref candidates[i];
+                if (!InRange(in source, eye) || AnchorBusy(source.id)) continue;
                 Vector3 delta = source.position - start;
                 float along = Vector3.Dot(delta, direction);
                 if (along < 0.5f || along >= distance) continue;
@@ -846,11 +854,11 @@ namespace Aaris.MapReview
                 distance = along;
             }
             return nearest >= 0 && ReserveBullet(nearest, found,
-                start + direction * distance, direction, true, now, cause);
+                start + direction * distance, direction, eye, true, now, cause);
         }
 
         private bool ReserveBullet(int first, int found, Vector3 hitPoint,
-            Vector3 direction, bool canopy, double now, Cause cause = Cause.Bullet)
+            Vector3 direction, Vector3 eye, bool canopy, double now, Cause cause = Cause.Bullet)
         {
             AarisLeafSourceIndex.Source selected = candidates[first];
             uint seed = Hash((uint)selected.id, ++sequence, 0x3c87ea57u);
@@ -870,9 +878,9 @@ namespace Aaris.MapReview
                     float nearestDistance = float.PositiveInfinity;
                     for (int j = 0; j < found; j++)
                     {
-                        AarisLeafSourceIndex.Source candidate = candidates[j];
+                        ref readonly AarisLeafSourceIndex.Source candidate = ref candidates[j];
                         if (candidate.treeId != selected.treeId || AnchorBusy(candidate.id) ||
-                            !Relevant(in candidate)) continue;
+                            !InRange(in candidate, eye)) continue;
                         float distance = (candidate.position - hitPoint).sqrMagnitude;
                         if (distance < nearestDistance && distance <= 25f)
                         { nearestDistance = distance; next = j; }
@@ -999,7 +1007,12 @@ namespace Aaris.MapReview
                 // are native terrain work, invisible to the physics counter.
                 // Match release throughput and reuse the existing fair retry
                 // at the last certified point, including on a rejected patch.
-                if (landingPlansThisFrame >= MaximumPlansPerFrame)
+                // A second landing can cost another 18 terrain samples. On
+                // a busy mobile frame leave it at its last certified position
+                // and give it first access on the next update.
+                if (landingPlansThisFrame >= MaximumPlansPerFrame ||
+                    (landingPlansThisFrame > 0 && AarisMobileStreamingFrameGate.PaceOptionalWork &&
+                        (AarisMobileStreamingFrameGate.CameraTurning || AarisMobileStreamingFrameGate.LateFrameBusy)))
                 {
                     exhaustedPhysicsBudget = true;
                     return false;

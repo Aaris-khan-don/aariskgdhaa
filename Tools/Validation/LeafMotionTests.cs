@@ -145,6 +145,16 @@ internal static class LeafMotionTests
         Near(new Vector3(live.x, live.y, live.z), new Vector3(0.3f, 0, 2f), 0f, "integrated carry reaches shader");
         Near(live.w, 5, 0, "local leaf age reaches shader");
         before = material.uploads;
+        flight.contactTime = 5.2f;
+        flight.contactPosition = new Vector3(8f, .025f, 3f);
+        flight.lifetime = 8.2f;
+        flight.settleDrop = .022f;
+        Assert(buffer.Set(31, in flight, 5) && buffer.Upload(material), "landing changes pose");
+        Assert(material.uploads == before + 5, "landing reuses the four static flight arrays");
+        Near(material.arrays[Shader.PropertyToID("_LeafTerminal")][31].w, 5.2f, 0, "contact time");
+        Near(material.arrays[Shader.PropertyToID("_LeafContact")][31].x, 8f, 0, "contact position");
+        Near(material.arrays[Shader.PropertyToID("_LeafLaunch")][31].w, 1.022f, .00001f, "landing gap");
+        before = material.uploads;
         buffer.Clear(31);
         Assert(buffer.Upload(material) && material.uploads == before + 2, "retire only lifetime and carry");
         Near(material.arrays[Shader.PropertyToID("_LeafCarry")][31].w, 0, 0, "clear resets age");
@@ -153,7 +163,9 @@ internal static class LeafMotionTests
         buffer.Clear(30);
         Assert(!buffer.Upload(material), "repeated clear and cancelled reservation cost no upload");
         flight.origin.x = 6f;
+        flight.uvRect.x = .5f;
         Assert(buffer.Set(31, in flight, 0) && buffer.Upload(material), "slot reusable");
+        Near(material.arrays[Shader.PropertyToID("_LeafUV")][31].x, .5f, 0, "reuse updates the atlas tile");
         Near(material.arrays[Shader.PropertyToID("_LeafOrigin")][31].x, 6, 0, "new style replaces inactive data");
         Near(material.arrays[Shader.PropertyToID("_LeafContact")][31].w, flight.lifetime, 0, "reuse restores lifetime");
         before = material.uploads;
