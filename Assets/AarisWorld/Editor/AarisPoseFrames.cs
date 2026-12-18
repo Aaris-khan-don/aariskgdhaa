@@ -797,7 +797,8 @@ if(SessionState.GetBool("pose.batch",false)){
 SessionState.EraseBool("pose.batch");
 SessionState.EraseBool("pose.diag");
 SessionState.EraseBool(ContactKey);
-int code=(reason=="SUCCESS_CONTACT_REVIEW"||reason=="SUCCESS_18_REAL_FRAMES"||
+SessionState.EraseBool(TerrainKey);
+int code=(reason=="SUCCESS_TERRAIN_POSES"||reason=="SUCCESS_CONTACT_REVIEW"||reason=="SUCCESS_18_REAL_FRAMES"||
  reason=="SUCCESS_PRONE_DIAGNOSTIC"||
  reason=="SUCCESS_PRONE_GEOMETRY_ONLY"||
  reason=="SUCCESS_STANCE_JUMP_MOTOR"||
@@ -898,6 +899,10 @@ cap.enabled=false;pos.y=t.SampleHeight(pos)+o.y+3f;d.transform.position=pos;cap.
 Log("EDITOR_ONLY_FAST_FORWARD_TO_TOUCHDOWN");
 }break;}}
 if(d.HasLanded&&b!=null){
+ if(SessionState.GetBool(TerrainKey,false)){
+  try{ReviewSlope(p,b);}catch(Exception ex){Finish("TERRAIN_ERROR_"+ex.Message);}
+  return;
+ }
  if(SessionState.GetBool(ContactKey,false)){
   try{BeginContactReview(p,b);}catch(Exception ex){EndContactReview(p,ex.Message);}
  }else Stage(0,p,b);
