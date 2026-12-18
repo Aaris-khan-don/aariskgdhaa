@@ -48,6 +48,8 @@ namespace Aaris.MapReview
             internal bool externallyOwned;
             internal bool loadedByThisStreamer;
             internal float readyTailSeconds;
+            internal float retryAt;
+            internal float retryDelay;
 #if UNITY_ANDROID && !UNITY_EDITOR
             internal bool prefetchedForTravel;
             internal float travelKeepUntil;
@@ -391,7 +393,7 @@ namespace Aaris.MapReview
                         bool keepWarm = distance <= warmRetentionSquared ||
                             !steadyView || CameraWarmMayBeVisible(cell, viewPosition, viewDirection, viewSlope);
                         if (keepWarm) cameraWarmKeepUntil = now + CameraWarmHoldSeconds;
-                        else cameraWarmCanYield = now >= cameraWarmKeepUntil;
+                        else cameraWarmCanYield = now >= cameraWarmKeepUntil && now >= states[i].retryAt;
                     }
                 }
                 if (states[i].prefetchedForTravel)
@@ -405,7 +407,7 @@ namespace Aaris.MapReview
                                 cell.center.x, cell.center.y, cell.halfExtents.x,
                                 cell.halfExtents.y, loadMargin)))
                             states[i].travelKeepUntil = now + TravelWarmHoldSeconds;
-                        else if (now >= states[i].travelKeepUntil &&
+                        else if (now >= states[i].travelKeepUntil && now >= states[i].retryAt &&
                                  (distance > farthestStaleTravel ||
                                   (distance == farthestStaleTravel && i < staleTravelCell)))
                         {
@@ -415,7 +417,7 @@ namespace Aaris.MapReview
                     }
                 }
 #endif
-                if (distance > exitSquared &&
+                if (distance > exitSquared && now >= states[i].retryAt &&
                     (distance > farthestUnload ||
                      (distance == farthestUnload && i < unloadCell)))
                 { unloadCell = i; farthestUnload = distance; }
@@ -465,7 +467,7 @@ namespace Aaris.MapReview
             {
                 int i = nearby >= 0 ? spatialIndex.CandidateAt(ordinal) : ordinal;
                 if (!states[i].valid || states[i].externallyOwned ||
-                    states[i].loadedByThisStreamer) continue;
+                    states[i].loadedByThisStreamer || now < states[i].retryAt) continue;
                 Chunk cell = chunks[i];
                 float distance = AarisChunkStreamingPolicy.OutsideDistanceSquared(
                     current.x, current.z, cell.center.x, cell.center.y,
@@ -733,6 +735,7 @@ namespace Aaris.MapReview
 
         private void ForgetResident(int index)
         {
+            states[index].retryAt = states[index].retryDelay = 0f;
 #if UNITY_6000_0_OR_NEWER
             states[index].stage = null;
             states[index].readinessStartedAt = 0f;
@@ -813,10 +816,17 @@ namespace Aaris.MapReview
 #endif
                 if (operation == null)
                 {
-                    Debug.LogWarning("AARIS_CHUNK_OPERATION_UNAVAILABLE: " + path);
-                    states[index].valid = false;
+                    // Unity may temporarily decline a request for a valid built
+                    // scene. Keep ownership on unload and let other districts
+                    // spend the next poll. Re-evaluate relevance before retrying.
+                    ref State state = ref states[index];
+                    if (state.retryDelay == 0f)
+                        Debug.LogWarning("AARIS_CHUNK_OPERATION_UNAVAILABLE: " + path);
+                    state.retryDelay = state.retryDelay == 0f ? .5f : Mathf.Min(8f, state.retryDelay * 2f);
+                    state.retryAt = Time.unscaledTime + state.retryDelay;
                     return;
                 }
+                states[index].retryAt = states[index].retryDelay = 0f;
                 operation.priority = -1;
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // Both directions can finish in a later frame. The gate

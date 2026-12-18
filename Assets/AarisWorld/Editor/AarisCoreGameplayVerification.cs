@@ -1005,14 +1005,26 @@ namespace Aaris.MapReview.Editor
                 var popupIndex = feedbackType.GetField("numberIndex", Private);
                 var popupOrigins = (Vector2[])feedbackType.GetField("numberOrigin", Private).GetValue(feedback);
                 int beforePopup = (int)popupIndex.GetValue(feedback);
+                int activeBefore = (int)ReadPrivate(feedback, "activeNumberCount");
+                bool detailed = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR")) &&
+                    Environment.GetEnvironmentVariable("AARIS_COMPACT_HUD_QA") != "1";
+                var style = feedbackType.Assembly.GetType("Aaris.MapReview.AarisMobileHudStyle", true);
+                Check((bool)style.GetField("DetailedHud", BindingFlags.Static | BindingFlags.NonPublic)
+                    .GetValue(null) == detailed && feedback.isActiveAndEnabled,
+                    "Combat feedback is active in the requested HUD mode");
                 Quaternion savedPlayerRotation = player.transform.rotation;
                 player.transform.rotation = Quaternion.Euler(0f, 95f, 0f) * savedPlayerRotation;
                 Vector3 visibleHit = player.AimCamera.ViewportToWorldPoint(new Vector3(.5f, .5f, 16f));
                 AarisCombatFeedbackHUD.NotifyOutgoingDamage(player.gameObject, 11f, false, visibleHit);
                 player.transform.rotation = savedPlayerRotation;
-                Check((int)popupIndex.GetValue(feedback) == beforePopup + 1 &&
-                    feedbackRoot.rect.Contains(popupOrigins[beforePopup % popupOrigins.Length]),
-                    "Visible damage popup stays on the HUD when the player turns");
+                if (detailed)
+                    Check((int)popupIndex.GetValue(feedback) == (beforePopup + 1) % popupOrigins.Length &&
+                        feedbackRoot.rect.Contains(popupOrigins[beforePopup]),
+                        "Visible damage popup stays on the HUD when the player turns");
+                else
+                    Check((int)popupIndex.GetValue(feedback) == beforePopup &&
+                        (int)ReadPrivate(feedback, "activeNumberCount") == activeBefore,
+                        "Compact HUD leaves pooled damage numbers idle when the player turns");
 
                 VerifyCameraClearsTheRenderedPath();
                 Note("PLAY_SMOKE_COMPLETE");

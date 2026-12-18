@@ -75,6 +75,7 @@ namespace UnityEngine.SceneManagement
         public static AsyncOperation pending;
         public static string pendingPath;
         public static bool pendingLoad;
+        public static bool refuseNext;
         public static int loadCount, unloadCount;
         public static Scene GetSceneByPath(string path)
         {
@@ -85,6 +86,7 @@ namespace UnityEngine.SceneManagement
         {
             if (pending != null) throw new InvalidOperationException("concurrent operation");
             loadCount++;
+            if (refuseNext) { refuseNext = false; return null; }
             pendingPath = path;
             pendingLoad = true;
             return pending = new AsyncOperation();
@@ -93,6 +95,7 @@ namespace UnityEngine.SceneManagement
         {
             if (pending != null) throw new InvalidOperationException("concurrent operation");
             unloadCount++;
+            if (refuseNext) { refuseNext = false; return null; }
             pendingPath = path;
             pendingLoad = false;
             return pending = new AsyncOperation();
@@ -107,6 +110,7 @@ namespace UnityEngine.SceneManagement
         public static void Reset()
         {
             loaded.Clear(); pending = null; loadCount = unloadCount = 0;
+            refuseNext = false;
         }
     }
 }
@@ -227,6 +231,54 @@ internal static class AdditiveChunkStreamingTests
         Time.unscaledTime = time;
         player.position = new Vector3 { x = x, z = 0 };
         Invoke(manager, "Update");
+    }
+
+    private static void CheckUnavailableScene()
+    {
+        ResetScene();
+        var target = new Transform();
+        var manager = Make(target);
+        int warnings = Debug.warnings.Count;
+        SceneManager.refuseNext = true;
+        Frame(manager, target, 1f, 0f);
+        Frame(manager, target, 1.3f, 0f);
+        Check(SceneManager.loadCount == 1 && SceneManager.pending == null &&
+            ResidentCount(manager) == 0, "null load waits and does not reserve a resident");
+        SceneManager.refuseNext = true;
+        Frame(manager, target, 1.6f, 0f);
+        Frame(manager, target, 2.2f, 0f);
+        Check(SceneManager.loadCount == 2 && Debug.warnings.Count == warnings + 1,
+            "repeated load refusals back off without spamming the log");
+        Frame(manager, target, 2.7f, 0f);
+        Check(SceneManager.pending != null && SceneManager.pendingLoad,
+            "valid scene recovers after the refusal clears");
+        SceneManager.Finish();
+        Frame(manager, target, 2.8f, 0f);
+        SceneManager.refuseNext = true;
+        Frame(manager, target, 3.5f, 500f);
+        Frame(manager, target, 3.8f, 500f);
+        Check(SceneManager.unloadCount == 1 && ResidentCount(manager) == 1 &&
+            SceneManager.loaded[Path], "a refused unload must not lose ownership");
+        Frame(manager, target, 4.1f, 0f);
+        Check(SceneManager.unloadCount == 1, "returning to the district cancels stale retirement");
+        Frame(manager, target, 4.6f, 500f);
+        Check(SceneManager.unloadCount == 2 && SceneManager.pending != null,
+            "owned scene can retire on a later departure");
+        SceneManager.Finish();
+        Frame(manager, target, 4.7f, 500f);
+        Check(ResidentCount(manager) == 0, "no resident leak after unload retry");
+
+        ResetScene();
+        const string other = "Assets/CellOther.unity";
+        manager = MakeMultiple(target,
+            new AarisAdditiveChunkStreamer.Chunk { scenePath = Path, halfExtents = new Vector2(10f, 10f) },
+            new AarisAdditiveChunkStreamer.Chunk { scenePath = other, halfExtents = new Vector2(10f, 10f) });
+        SceneManager.refuseNext = true;
+        Frame(manager, target, 1f, 0f);
+        Frame(manager, target, 1.3f, 0f);
+        Check(SceneManager.pending != null && SceneManager.pendingPath == other,
+            "one unavailable scene does not starve the adjacent district");
+        ResetScene();
     }
 
     private static void CheckCameraPrefetch()
@@ -574,6 +626,7 @@ internal static class AdditiveChunkStreamingTests
 
     public static int Main()
     {
+        CheckUnavailableScene();
         CheckCameraPrefetch();
         CheckDrivingPrefetch();
 #if UNITY_ANDROID && !UNITY_EDITOR
