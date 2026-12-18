@@ -1,3 +1,11 @@
+## 2026-12-18 — Mobile forest visibility and wind
+
+[PR #322](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/322) merged into main as 410f3dd8b4a71f577891e659cb4c5a18041e940a from 6b50311eb768c007108c466417c1588bff6633f4. The existing checkout fast-forwarded from 4f2aa8d67e8d092f88688c6e125c7438ee695a7d. All 23 changed file hashes matched the tested source and the checkout stayed clean.
+
+Independent flutter fades at 9–32 m while the canopy keeps swaying. The six leaf atlases use trilinear filtering. Conifer and Cypress use individually tuned coverage. Distant 3D leaves use vertex normals. The ambient fall radius accounts for resolution and field of view. New work yields to busy frames within the original deadline. Clearing a visible card no longer resends all its style arrays.
+
+Unity 6000.3.26f1 passed 216 native shader compilation cases across OpenGL Core, GLES3 and Vulkan, six falling leaf shader cases and the native contact suite. Fixed-view captures use the real terrain, software GL and the Android quality approximation at 960 × 540 with 0.8 render scale. At 25 m, seven consecutive frames contained 393 transient luminance reversals above 25 levels compared with 1,157 on the base revision. Recheck frame pacing, GPU time and visual quality on a physical phone when available. This task did not build an APK.
+
 ## 2026-12-18 — Android setup passed and native build #182 started
 
 [PR #319](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/319) merged as 4f2aa8d67e8d092f88688c6e125c7438ee695a7d with all seven checks passing. Run #180 stopped at APK_CODESPACE_BUILD_UTILITY_MISSING before starting Unity. The owner requested prerequisite setup and verification before restarting. [Setup #181](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/50288797006) installed Xvfb, xvfb-run, xauth and SDK 33, verified software OpenGL, active Unity license, JDK 17, NDK r27c, SDK 33/35, Build Tools 36 and the isolated test signer. The Android target is now API 35 and the minimum is still 26. Resource packing is checked before publication.
