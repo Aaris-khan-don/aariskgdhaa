@@ -1,0 +1,116 @@
+name: Aaris 0.3.6 compatibility APK verification and release
+# Delivery branch only. Consume a pre-signed candidate and never export a private key.
+on:
+  push:
+    branches: [release/aaris-036-android-compat]
+    paths:
+      - '.github/workflows/aaris-android-compat-release.yml'
+      - 'Tools/Codespaces/android_apk_install_smoke.sh'
+permissions:
+  contents: read
+concurrency:
+  group: aaris-codespace-control
+  cancel-in-progress: false
+jobs:
+  test-publish:
+    if: >-
+      github.repository_id == '1476186335' && github.actor_id == '362433507' &&
+      github.ref == 'refs/heads/release/aaris-036-android-compat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      issues: read
+    env:
+      SOURCE: '7567f071b0f5e5813eb65af61576820dd5a255d3'
+      APK: 'Aaris-0.3.6-Compat.apk'
+      EXPECTED: '4bd4ac7fe5ebce7062a8593e78af293309b6bba4e58f8b43a8db04d8d8925536'
+      CERT: '33dfa0d465f9445d50c27ca7f4627eef3fc3115a025cf39fcdf6e9af086e7aca'
+      ORIGINAL: '00ae5fcd8dc61760630a6d9d6b1c5b6c313bd9cd348b0da4a2acf547f2a2582e'
+      APP: 'com.aaris.fix.k33dfa0d465f9445d'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Confirm the original build request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash -n Tools/Codespaces/android_apk_install_smoke.sh
+          gh api "repos/$GITHUB_REPOSITORY/issues/317" --jq 'select(.user.id == 362433507 and .title == "AARIS APK TEST BUILD") | .body' > "$RUNNER_TEMP/selector"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/apk-test-50259019964-2" |
+            jq -e --arg sha "$SOURCE" --arg hash "sha256:$ORIGINAL" '
+              .target_commitish == $sha and .draft == false and
+              any(.assets[]; .name == "AarisGame.apk" and .digest == $hash and .state == "uploaded")
+            ' >/dev/null
+      - name: Copy only the signed APK from the selected build host
+        timeout-minutes: 16
+        env:
+          GH_TOKEN: ${{ secrets.CODESPACE_PAT }}
+          BROKER_URL: ${{ vars.AARIS_BROKER_URL }}
+        run: |
+          set -euo pipefail
+          umask 077
+          PYTHONPATH=Tools/Codespaces python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from power_control import APIError, GitHub, Refusal, SELECTOR_RE, digest, resolve
+          text = (Path(os.environ["RUNNER_TEMP"]) / "selector").read_text().strip()
+          req = SELECTOR_RE.fullmatch(text)
+          if not req or not os.environ["BROKER_URL"] or digest(os.environ["BROKER_URL"]) != req[1]:
+              raise SystemExit("Invalid broker selector")
+          try:
+              _, machine, read = resolve(GitHub(os.environ["GH_TOKEN"]), req[2])
+              if read()["state"] != "Available":
+                  raise SystemExit("Build host unavailable")
+          except (APIError, Refusal):
+              raise SystemExit("Could not match approved host") from None
+          print("::add-mask::" + machine, flush=True)
+          (Path(os.environ["RUNNER_TEMP"]) / "approved-host").write_text(machine)
+          PY
+          machine="$(cat "$RUNNER_TEMP/approved-host")"
+          remote="/tmp/aaris-codespaces/android-apk/compat-50259019964-2/$APK"
+          timeout 810 gh codespace ssh -c "$machine" -- \
+            -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
+            "cat $remote" > "$APK" 2>"$RUNNER_TEMP/copy.log"
+          printf '%s  %s\n' "$EXPECTED" "$APK" > "$APK.sha256"
+          sha256sum -c "$APK.sha256"
+      - name: Test Android 13 and 15 with the original Aaris Test installed
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          bash Tools/Codespaces/android_apk_install_smoke.sh "$APK" "$APP" "$CERT" | tee "$RUNNER_TEMP/results"
+          grep -qxF AARIS_APK_INSTALL_SMOKE_PASSED "$RUNNER_TEMP/results"
+          sed -n 's/^AARIS_APK_INSTALL_SMOKE_REPORT //p' "$RUNNER_TEMP/results" > install-report.json
+          jq -e --arg app "$APP" --arg cert "$CERT" --arg hash "$EXPECTED" --arg old "$ORIGINAL" '
+            .api == 33 and .android_15.api == 35 and
+            .legacy_coexistence == ["com.aaris.game","com.aaris.game.installfix"] and
+            all((., .android_15); .status == "passed" and .apk_sha256 == $hash and
+                .certificate_sha256 == $cert and .package == $app and .version_code == 20261218 and
+                .previous_release_coexistence and .previous_release_sha256 == $old and
+                .fresh_install and .same_apk_reinstall and .installed_bytes_match and .unity_launcher_resolved)
+          ' install-report.json >/dev/null
+          sha256sum -c "$APK.sha256"
+      - name: Publish the tested APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="apk-compat-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" "$APK" "$APK.sha256" install-report.json --target "$SOURCE" \
+            --draft --prerelease --title "Aaris Compat 0.3.6" \
+            --notes "Separate test app with its own data. Uses compressed ARM64 and ARMv7 libraries extracted at install. Tested for installation and reinstallation alongside Aaris Test on Android 13 and 15 emulators. Game runtime and physical devices were not tested."
+          id="$(gh release view "$tag" --json databaseId --jq .databaseId)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" |
+            jq -e --arg sha "$SOURCE" --arg apk "$APK" --arg hash "sha256:$EXPECTED" --argjson size "$(stat -c %s "$APK")" '
+              .target_commitish == $sha and
+              any(.assets[]; .name == $apk and .digest == $hash and .size == $size and .state == "uploaded") and
+              any(.assets[]; .name == "install-report.json" and .state == "uploaded") and
+              any(.assets[]; .name == ($apk + ".sha256") and .state == "uploaded")
+            ' >/dev/null
+          gh release edit "$tag" --draft=false
+          gh release view "$tag" --json url,isDraft --jq 'select(.isDraft == false) | .url'

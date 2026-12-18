@@ -13,8 +13,13 @@ certificate="$3"
 [[ -f "$apk" && "$package" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ &&
    "$certificate" =~ ^[a-f0-9]{64}$ ]] || fail ARGUMENTS_INVALID 2
 coexist=false
+compat=false
 if [[ "$package" == "com.aaris.game.test.k$certificate" ]]; then
   coexist=true
+elif [[ "$package" == "com.aaris.fix.k${certificate:0:16}" ]]; then
+  # The shorter ID is only a package name. Still check all 256 signer bits.
+  coexist=true
+  compat=true
 elif [[ "$package" != com.aaris.game ]]; then
   fail PACKAGE_PROFILE_INVALID 2
 fi
@@ -213,7 +218,13 @@ last_package="com.aaris.game.test.k$last_cert"
 last_hash=53d7396adbafc582e622bebd390d9a30611c4492f20dae059b9a0e5c8697b82e
 last_url=https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-49243241751-1/AarisGame.apk
 side_by_side=false
-if [[ "$api" == 35 && "$coexist" == true && "$package" != "$last_package" ]]; then
+if [[ "$compat" == true ]]; then
+  # Exercise the actual reported 0.3.6 app on both APIs, including Android 13.
+  last_package=com.aaris.game.test.k33dfa0d465f9445d50c27ca7f4627eef3fc3115a025cf39fcdf6e9af086e7aca
+  last_hash=00ae5fcd8dc61760630a6d9d6b1c5b6c313bd9cd348b0da4a2acf547f2a2582e
+  last_url=https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-50259019964-2/AarisGame.apk
+fi
+if [[ ( "$api" == 35 || "$compat" == true ) && "$coexist" == true && "$package" != "$last_package" ]]; then
   fetch_legacy "$work/last.apk" "$last_hash" "$last_url"
   timeout 300 "$adb" -s "$device" install --no-streaming "$work/last.apk" \
     >"$work/last-install.log" 2>&1 || fail PREVIOUS_INSTALL_FAILED 20
@@ -238,7 +249,9 @@ for phase in fresh reinstall; do
     fi
     args=(-r)
   fi
-  if ! timeout 300 "$adb" -s "$device" install --no-streaming "${args[@]}" "$apk" >"$work/$phase-install.log" 2>&1; then
+  transfer=--no-streaming
+  if [[ "$phase" == reinstall && "$compat" == true ]]; then transfer=--streaming; fi
+  if ! timeout 300 "$adb" -s "$device" install "$transfer" "${args[@]}" "$apk" >"$work/$phase-install.log" 2>&1; then
     # PackageManager's fixed error token is sufficient for public diagnostics.
     python3 - "$work/$phase-install.log" <<'PY'
 import pathlib, re, sys
@@ -254,7 +267,11 @@ PY
 done
 if [[ "$side_by_side" == true ]]; then
   verify_installed retained "$last_hash" "$last_package"
-  echo AARIS_APK_ANDROID_15_PREVIOUS_APP_RETAINED
+  if [[ "$api" == 35 ]]; then
+    echo AARIS_APK_ANDROID_15_PREVIOUS_APP_RETAINED
+  else
+    echo AARIS_APK_ANDROID_13_PREVIOUS_APP_RETAINED
+  fi
 fi
 if [[ "$coexist" == true && "$api" == 33 ]]; then
   for legacy_package in com.aaris.game com.aaris.game.installfix; do
@@ -268,7 +285,7 @@ fi
 # This emulator was created by this job and had no such app before the test.
 previous_hash=
 previous_code=20261116
-if [[ "$coexist" == true &&
+if [[ "$coexist" == true && "$compat" == false &&
       "$certificate" == "$last_cert" ]]; then
   if [[ "$api" == 35 ]]; then
     previous_code=20261214
