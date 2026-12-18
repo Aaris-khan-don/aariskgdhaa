@@ -1,3 +1,7 @@
+## 18 December 2026 | Forest and room arrival investigation
+
+Baseline main 9292f938be05f687f8d5ced8c25a316bbba764be remains clean. A separate copy verified 2,020 LFS files. On the 30 Hz fixed drop route Unity recorded 97 terrain contacts and zero out-of-bound camera steps. At seed 0xAABBCCDD the existing scans chose the gun in the occupied room on 140 of 175 approaches from its canister and chose that room's canister on 142 approaches from its gun. Ten gun priorities went to another floor. A prototype uses the baked slab and partition to rank the occupied room first. Rendering comparisons, landmark floor checks, Android timing fixtures, native verification and review are pending. No Android build or release requested.
+
 ## 18 December 2026 | PR #310 merged and checkout synchronized
 
 Main advanced from 6ba9857983d55b78dbb4237981de731f92924cdb to 9292f938be05f687f8d5ced8c25a316bbba764be via PR #310. The merged tree 8942aae075f2a94dd6e2dbf1f4f707dd7def89de exactly matches tested head 4f71e10feee491a3e7182d3789f8908490d3a65c. The existing selected checkout was fast-forwarded and stayed clean, with HEAD and origin/main at the merge. All 2,020 LFS payloads verified by SHA-256, totalling 4,503,726,352 bytes. The isolated Unity and source verification copies were removed.
