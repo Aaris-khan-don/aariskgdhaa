@@ -116,16 +116,16 @@ namespace Aaris.MapReview
         // drawing from the RNG that controls bursts, spread and remote damage.
         private struct CombatStep
         {
-            private float side, changeAt, reverseAfter;
+            private float side, changeAt, reverseAfter, reversedAt;
             private int rhythm, bursts;
-            private float shiftUntil;
+            private float shiftUntil, pinnedUntil;
 
             internal bool AfterBurst(float now, float pause, int slot, bool aggressive)
             {
                 // Do not spend combat RNG or synchronize every weapon at a
                 // shared interval. Leave time to brake before the next shot.
                 int beat = (slot + ++bursts * 3) & 3;
-                if (pause < .5f || beat == 0 || (!aggressive && beat == 2)) return false;
+                if (Pinned(now) || pause < .5f || beat == 0 || (!aggressive && beat == 2)) return false;
                 shiftUntil = now + System.Math.Min(pause - .20f, .32f + .07f * beat);
                 return true;
             }
@@ -147,11 +147,26 @@ namespace Aaris.MapReview
                 return side;
             }
 
+            internal bool Pinned(float now) => now < pinnedUntil;
+
             internal void Blocked(float now)
             {
-                if (side == 0f || now < reverseAfter) return;
+                if (side == 0f || Pinned(now)) return;
+                if (now < reverseAfter)
+                {
+                    // Both exits have just failed. Stop pushing the same
+                    // corner and let the usual aim and reload rules take over.
+                    // Two collision reports from one Move count only once.
+                    if (now > reversedAt)
+                    {
+                        shiftUntil = 0f;
+                        reverseAfter = pinnedUntil = now + .48f;
+                    }
+                    return;
+                }
                 side = -side;
                 changeAt = now + 1.4f;
+                reversedAt = now;
                 reverseAfter = now + .55f;
             }
         }

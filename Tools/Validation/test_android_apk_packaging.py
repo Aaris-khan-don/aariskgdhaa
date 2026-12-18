@@ -1,5 +1,6 @@
 """Exercise actual APK layout inspection on small synthetic ARM ELF libraries."""
 import importlib.util
+import io
 from pathlib import Path
 import struct
 import tempfile
@@ -54,6 +55,18 @@ class AndroidPackagingTests(unittest.TestCase):
             self.check(swap=True)
         with self.assertRaisesRegex(ValueError, "compressed"):
             self.check(compressed=True)
+
+    def test_loads_must_fit_both_the_file_and_the_memory_mapping(self):
+        for abi, fmt, start in (("arm64-v8a", "<QQ", 64 + 32), ("armeabi-v7a", "<II", 64 + 16)):
+            data = lib(abi, 16384, 0)
+            size = len(data)
+            for file_size, memory_size in ((size + 1, size + 1), (size, size - 1)):
+                struct.pack_into(fmt, data, start, file_size, memory_size)
+                with self.subTest(abi=abi, sizes=(file_size, memory_size)), self.assertRaisesRegex(
+                        ValueError, "ELF load bounds"):
+                    layout.check_elf(io.BytesIO(data), abi, size)
+            struct.pack_into(fmt, data, start, size, size + 8192)
+            layout.check_elf(io.BytesIO(data), abi, size)
 
 
 if __name__ == "__main__":

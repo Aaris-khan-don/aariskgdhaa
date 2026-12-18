@@ -812,11 +812,45 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (!CanPrepareAndroidLoot()) yield break;
 #endif
-            // Publish, index and accept pending expansion receipts together.
+            // Even after the rolls were spread out, all 2,000+ addresses
+            // used to be hashed on the same frame as the expansion flush.
+            // Preserve insertion order and keep both readers gated until
+            // the last link is in place. The desktop path never suspends.
+            nearbyCandidateCellsCached = false;
+            nearbyCandidateIndices.Clear();
+            candidateCells.Clear();
+            nextInCell = new int[candidates.Length];
+            int selected = 0, cursor = 0;
+            while (cursor < candidates.Length)
+            {
+                IndexPlannedCandidates();
+                if (!timeSlice) break;
+                yield return null;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (!CanPrepareAndroidLoot()) yield break;
+#endif
+            }
+
+            void IndexPlannedCandidates()
+            {
+                int end = candidates.Length;
+                if (timeSlice)
+                {
+                    int count = AarisMobileStreamingFrameGate.LateFrameBusy ? 128 : 256;
+                    end = Mathf.Min(end, cursor + count);
+                }
+                for (; cursor < end; cursor++)
+                {
+                    if (choices[cursor] == null) continue;
+                    IndexWeapon(cursor, candidates[cursor]);
+                    selected++;
+                }
+            }
+
+            // Publish the completed grid before accepting queued houses.
             this.candidates = candidates;
             this.choices = choices;
             CompoundPlan = compound;
-            int selected = IndexPlannedCandidates();
             runtimeCompoundSource = FindFirstObjectByType<AarisSettlementExpansion>();
             if (runtimeCompoundSource != null) runtimeCompoundSource.FlushRuntimeLoot(this);
             Debug.Log("Aaris: match seed " + matchSeed + ", planned " + selected +
@@ -830,26 +864,10 @@ namespace Aaris.MapReview
         private static long CandidateCellKey(int x, int z) =>
             ((long)x << 32) ^ (uint)z;
 
-        private int IndexPlannedCandidates()
-        {
-            // A fresh match changes the candidate list even at the same cell.
-            nearbyCandidateCellsCached = false;
-            nearbyCandidateIndices.Clear();
-            candidateCells.Clear();
-            nextInCell = new int[candidates.Length];
-            int selected = 0;
-            for (int i = 0; i < candidates.Length; i++)
-            {
-                if (choices[i] == null) continue;
-                IndexWeapon(i);
-                selected++;
-            }
-            return selected;
-        }
+        private void IndexWeapon(int i) => IndexWeapon(i, candidates[i]);
 
-        private void IndexWeapon(int i)
+        private void IndexWeapon(int i, AarisLootCandidate c)
         {
-            var c = candidates[i];
             long key = CandidateCellKey(CandidateCell(c.x), CandidateCell(c.z));
             nextInCell[i] = -1;
             if (candidateCells.TryGetValue(key, out var cell))
@@ -925,6 +943,7 @@ namespace Aaris.MapReview
         internal bool TryRoamLandmark(Vector3 proposed, out Vector3 point)
         {
             point = proposed;
+            if (candidates == null) return false;
             float best = 48f * 48f;
             bool found = false;
             for (int x = CandidateCell(proposed.x - 48f); x <= CandidateCell(proposed.x + 48f); x++)

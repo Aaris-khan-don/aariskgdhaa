@@ -62,8 +62,7 @@ namespace Aaris.MapReview
         private readonly System.Collections.Generic.Queue<int> alternativeWaiters =
             new System.Collections.Generic.Queue<int>(RivalCount);
         private int alternativeFrame, alternativesAvailable;
-        private int lastAlternativeSample;
-        private float alternativePeakMs, alternativeRemainingMs;
+        private SearchBudget primaryCost, alternativeCost;
 
         private void ResetSightTurns()
         {
@@ -73,8 +72,7 @@ namespace Aaris.MapReview
             alternativeWaiters.Clear();
             Array.Clear(alternativeTurns, 0, alternativeTurns.Length);
             alternativeFrame = alternativesAvailable = 0;
-            lastAlternativeSample = 0;
-            alternativePeakMs = alternativeRemainingMs = 0f;
+            primaryCost = alternativeCost = default;
         }
 
         internal bool TryBeginSightSearch(int slot) =>
@@ -84,30 +82,39 @@ namespace Aaris.MapReview
             TryReserveSearch(slot, alternativeTurns, alternativeWaiters,
                 ref alternativeFrame, ref alternativesAvailable, true);
 
-        // A failed primary can fan out into six more LOS checks. One cheap
-        // outdoor search predicts little about a crowded stairwell. Use the
-        // local high-water mark, forgetting it after a quiet gap. The oldest
-        // waiter always gets a turn even if the last search was an outlier.
-        private int FitAlternativeSearches(int frame, int seats)
+        // The nearest-opponent scan can itself get expensive in a crowd.
+        // Estimate primary and fallback work independently so a blocked
+        // stairwell never spends the time reserved for the first sight check.
+        private struct SearchBudget
         {
-            if (frame - lastAlternativeSample > 3) alternativePeakMs = 0f;
-            else alternativePeakMs *= .8f;
-            alternativeRemainingMs = seats > 1 && AarisMobileStreamingFrameGate.LateFrameBusy ? .6f : .9f;
-            while (seats > 1 && seats * alternativePeakMs > alternativeRemainingMs) seats--;
-            return seats;
+            private int sampled;
+            private float peakMs, remainingMs;
+
+            internal int Begin(int frame, int seats, float budgetMs)
+            {
+                peakMs = frame - sampled > 3 ? 0f : peakMs * .8f;
+                remainingMs = budgetMs;
+                // The oldest waiter always gets a turn, even after an outlier.
+                while (seats > 1 && seats * peakMs > remainingMs) seats--;
+                return seats;
+            }
+
+            internal void Record(int scheduled, float elapsedMs, ref int available)
+            {
+                if (scheduled != Time.frameCount + 1 || !(elapsedMs >= 0f)) return;
+                sampled = scheduled;
+                peakMs = Math.Max(peakMs, Math.Min(1.5f, elapsedMs));
+                remainingMs -= elapsedMs;
+                // Never take away a reservation already made for this frame.
+                if (remainingMs < peakMs) available = 0;
+            }
         }
 
-        internal void RecordAlternativeCost(float elapsedMs)
-        {
-            int frame = Time.frameCount + 1;
-            if (frame != alternativeFrame || elapsedMs < 0f) return;
-            lastAlternativeSample = frame;
-            alternativePeakMs = Math.Max(alternativePeakMs, Math.Min(1.2f, elapsedMs));
-            alternativeRemainingMs -= elapsedMs;
-            // Never take away an existing FIFO reservation. New requests join
-            // the tail when another search of this cost would exceed the slice.
-            if (alternativeRemainingMs < alternativePeakMs) alternativesAvailable = 0;
-        }
+        internal void RecordPrimaryCost(float elapsedMs) =>
+            primaryCost.Record(sightFrame, elapsedMs, ref sightAvailable);
+
+        internal void RecordAlternativeCost(float elapsedMs) =>
+            alternativeCost.Record(alternativeFrame, elapsedMs, ref alternativesAvailable);
 
         private bool TryReserveSearch(int slot, SightTurn[] turns,
             System.Collections.Generic.Queue<int> waiters, ref int frameStamp, ref int seats, bool alternative)
@@ -134,7 +141,10 @@ namespace Aaris.MapReview
                 // during a swipe or ejection, with primary sight untouched.
                 if (alternative && AarisMobileStreamingFrameGate.IsInteractionFrame)
                     seats = 1;
-                if (alternative) seats = FitAlternativeSearches(frame, seats);
+                bool busy = seats > 1 && AarisMobileStreamingFrameGate.LateFrameBusy;
+                seats = alternative
+                    ? alternativeCost.Begin(frame, seats, busy ? .6f : .9f)
+                    : primaryCost.Begin(frame, seats, busy ? .9f : 1.5f);
                 while (seats > 0 && waiters.Count > 0)
                 {
                     int next = waiters.Dequeue();

@@ -104,6 +104,7 @@ namespace Aaris.MapReview.Editor
                 place.Invoke(player, new object[] { true });
                 Vector3 pivot = player.transform.position + Vector3.up * battle.CameraEyeHeight;
                 Vector3 wanted = cameraTransform.position;
+                VerifySwipeOrbit(pivot, wanted);
                 Vector3 previous = wanted + cameraTransform.right * 7f;
                 Vector3 velocity = Vector3.zero;
                 Vector3 unconstrained = Vector3.SmoothDamp(previous, wanted, ref velocity,
@@ -146,6 +147,39 @@ namespace Aaris.MapReview.Editor
                 cameraTransform.SetPositionAndRotation(savedCameraPosition, savedCameraRotation);
                 spring.SetValue(player, savedSpring);
                 landingHandoff.SetValue(player, savedLandingHandoff);
+            }
+        }
+
+        static void VerifySwipeOrbit(Vector3 pivot, Vector3 start)
+        {
+            var motor = typeof(AarisThirdPersonPlayer);
+            var yaw = motor.GetField("yaw", Private);
+            var look = motor.GetMethod("Look", Private);
+            var place = motor.GetMethod("PlaceCamera", Private);
+            var spring = motor.GetField("cameraVelocity", Private);
+            float original = (float)yaw.GetValue(player);
+            Vector3 saved = (Vector3)spring.GetValue(player);
+            try
+            {
+                // Use the same sensitivity and resolution scaling as a real drag.
+                look.Invoke(player, new object[] { new Vector2(100f, 0f) });
+                float step = (float)yaw.GetValue(player) - original;
+                Check(step > .1f, "Horizontal swipe reaches the motor");
+                look.Invoke(player, new object[] { new Vector2(100f * (180f / step - 1f), 0f) });
+                spring.SetValue(player, Vector3.zero);
+                Vector3 expected = pivot + Quaternion.Euler(0f, 180f, 0f) * (start - pivot);
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    place.Invoke(player, new object[] { false });
+                    Check(Vector3.Distance(player.AimCamera.transform.position, expected) < .02f,
+                        pass == 0 ? "Half-turn preserves shoulder radius" : "Swipe consumed exactly once");
+                }
+            }
+            finally
+            {
+                yaw.SetValue(player, original);
+                spring.SetValue(player, saved);
+                place.Invoke(player, new object[] { true });
             }
         }
 
@@ -971,14 +1005,26 @@ namespace Aaris.MapReview.Editor
                 var popupIndex = feedbackType.GetField("numberIndex", Private);
                 var popupOrigins = (Vector2[])feedbackType.GetField("numberOrigin", Private).GetValue(feedback);
                 int beforePopup = (int)popupIndex.GetValue(feedback);
+                int activeBefore = (int)ReadPrivate(feedback, "activeNumberCount");
+                bool detailed = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR")) &&
+                    Environment.GetEnvironmentVariable("AARIS_COMPACT_HUD_QA") != "1";
+                var style = feedbackType.Assembly.GetType("Aaris.MapReview.AarisMobileHudStyle", true);
+                Check((bool)style.GetField("DetailedHud", BindingFlags.Static | BindingFlags.NonPublic)
+                    .GetValue(null) == detailed && feedback.isActiveAndEnabled,
+                    "Combat feedback is active in the requested HUD mode");
                 Quaternion savedPlayerRotation = player.transform.rotation;
                 player.transform.rotation = Quaternion.Euler(0f, 95f, 0f) * savedPlayerRotation;
                 Vector3 visibleHit = player.AimCamera.ViewportToWorldPoint(new Vector3(.5f, .5f, 16f));
                 AarisCombatFeedbackHUD.NotifyOutgoingDamage(player.gameObject, 11f, false, visibleHit);
                 player.transform.rotation = savedPlayerRotation;
-                Check((int)popupIndex.GetValue(feedback) == beforePopup + 1 &&
-                    feedbackRoot.rect.Contains(popupOrigins[beforePopup % popupOrigins.Length]),
-                    "Visible damage popup stays on the HUD when the player turns");
+                if (detailed)
+                    Check((int)popupIndex.GetValue(feedback) == (beforePopup + 1) % popupOrigins.Length &&
+                        feedbackRoot.rect.Contains(popupOrigins[beforePopup]),
+                        "Visible damage popup stays on the HUD when the player turns");
+                else
+                    Check((int)popupIndex.GetValue(feedback) == beforePopup &&
+                        (int)ReadPrivate(feedback, "activeNumberCount") == activeBefore,
+                        "Compact HUD leaves pooled damage numbers idle when the player turns");
 
                 VerifyCameraClearsTheRenderedPath();
                 Note("PLAY_SMOKE_COMPLETE");

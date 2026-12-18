@@ -13,8 +13,8 @@ namespace Aaris.MapReview.Editor
     public sealed class AarisExplorerBuild : IPreprocessBuildWithReport
     {
         public const string ScenePath = AarisMatchLoading.WorldScenePath;
-        internal const string AndroidVersionName = "0.3.5";
-        internal const int AndroidVersionCode = 20261216;
+        internal const string AndroidVersionName = "0.3.6";
+        internal const int AndroidVersionCode = 20261218;
         internal const AndroidArchitecture AndroidArchitectures = AndroidArchitecture.ARMv7 | AndroidArchitecture.ARM64;
         private static bool buildSceneValidated;
 

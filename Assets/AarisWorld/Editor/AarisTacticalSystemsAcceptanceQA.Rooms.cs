@@ -261,14 +261,29 @@ namespace Aaris.MapReview.Editor
             var layout = (System.Collections.IEnumerator)Call(world, "PrepareRoomLayouts", true);
             while (layout.MoveNext()) { }
             var steps = (System.Collections.IEnumerator)Call(world, "PlanMatch", list, true);
-            int yields = 0;
+            int yields = 0, indexed = 0, batches = 0;
             while (steps.MoveNext())
             {
                 Require(++yields < 40 && world.CompoundPlan == null &&
                     Read(world, "candidates") == null && Read(world, "choices") == null,
                     "PARTIAL_LOOT_PLAN_VISIBLE");
+                if (!(Read(world, "nextInCell") is int[] links)) continue;
+                var cells = (System.Collections.IDictionary)Read(world, "candidateCells");
+                int total = 0;
+                foreach (System.Collections.DictionaryEntry pair in cells)
+                {
+                    var ends = ((int first, int last))pair.Value;
+                    for (int i = ends.first; i >= 0; i = links[i])
+                        Require(++total <= links.Length, "LOOT_GRID_CYCLE");
+                }
+                Require(total >= indexed && total - indexed <= 256, "LOOT_GRID_BATCH_LIMIT");
+                indexed = total;
+                batches++;
+                Require(!(bool)Call(world, "TryRoamLandmark", Vector3.zero, default(Vector3)),
+                    "RIVAL_SAW_UNFINISHED_GRID");
             }
-            Require(yields >= Mathf.CeilToInt(data.Length / 192f) && world.CompoundPlan.AuthoredHomeCount == 88,
+            Require(yields >= Mathf.CeilToInt(data.Length / 192f) && world.CompoundPlan.AuthoredHomeCount == 88 &&
+                indexed > 0 && batches == Mathf.CeilToInt(((Array)Read(world, "choices")).Length / 256f),
                 "UNBOUNDED_WEAPON_PLANNING");
             VerifyLootGrid(world);
             VerifyRoomArrival(world);
