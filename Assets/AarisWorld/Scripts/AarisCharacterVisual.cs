@@ -2544,6 +2544,20 @@ namespace Aaris.MapReview
             foot.rotation = rotation;
         }
 
+        private static float TravelWarp(float travelForward, float travelSide, float sampledDirection)
+        {
+            // The feet in a backwards clip push in the opposite direction.
+            // Use the phase actually sampled by this graph, before advancing
+            // the clock for the next frame. A rear-right step needs the hips
+            // to point left, while a normal right strafe still points right.
+            float travelAngle = Mathf.Atan2(travelSide * sampledDirection,
+                travelForward * sampledDirection) * Mathf.Rad2Deg;
+            float absTravelAngle = Mathf.Abs(travelAngle);
+            float backwardFade = 1f - Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(110f, 170f, absTravelAngle));
+            return Mathf.Clamp(travelAngle * 0.50f, -44f, 44f) * backwardFade;
+        }
+
         private void LateUpdate()
         {
             if (presentationPaused || visual == null || controller == null) return;
@@ -2653,6 +2667,7 @@ namespace Aaris.MapReview
                 smoothedAccelerationPitch = 0f;
                 smoothedTurnBank = 0f;
                 smoothedOrientationWarpYaw = 0f;
+                gaitDirection = 1f;
                 // A respawn or vehicle hand-off must also drop the previous
                 // lateral strafe lean. Otherwise the new stationary pose can
                 // remain banked for several frames despite zero local motion.
@@ -2701,14 +2716,7 @@ namespace Aaris.MapReview
             {
                 float travelForward = Vector3.Dot(planarVelocity, transform.forward);
                 float travelSide = Vector3.Dot(planarVelocity, transform.right);
-                float travelAngle = Mathf.Atan2(travelSide, travelForward) *
-                    Mathf.Rad2Deg;
-                float absTravelAngle = Mathf.Abs(travelAngle);
-                float backwardFade = 1f - Mathf.SmoothStep(0f, 1f,
-                    Mathf.InverseLerp(110f, 170f, absTravelAngle));
-                orientationWarpTarget = Mathf.Clamp(
-                    travelAngle * 0.50f, -44f, 44f) *
-                    backwardFade * standingShare;
+                orientationWarpTarget = TravelWarp(travelForward, travelSide, gaitDirection) * standingShare;
             }
             smoothedOrientationWarpYaw = Mathf.Lerp(
                 smoothedOrientationWarpYaw, orientationWarpTarget,

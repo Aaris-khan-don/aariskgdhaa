@@ -20,6 +20,7 @@ namespace Aaris.MapReview.Editor
             {
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 CheckFootContact();
+                CheckReverseSteps();
                 CheckTurnBesideCover();
                 Debug.Log("STANCE_TURN_CHECKS_PASS");
                 EditorApplication.Exit(0);
@@ -62,6 +63,40 @@ namespace Aaris.MapReview.Editor
                         break;
                     }
                     Require(!locked, "Contact remained twisted across yaw wrap");
+                }
+            }
+        }
+
+        private static void CheckReverseSteps()
+        {
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            var facing = (Func<Vector3, Quaternion, bool, Quaternion>)Delegate.CreateDelegate(
+                typeof(Func<Vector3, Quaternion, bool, Quaternion>),
+                typeof(AarisThirdPersonPlayer).GetMethod("TravelFacing", flags));
+            var warp = (Func<float, float, float, float>)Delegate.CreateDelegate(
+                typeof(Func<float, float, float, float>),
+                typeof(AarisCharacterVisual).GetMethod("TravelWarp", flags));
+            foreach (float yaw in new[] { 0f, 72f, 179f, 225f, 359f })
+            {
+                Quaternion view = Quaternion.Euler(0f, yaw, 0f);
+                foreach (float speed in new[] { .35f, .858f, 1.872f, 3.276f })
+                {
+                    Vector3 retreat = view * Vector3.back * speed;
+                    Require(Quaternion.Angle(facing(retreat, view, true), view) < .1f,
+                        "Reverse step spun the body");
+                    Require(Quaternion.Angle(facing(retreat, view, false), view) > 179.9f,
+                        "Ordinary running pivot lost travel facing");
+                    foreach (int sign in new[] { -1, 1 })
+                    {
+                        Vector3 side = view * Vector3.right * (sign * speed);
+                        Require(Vector3.Angle(facing(side, view, true) * Vector3.forward, side) < .1f,
+                            "Wall slide lost its tangent");
+                        Require(Quaternion.Angle(facing(retreat + side, view, true), view) < .1f,
+                            "Backward diagonal lost camera facing");
+                        Require(Mathf.Abs(warp(-speed, speed * sign, -1f) + 22.5f * sign) < .01f &&
+                            Mathf.Abs(warp(0f, speed * sign, 1f) - 44f * sign) < .01f,
+                            "Hips turned against the sampled foot phase");
+                    }
                 }
             }
         }
