@@ -591,6 +591,17 @@ namespace Aaris.MapReview
                 while (request == null);
                 yield return request;
             }
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Lowest flight priority. A cold Gloo or medkit mesh would cost
+            // a second supply scan on landing. Never block the near-ground scan.
+            do
+            {
+                yield return null;
+                if (FlightEnded(drop)) yield break;
+            }
+            while (!QuietFlightFrame(drop) || AarisAndroidThermalGovernor.SuspendSpeculativePrefetch ||
+                !AarisSupplyGeometry.PrefetchRoomMeshes());
+#endif
         }
 
 #if UNITY_EDITOR && ENABLE_MONO

@@ -34,7 +34,8 @@ namespace Aaris.MapReview
             return seed;
         }
 
-        internal static AarisRoomLoot Create(AarisArchitecturalTraversal traversal, string origin, uint seed)
+        internal static AarisRoomLoot Create(AarisArchitecturalTraversal traversal, string origin, uint seed,
+            AarisCompoundLootPlan.RoomHistory previous)
         {
             if (!traversal || !traversal.TryGetComponent(out AarisArchitecturalCover cover) ||
                 !traversal.TryGetComponent(out MeshCollider collider) || collider.isTrigger ||
@@ -66,39 +67,50 @@ namespace Aaris.MapReview
                 if (maxX - minX < 3.4f || maxZ - minZ < 1.2f) return null;
 
                 Vector3 basePoint = center + Vector3.up * (i >= perFloor ? rise : 0f);
-                // Only the entry room needs two supply clusters. The other
-                // rooms can use the whole clear floor, including its centre.
-                float x, other;
+                // Rotate the layout inside the cleared rectangle, never the
+                // stair exclusion. A narrow room still has the full X strip.
+                bool alongDepth = maxZ - minZ >= 3.4f && AarisWeaponRandom.Next01(ref seed) < .5f;
+                if (alongDepth)
+                {
+                    (minX, minZ) = (minZ, minX);
+                    (maxX, maxZ) = (maxZ, maxX);
+                }
+                Vector3 along = alongDepth ? forward : right;
+                Vector3 across = alongDepth ? right : forward;
                 float z = Mathf.Lerp(minZ, maxZ, AarisWeaponRandom.Next01(ref seed));
                 float z2 = Mathf.Lerp(minZ, maxZ, AarisWeaponRandom.Next01(ref seed));
-                float side = AarisWeaponRandom.Next01(ref seed) < .5f ? -1f : 1f;
-                if (i == 0)
+                float x = Mathf.Lerp(minX, maxX, AarisWeaponRandom.Next01(ref seed));
+                float other = Mathf.Lerp(minX, maxX, AarisWeaponRandom.Next01(ref seed));
+                // The entry pack needs space for ammo and medicine between
+                // the items. A diagonal is fine in a room with just two items.
+                float gap = i == 0 ? 3.4f : 2.5f;
+                float dz = i == 0 ? 0f : z - z2;
+                if ((x - other) * (x - other) + dz * dz < gap * gap)
                 {
-                    // Split the spare width randomly. Keep a 3.4 m gap for
-                    // ammo and medicine even when both rolls meet in the middle.
-                    float split = Mathf.Lerp(minX, maxX - 3.4f, AarisWeaponRandom.Next01(ref seed));
-                    float left = Mathf.Lerp(minX, split, AarisWeaponRandom.Next01(ref seed));
-                    float rightEdge = Mathf.Lerp(split + 3.4f, maxX, AarisWeaponRandom.Next01(ref seed));
-                    x = side > 0f ? left : rightEdge;
-                    other = side > 0f ? rightEdge : left;
+                    bool left = x < other;
+                    float split = Mathf.Lerp(minX, maxX - gap, AarisWeaponRandom.Next01(ref seed));
+                    x = Mathf.Lerp(minX, split, AarisWeaponRandom.Next01(ref seed));
+                    other = Mathf.Lerp(split + gap, maxX, AarisWeaponRandom.Next01(ref seed));
+                    if (!left) (x, other) = (other, x);
                 }
-                else
+                Vector3 gun = basePoint + along * x + across * z;
+                Vector3 gloo = basePoint + along * other + across * z2;
+                // Both pairs are at least 2.5 m apart. If one item rolled
+                // within 1.2 m of its old spot, swapping puts BOTH farther
+                // than 1.2 m from theirs. No retries or extra random draws.
+                if (previous != null && previous.RepeatsSpot(origin, i, gun, gloo))
                 {
-                    x = Mathf.Lerp(minX, maxX, AarisWeaponRandom.Next01(ref seed));
-                    other = Mathf.Lerp(minX, maxX, AarisWeaponRandom.Next01(ref seed));
-                    // A bounded fallback keeps 1.7 m of separation even in
-                    // the narrowest stair-side strip. No random retry loop.
-                    if ((x - other) * (x - other) + (z - z2) * (z - z2) < 1.7f * 1.7f)
-                        other = x < (minX + maxX) * .5f ? maxX : minX;
+                    (gun, gloo) = (gloo, gun);
+                    (x, other) = (other, x);
+                    z = z2;
                 }
-                Vector3 gun = basePoint + right * x + forward * z;
-                Vector3 gloo = basePoint + right * other + forward * z2;
                 plan.rooms[i] = new Room { gun = gun, gloo = gloo };
                 if (i == 0)
                 {
-                    plan.ammo = gun + right * (side * 1.12f);
-                    plan.medical = gloo - right * (side * 1.12f);
-                    plan.armor = gun + forward * (z < (minZ + maxZ) * .5f ? 1.1f : -1.1f);
+                    Vector3 inward = along * (x < other ? 1.12f : -1.12f);
+                    plan.ammo = gun + inward;
+                    plan.medical = gloo - inward;
+                    plan.armor = gun + across * (z < (minZ + maxZ) * .5f ? 1.1f : -1.1f);
                 }
             }
             return plan;

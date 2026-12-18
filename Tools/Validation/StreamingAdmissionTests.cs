@@ -1,5 +1,6 @@
 // Controlled API fixtures around the ENTIRE production gate, not a policy mirror.
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 using Aaris.MapReview;
@@ -17,7 +18,8 @@ namespace UnityEngine
         public int reads, priority;
         public bool isDone { get { reads++; return done; } set { done = value; } }
     }
-    public sealed class ResourceRequest : AsyncOperation { }
+    public class Mesh : Object { }
+    public sealed class ResourceRequest : AsyncOperation { public Object asset; }
     public enum RuntimeInitializeLoadType { SubsystemRegistration }
     public sealed class RuntimeInitializeOnLoadMethodAttribute : Attribute
     {
@@ -83,8 +85,10 @@ namespace UnityEngine
     public static class Resources
     {
         public static int requests;
+        public static ResourceRequest last;
+        public static string lastPath;
         public static ResourceRequest LoadAsync<T>(string path) where T : Object
-        { requests++; return new ResourceRequest(); }
+        { requests++; lastPath = path; return last = new ResourceRequest(); }
     }
 }
 
@@ -172,6 +176,23 @@ internal static class StreamingAdmissionTests
 #if UNITY_ANDROID && !UNITY_EDITOR
     private static void ReadGesture() { /* READ_GESTURE */ }
     /* DEFER_WIND */
+    /* HIGH_VIEW */
+
+    private static void RidgeApproach()
+    {
+        bool high = UseHighView(false, 420f);
+        Check(high && UseHighView(high, 115.1f), "Flight cap released too early");
+        high = UseHighView(high, 115f);
+        Check(!high, "Landing approach stayed capped");
+        for (int i = 0; i < 48; ++i)
+        {
+            high = UseHighView(high, i % 2 == 0 ? 114f : 119f);
+            Check(!high, "Small terrain step restarted flight recovery");
+        }
+        Check(!UseHighView(high, 130f) && UseHighView(high, 130.1f), "Ravine did not restore aerial cap");
+        foreach (float missing in new[] { float.PositiveInfinity, float.NegativeInfinity, float.NaN, -1f })
+            Check(!UseHighView(true, missing), "Invalid height retained flight cap");
+    }
 
     // Production runtime admission helper with the complete production gate.
     // This reproduces the early Update / later native work / LateUpdate order.
@@ -1056,6 +1077,56 @@ internal static class StreamingAdmissionTests
         Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Right lift left a stale fence");
     }
 
+    private sealed class RoomStream
+    {
+        private struct Vector3 { }
+        /* LOOT_WINDOW_SIZE */
+        private int streamFramesRemaining;
+        public int attempts, admitted;
+
+        // The poll schedule is controlled. The window and both admission
+        // calls are production code. A valid floor always awaits a model.
+        public void Tick(bool refresh)
+        {
+            if (refresh) streamFramesRemaining = StreamFramesPerRefresh;
+            var playerPosition = new Vector3();
+            float now = Time.unscaledTime;
+            /* LOOT_WINDOW */
+        }
+
+        private bool StreamNearby(Vector3 position, float now)
+        {
+            attempts++;
+            const AarisMobileStreamingFrameGate.Work work = AarisMobileStreamingFrameGate.Work.GroundLoot;
+            if (AarisMobileStreamingFrameGate.CanProbePlacement(work) &&
+                AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) admitted++;
+            return true;
+        }
+    }
+
+    private static void RoomStreamDuringTurn()
+    {
+        foreach (int fps in new[] { 30, 60 })
+        for (int offset = 0; offset < 5; ++offset)
+        {
+            Configure(4096, "Adreno 610", fps, fps);
+            var loot = new RoomStream();
+            int interval = (int)Math.Ceiling(.33 * fps);
+            for (int n = 0; n < 4 * interval + offset; n++)
+            {
+                Frame(n + 1, 1f / fps);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                AarisMobileStreamingFrameGate.ProtectInteraction(AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
+                int before = loot.attempts;
+                loot.Tick(n >= offset && (n - offset) % interval == 0);
+                if (n % 5 != 4) Check(loot.attempts == before, "Protected swipe scanned the loot grid");
+                if (n == offset + 4) Check(loot.admitted == 1, "Turn stranded a room pickup");
+            }
+            int expected = 4 * Math.Min(3, interval / 5);
+            Check(loot.attempts == expected && loot.admitted == expected, "Lost or banked room attempts");
+        }
+    }
+
     private static void StickTiming()
     {
         // A diagonal joystick drag and a long camera swipe can cross the
@@ -1569,6 +1640,44 @@ internal static class StreamingAdmissionTests
         Check(rejected >= 5 && supplied >= 5, "Unusable sites starved other urgent work");
         Check(AarisMobileStreamingFrameGate.MeasuredBudgetDueProgressAdmissions == supplied,
             "Rejected sites spent measured admissions");
+    }
+
+    private static class RoomArt
+    {
+        private static Mesh canister, medical;
+        /* ROOM_REQUESTS */
+        public static Mesh OnApproach() => Poll<Mesh>(WallMesh);
+        public static void Reset() { canister = medical = null; pending.Clear(); }
+    }
+
+    private static void RoomArtOnApproach()
+    {
+        foreach (bool missing in new[] { false, true })
+        {
+            Configure();
+            RoomArt.Reset();
+            Check(!RoomArt.PrefetchRoomMeshes() && Resources.requests == 1 &&
+                Resources.lastPath == "AarisLootGlooCanister", "First room request was not Gloo");
+            ResourceRequest wall = Resources.last;
+            for (int i = 2; i < 7; ++i)
+            {
+                Frame(i);
+                Check(!RoomArt.PrefetchRoomMeshes() && RoomArt.OnApproach() == null &&
+                    Resources.requests == 1, "Flight and pickup started duplicate imports");
+            }
+            Frame(7);
+            if (!missing) wall.asset = new Mesh();
+            wall.isDone = true;
+            Check(!RoomArt.PrefetchRoomMeshes() && Resources.requests == 1,
+                "Medkit reused Gloo import completion frame");
+            for (int f = 8; f <= 12 && Resources.requests == 1; ++f) { Frame(f); RoomArt.PrefetchRoomMeshes(); }
+            Check(Resources.requests == 2 && Resources.lastPath == "AarisLootMedical", "Medkit import blocked");
+            Resources.last.asset = new Mesh();
+            Resources.last.isDone = true;
+            Frame(13);
+            Check(RoomArt.PrefetchRoomMeshes() && RoomArt.PrefetchRoomMeshes() && Resources.requests == 2,
+                "Settled room art repeated a request");
+        }
     }
 
     private static void ImportFence()
@@ -2612,6 +2721,9 @@ internal static class StreamingAdmissionTests
         LateColliderRelease();
         RivalPacingTests.Run();
         StickTiming();
+        RoomStreamDuringTurn();
+        RidgeApproach();
+        RoomArtOnApproach();
         CompletedFrameMarkers();
         SustainedTurn();
         GroundStreamProgress();

@@ -94,6 +94,28 @@ Compatible visible gear meshes share submissions by weapon layout, part, submesh
 
 An engaged rival can stage one inactive cover object during its delayed reaction when art and the frame budget are available. It spends its own stock only after checking current support, clearance and sight. A reload or heal still takes time. A low-memory signal drops spare cover. A drawn gun shows a center mark and an equipped optic shows a small rim before firing. Magnification stays on the existing aim control.
 
+### Forest turn and approach measurements
+
+In an isolated copy of the project, place `Tools/Validation/AarisIslandRenderProbe.cs` under the Editor folder. Run `AarisIslandRenderProbe.Run` with a fresh `AARIS_RENDER_PROBE_OUT` directory, `AARIS_RENDER_PROBE_TREE_LOD=1`, GLCore and a single graphics thread. The probe renders seven camera views. It warms each setting, records three pipeline counters and saves a PNG. Use a graphical batch without `-quit` so all 28 renders can finish.
+
+These are millions of fragment shader invocations per view from a Unity 6000.3.26f1 Linux software GLCore run at 640 × 360. The global LOD bias was 0.5. The columns change only the terrain tree LOD multiplier within each row. The last column repeats the first setting to show normal variation.
+
+| Camera view | 1.00 | 0.85 | 0.75 | 1.00 again |
+| --- | ---: | ---: | ---: | ---: |
+| Saved start | 8.47 | 8.58 | 8.74 | 8.58 |
+| Forest slope at X −575, Z −212 | 17.52 | 16.95 | 16.93 | 17.82 |
+| Open view at X 65, Z 100 | 8.61 | 8.51 | 8.55 | 8.55 |
+| Beside tree at X −514, Z −137, yaw −60° | 20.92 | 21.64 | 22.10 | 21.49 |
+| Same eye position, yaw +60° | 12.91 | 12.93 | 12.51 | 12.93 |
+| Forest approach at Y 155 | 7.35 | 7.36 | 7.41 | 7.21 |
+| Forest approach at Y 48 | 7.51 | 7.41 | 7.43 | 7.45 |
+
+The turn changes the amount of shading from the same location. Lowering the tree multiplier increased fragment work in the busier direction even as vertex work fell. The game retains its existing tree settings. This probe counts the full camera pipeline with the saved map and fallback buildings. It cannot isolate a single tree or measure phone GPU time, draw calls or FPS.
+
+The flight cap now releases at 115 m of clearance and resumes above 130 m. Lost support data releases it after the normal eject grace period. The 200 m district and 70 m loot rules still use unfiltered clearance. On the four-tile island the budget restores at most one terrain tile at a time, then the global shadow and LOD settings on a separate frame. Render target growth and late vegetation expansion also respect the frame already used. Renewed pressure can still reduce detail immediately.
+
+For a device comparison, open the performance overlay in the plane, select **60s now**, follow the forest approach and turn both ways at the same point. Compare the hitch rows by phase, world position, heading, terrain contact, frame activity and streaming work. A single turn without a camera jump can still contain a long render interval.
+
 ## Recovery within a match
 
 On the Adreno 610 profile, a 60 FPS request starts at a 30 FPS limit. The existing refresh-rate divisor still applies. A 90 Hz panel can present the faster target at 45 FPS. The first trial requires 12 seconds of stable ground play. Recent active CPU or GPU time at or above 90% of the faster frame budget vetoes an increase. The timers expire independently. Missing timers leave frame intervals, thermal status and memory pressure in control. Promotion also waits for the end of an interaction and an on-time frame.
@@ -123,6 +145,14 @@ A physical rival checks the first collision along its sight line. A self contact
 A rival can retry a blocked wall once at a closer position after 120 ms. It must still pass current priority, sight, support and clearance checks. The bot waits for its reload and the healing quiet period before allowing time to finish a medkit. The shared cooldown leaves natural cover available. If treatment or reloading runs past the scheduled peek, a sheltered rival keeps the planned move until the action finishes. The next decision rechecks the route around the wall.
 
 The weapon loot world submits nearby beams in one transparent submesh. A membership change rebuilds the shared strip vertices and the camera-facing width is applied in the vertex shader. Logged component counts do not establish a device-wide draw-call reduction. The original line renderer remains available on unsupported hardware. Roads use the existing dust and wear masks for contrasting roughness. Architecture filters sharp highlights using the local variation of the mapped normal. Both changes use the existing forward pass and texture samples.
+
+### Room pickups on rematch
+
+Each address pairs a gun with a separate Gloo canister. The planner varies the packing direction wherever the cleared room allows it. The two points stay at least 2.5 m apart. Entry rooms reserve 3.4 m along the selected axis for ammo and medicine. If either point would be within 1.2 m of its own previous position, exchanging the two roles clears both prior positions by the triangle inequality. Only the last gun ID and the two positions survive an offline rematch. A fresh app session starts without that history.
+
+At a steady 30 or 60 Hz the 330 ms weapon poll can land every 10 or 20 frames. During a long camera swipe, a three-frame attempt window can repeatedly miss every fifth frame available for optional work. Reserved frames now leave the window intact. Polling caps the remaining allowance at three. The usual placement and native work checks still apply. After weapon textures, quiet flight frames can start shared asynchronous Gloo and medkit mesh requests. The normal pickup scan can finish either request if the player reaches the ground first.
+
+Run `AarisTacticalSystemsAcceptanceQA.RunRoomLoot` for 32 successive layouts per house, then `AarisTacticalSystemsAcceptanceQA.Run` for actual Play Mode restarts. The fixed island has 175 rooms in 83 homes. All 18 expansion homes add 36 more rooms when present. The two Python C# runners in `Tools/Validation`, `run_streaming_admission_csharp.py` and `run_mobile_diagnostics_csharp.py`, exercise frame scheduling with controlled timing.
 
 ## Cover and patrol costs
 

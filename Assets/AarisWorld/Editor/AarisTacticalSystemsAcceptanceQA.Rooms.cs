@@ -12,10 +12,17 @@ namespace Aaris.MapReview.Editor
     {
         private static readonly Dictionary<(string, int), (string id, Vector3 gun, Vector3 wall)> previousRooms =
             new Dictionary<(string, int), (string, Vector3, Vector3)>();
+        private static object expansionReplay;
+        private static object NewRoomHistory() => Activator.CreateInstance(
+            typeof(AarisCompoundLootPlan).GetNestedType("RoomHistory", System.Reflection.BindingFlags.NonPublic), true);
 
         private static void VerifyRoomRematch(AarisWeaponLootWorld world)
         {
-            if (report.completedRestarts == 0) previousRooms.Clear();
+            if (report.completedRestarts == 0)
+            {
+                previousRooms.Clear();
+                expansionReplay = NewRoomHistory();
+            }
             var plan = world.CompoundPlan;
             var guns = (AarisWeaponSpec[])Read(world, "choices");
             int count = 0, changed = 0;
@@ -34,7 +41,8 @@ namespace Aaris.MapReview.Editor
                     if (previousRooms.TryGetValue(key, out var prior))
                     {
                         Require(id != prior.id, "REPEATED_ROOM_PRIMARY_" + origin);
-                        if (gun != prior.gun && wall != prior.wall) changed++;
+                        if ((gun - prior.gun).sqrMagnitude >= 1.2f * 1.2f &&
+                            (wall - prior.wall).sqrMagnitude >= 1.2f * 1.2f) changed++;
                     }
                     previousRooms[key] = (id, gun, wall);
                     count++;
@@ -45,10 +53,10 @@ namespace Aaris.MapReview.Editor
                 "rooms=" + count + " moved=" + changed);
         }
 
-        private static object MakeRoomPlan(AarisArchitecturalTraversal route, string origin, uint seed)
+        private static object MakeRoomPlan(AarisArchitecturalTraversal route, string origin, uint seed, object history)
         {
             var type = typeof(AarisWeaponLootWorld).Assembly.GetType("Aaris.MapReview.AarisRoomLoot", true);
-            var layout = Call(type, "Create", route, origin, seed);
+            var layout = Call(type, "Create", route, origin, seed, history);
             Require(layout != null, "No room plan for " + origin);
             return layout;
         }
@@ -91,7 +99,7 @@ namespace Aaris.MapReview.Editor
                     previous = id;
                     Require(gloo.TryGetValue(index, out object site) && (Vector3)Read(site, "position") == wall &&
                         (Vector2)Read(site, "compoundOffset") == new Vector2(wall.x - gun.x, wall.z - gun.z) &&
-                        (wall - gun).sqrMagnitude > 1f, "ROOM_GLOO_MISSING_" + home.Origin);
+                        (wall - gun).sqrMagnitude >= 2.499f * 2.499f, "ROOM_GLOO_MISSING_" + home.Origin);
                 }
             }
             Require(saved == 175 && added == world.RuntimeCompoundCount * 2 && gloo.Count == used.Count,
@@ -286,15 +294,20 @@ namespace Aaris.MapReview.Editor
             Set(c, "roomFloor", floor);
             Set(c, "kind", "indoor");
             Vector3[] previous = null;
-            for (uint seed = 1; seed <= 8; seed++)
+            object history = NewRoomHistory();
+            for (uint seed = 1; seed <= 32; seed++)
             {
-                var plan = MakeRoomPlan(home, home.name, seed);
+                var plan = MakeRoomPlan(home, home.name, seed, history);
                 var rooms = (Array)Read(plan, "rooms");
                 var points = new List<Vector3>();
+                int address = 0;
                 foreach (object room in rooms)
                 {
-                    points.Add((Vector3)Read(room, "gun"));
-                    points.Add((Vector3)Read(room, "gloo"));
+                    Vector3 gun = (Vector3)Read(room, "gun"), wall = (Vector3)Read(room, "gloo");
+                    Require((gun - wall).sqrMagnitude >= 2.499f * 2.499f, "ROOM_PAIR_SPACING " + home.name);
+                    Call(history, "RememberSpots", home.name, address++, gun, wall);
+                    points.Add(gun);
+                    points.Add(wall);
                 }
                 points.Add((Vector3)Read(plan, "ammo"));
                 points.Add((Vector3)Read(plan, "medical"));
@@ -303,6 +316,9 @@ namespace Aaris.MapReview.Editor
                 {
                     var p = points[i];
                     if (previous != null) Require(p != previous[i], "Repeated placement " + home.name);
+                    if (previous != null && i < rooms.Length * 2)
+                        Require((p - previous[i]).sqrMagnitude >= 1.2f * 1.2f,
+                            "ROOM_REMATCH_TOO_CLOSE " + home.name + " seed=" + seed + " item=" + i);
                     for (int j = 0; j < i; j++)
                         Require((p - points[j]).sqrMagnitude >= 1f, "Overlapping supplies " + home.name);
                     Set(c, "x", p.x); Set(c, "y", p.y); Set(c, "z", p.z);

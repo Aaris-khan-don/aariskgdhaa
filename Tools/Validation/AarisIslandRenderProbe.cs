@@ -25,7 +25,7 @@ public static class AarisIslandRenderProbe
     private static Action<bool, Vector3> limit;
     private static string output;
     private static string[] cases = { "critical", "limited" };
-    private static bool forest, severe, compareSingles, singlesActive;
+    private static bool forest, severe, compareSingles, singlesActive, compareTreeLod;
     private static AarisChunkFallbackVisibility[] singles;
     private static MethodInfo enableSingle, disableSingle;
     private static int warmedView = -1;
@@ -88,10 +88,12 @@ public static class AarisIslandRenderProbe
         if (!Application.isBatchMode || string.IsNullOrEmpty(output) || Directory.Exists(output) ||
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             throw new InvalidOperationException("Use an isolated graphical batch and a fresh output directory");
-        compareSingles = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SINGLES") == "1";
-        severe = compareSingles || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SEVERE") == "1";
+        compareTreeLod = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_TREE_LOD") == "1";
+        compareSingles = !compareTreeLod && Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SINGLES") == "1";
+        severe = compareTreeLod || compareSingles || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SEVERE") == "1";
         forest = severe || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOREST") == "1";
-        if (compareSingles) cases = new[] { "groups", "singles", "groupsAgain", "singlesAgain" };
+        if (compareTreeLod) cases = new[] { "base", "middle", "low", "baseAgain" };
+        else if (compareSingles) cases = new[] { "groups", "singles", "groupsAgain", "singlesAgain" };
         else if (severe) cases = new[] { "severe", "limited", "reference", "limitedAgain" };
         else if (forest) cases = new[] { "temporary", "wide", "critical", "lod", "grass", "terrain", "repeat" };
         Directory.CreateDirectory(output);
@@ -156,9 +158,19 @@ public static class AarisIslandRenderProbe
         try
         {
             int pose = sample / cases.Length;
-            if (pose == 3) { Finish(0); return; }
+            if (pose == (compareTreeLod ? 7 : 3)) { Finish(0); return; }
             string mode = cases[sample % cases.Length];
             if (pose == 0) view.transform.SetPositionAndRotation(start, rotation);
+            else if (pose >= 3)
+            {
+                // Repeat a forest turn from one point, then two heights on
+                // the fixed forest drop route with the same horizontal aim.
+                bool flight = pose >= 5;
+                Vector3 eye = flight ? new Vector3(-530f, pose == 5 ? 155f : 48f, -170f)
+                    : new Vector3(-513.9745f, 17.1f, -136.9503f);
+                view.transform.SetPositionAndRotation(eye, Quaternion.Euler(flight ? 35f : 4f,
+                    flight ? 90f : pose == 3 ? -60f : 60f, 0f));
+            }
             else
             {
                 Vector3 point = pose == 1 ? new Vector3(-575, 0, -212) : new Vector3(65, 0, 100);
@@ -177,11 +189,11 @@ public static class AarisIslandRenderProbe
                 {
                     // Hold the first overload tier constant. Only the group
                     // visibility changes between members of each pair.
-                    tile.treeLODBiasMultiplier = 1f;
-                    tile.treeDistance = 240f;
+                    tile.treeLODBiasMultiplier = mode == "middle" ? .85f : mode == "low" ? .75f : 1f;
+                    tile.treeDistance = pose == 5 ? 280f : 240f;
                     tile.treeBillboardDistance = 55f;
                     tile.treeMaximumFullLODCount = 150;
-                    tile.detailObjectDistance = 28f;
+                    tile.detailObjectDistance = pose == 5 ? 12f : 28f;
                     tile.heightmapPixelError = 12f;
                     tile.basemapDistance = 72f;
                     continue;
@@ -194,7 +206,7 @@ public static class AarisIslandRenderProbe
                 tile.heightmapPixelError = mode == "terrain" ? 32f : 16f;
                 tile.basemapDistance = 48f;
             }
-            bool limited = severe ? mode == "limited" || mode == "limitedAgain" : forest || mode == "limited";
+            bool limited = compareTreeLod || (severe ? mode == "limited" || mode == "limitedAgain" : forest || mode == "limited");
             BindSingles(!compareSingles || mode == "singles" || mode == "singlesAgain");
             limit(compareSingles || limited, view.transform.position);
             // Warm every visibility transition before comparing submissions.
