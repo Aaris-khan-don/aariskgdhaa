@@ -25,6 +25,7 @@ namespace Aaris.MapReview.Editor
         private static GameObject root, actor, player, lowCeiling;
         private static Vector3 motionOrigin, lastMotionPosition;
         private static Quaternion lastMotionRotation;
+        private static int lastBreakawayFrame;
         private static float motionBegan, stoppedPhase;
         private static bool stoppedPhaseSaved, extendedCrouchObservation;
         private static Quaternion firstHeldChestRotation;
@@ -124,6 +125,8 @@ namespace Aaris.MapReview.Editor
             public string scope = "Actual production AarisOfflineRival Initialize/Update and Humanoid graph in Editor Play Mode, controlled daylight floor and an explicitly recorded fixed simulation timestep. The real native GameView camera is submitted during observation so ordinary Animator culling sees the actual actor. No authored scene changes. The selected simulation rate is not measured runtime FPS; explicit Editor rendering, photos and reflection are QA overhead, not Android timing or full-map evidence.";
             public int simulationHz, simulationDeltaSamples;
             public float breakawayMetres, breakawayLateralMetres, breakawayPeakSpeed, breakawayPeakYaw;
+            public int breakawayFrames;
+            public float firstBreakawayYaw, secondBreakawayYaw;
             public int constantScaleSamples;
             public bool reentryScaleRestored;
             public bool footProbeCrowdPassed;
@@ -758,7 +761,28 @@ namespace Aaris.MapReview.Editor
                 Physics.SyncTransforms();
                 Set(bot, "aimHoldUntil", Time.time + 3f);
                 lastMotionRotation = actor.transform.rotation;
+                lastBreakawayFrame = Time.frameCount;
                 motionBegan = Time.time; phase = 17; return;
+            }
+            // The first turn happens in the frame that acquires the nearby
+            // player, before phase 18. Measure every consecutive frame. Using
+            // the pre-acquisition pose one frame later charges two turns to
+            // one delta and also misses the first speed sample.
+            if (phase == 17 || phase == 18)
+            {
+                Require(Time.frameCount == lastBreakawayFrame + 1 && Time.deltaTime > 0f,
+                    "BREAKAWAY_REQUIRES_CONSECUTIVE_FRAMES");
+                float turnRate = Quaternion.Angle(lastMotionRotation, actor.transform.rotation) / Time.deltaTime;
+                report.breakawayPeakYaw = Mathf.Max(report.breakawayPeakYaw, turnRate);
+                report.breakawayPeakSpeed = Mathf.Max(report.breakawayPeakSpeed, Get<float>(bot, "rivalActualSpeed"));
+                if (phase == 18 || Get<float>(bot, "breakawayUntil") > Time.time)
+                {
+                    if (report.breakawayFrames == 0) report.firstBreakawayYaw = turnRate;
+                    if (report.breakawayFrames == 1) report.secondBreakawayYaw = turnRate;
+                    report.breakawayFrames++;
+                }
+                lastBreakawayFrame = Time.frameCount;
+                lastMotionRotation = actor.transform.rotation;
             }
             if (phase == 17)
             {
@@ -773,11 +797,8 @@ namespace Aaris.MapReview.Editor
             }
             if (phase == 18)
             {
-                report.breakawayPeakSpeed = Mathf.Max(report.breakawayPeakSpeed, Get<float>(bot, "rivalActualSpeed"));
-                report.breakawayPeakYaw = Mathf.Max(report.breakawayPeakYaw,
-                    Quaternion.Angle(lastMotionRotation, actor.transform.rotation) / Time.deltaTime);
-                lastMotionRotation = actor.transform.rotation;
                 if (elapsed < 1.25f) return;
+                Require(report.breakawayFrames >= report.simulationHz, "BREAKAWAY_MISSING_SAMPLES");
                 Vector3 step = actor.transform.position - motionOrigin;
                 report.breakawayMetres = Vector3.Dot(step, -approachForward);
                 report.breakawayLateralMetres = Mathf.Abs(Vector3.Dot(step, Vector3.Cross(Vector3.up, approachForward)));
