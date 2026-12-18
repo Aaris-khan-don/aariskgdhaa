@@ -11,7 +11,8 @@ namespace Aaris.MapReview
     {
         [Header("Offline cover balance")]
         private const int MaximumCarriedWalls = 15;
-        [SerializeField, Range(1, MaximumCarriedWalls)] private int carriedWalls = 5;
+        private const int StarterWalls = 1;
+        private int carriedWalls = StarterWalls;
         [SerializeField, Min(1f)] private float minimumDistance = 2.3f;
         [SerializeField, Min(2f)] private float maximumDistance = 10f;
         [SerializeField, Min(1f)] private float wallHealth = 600f;
@@ -64,6 +65,7 @@ namespace Aaris.MapReview
         public void ResetForNewMatch()
         {
             CancelAim();
+            carriedWalls = StarterWalls;
             prepareCoverUntil = 0f;
             nextDeployment = 0f;
         }

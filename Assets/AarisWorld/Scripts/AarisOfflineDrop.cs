@@ -33,6 +33,8 @@ namespace Aaris.MapReview
         private CharacterController capsule;
         private AarisBattleActions combat;
         private Camera view;
+        private AarisBoardingScreen boarding;
+        private float dragYaw;
         private AarisOfflineDropHud hud;
         private AarisVehicleSession vehicle;
         private Canvas battleCanvas, weaponCanvas;
@@ -151,6 +153,22 @@ namespace Aaris.MapReview
             combat = GetComponent<AarisBattleActions>();
             vehicle = GetComponent<AarisVehicleSession>();
             view = footMotor != null ? footMotor.AimCamera : Camera.main;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // A player added during Start may render before our own Start.
+            if (view != null && isActiveAndEnabled)
+            {
+                boarding = gameObject.AddComponent<AarisBoardingScreen>();
+                boarding.Begin(view);
+            }
+#endif
+        }
+
+        private void EndBoarding()
+        {
+            if (boarding == null) return;
+            boarding.enabled = false; // Restore the exact saved camera before rendering.
+            Destroy(boarding);
+            boarding = null;
         }
 
         private void Start()
@@ -201,7 +219,7 @@ namespace Aaris.MapReview
 
             BuildFlightPath();
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // Let URP render the opening terrain before loading the authored plane.
+            // Keep the opening view covered until the model and HUD are ready.
             StartCoroutine(LoadPlaneAndBeginFlight());
 #else
             plane = AarisOfflineDropVisuals.CreatePlane(pathStart,
@@ -244,6 +262,10 @@ namespace Aaris.MapReview
             if (!isActiveAndEnabled) yield break;
             plane = AarisOfflineDropVisuals.CreatePlane(pathStart,
                 planeHeadingRotation, out propellers, source, highDetail, true);
+            // Do not stack canvas construction and the first world render on
+            // the same frame as native hierarchy and material integration.
+            yield return null;
+            if (!isActiveAndEnabled) yield break;
             CompleteFlightSetup();
         }
 #endif
@@ -270,6 +292,7 @@ namespace Aaris.MapReview
             }
             previousMouse = Input.mousePosition;
             planeReady = true;
+            EndBoarding();
         }
 
         private IEnumerator PrepareCanopyForFlight()
@@ -567,7 +590,9 @@ namespace Aaris.MapReview
         private void ApplyLookDrag(Vector2 pixels)
         {
             float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), 0.75f, 1.5f);
-            yaw += pixels.x * 0.18f * scale;
+            float delta = pixels.x * 0.18f * scale;
+            yaw += delta;
+            dragYaw += delta;
             pitch = Mathf.Clamp(pitch + pixels.y * 0.15f * scale, -55f, 70f);
         }
 
@@ -1192,8 +1217,16 @@ namespace Aaris.MapReview
                 float age = Mathf.Max(0f, Time.time - airborneSince);
                 orbitSeconds = Mathf.Min(.05f, orbitSeconds) * Mathf.Lerp(.15f, 1f, age / .32f);
             }
-            Vector3 next = Vector3.Lerp(view.transform.position + cameraTravel,
-                pos, 1f - Mathf.Exp(-7f * orbitSeconds));
+            // Move around the subject, not across the chord. A half-turn
+            // previously drove the camera through the aircraft, then applied
+            // a second delay to the look direction. Keep positional easing
+            // for ejection, canopy motion and obstacle recovery only.
+            Vector3 carried = view.transform.position + cameraTravel;
+            Quaternion turn = Quaternion.Euler(0f, dragYaw, 0f);
+            if (dragYaw != 0f) carried = focus + turn * (carried - focus);
+            dragYaw = 0f;
+            Vector3 next = phase == DropPhase.InPlane ? pos :
+                Vector3.Lerp(carried, pos, 1f - Mathf.Exp(-7f * orbitSeconds));
             cameraTravel = Vector3.zero;
             // The camera can cross a wall during the interpolated step even
             // when the final target is safe. Sweep that actual step too.
@@ -1207,9 +1240,12 @@ namespace Aaris.MapReview
             view.transform.position = next;
             Vector3 lookDirection = focus - next;
             if (lookDirection.sqrMagnitude > 0.00000001f)
-                view.transform.rotation = Quaternion.Slerp(view.transform.rotation,
-                    Quaternion.LookRotation(lookDirection, Vector3.up),
-                    1f - Mathf.Exp(-9f * Time.deltaTime));
+            {
+                Quaternion aim = Quaternion.LookRotation(lookDirection, Vector3.up);
+                view.transform.rotation = phase == DropPhase.InPlane ? aim :
+                    Quaternion.Slerp(turn * view.transform.rotation, aim,
+                        1f - Mathf.Exp(-9f * Time.deltaTime));
+            }
         }
 
         private void RestoreFootControls()
@@ -1245,6 +1281,7 @@ namespace Aaris.MapReview
 
         private void OnDisable()
         {
+            EndBoarding();
             RetireAircraft();
 #if UNITY_ANDROID && !UNITY_EDITOR
             RetireLandedCanopy();

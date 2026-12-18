@@ -17,7 +17,11 @@ namespace Aaris.MapReview
         internal readonly Room[] rooms;
         internal readonly Collider floor;
         internal readonly uint weaponSeed;
-        internal Vector3 ammo, medical, armor;
+        internal Vector3 ammo, medical, armor, extra, roofGun;
+        internal int extraIndex = -1, roofIndex = -1;
+        internal bool hasExtra, extraWeapon, hasRoof;
+        internal AarisSupplyKind extraSupply;
+        internal int AdditionalWeapons => rooms.Length - 1 + (extraWeapon ? 1 : 0) + (hasRoof ? 1 : 0);
         private Vector3 center, right, forward;
         private float halfWidth, halfDepth, partition, rise;
 
@@ -89,8 +93,47 @@ namespace Aaris.MapReview
 
                 Vector3 basePoint = center + Vector3.up * (i >= perFloor ? rise : 0f);
                 plan.PlacePair(i, basePoint, minX, maxX, minZ, maxZ, origin, ref seed, previous);
+                if (i == 0) plan.PlanExtra(minX, maxX, minZ, maxZ);
+            }
+            if (traversal.TryRoofLanding(out Vector3 landing))
+            {
+                // Move away from the stair exit and parapets. The landing
+                // itself remains free for the separately streamed supply.
+                Vector3 target = center;
+                target.y = landing.y;
+                plan.hasRoof = true;
+                plan.roofGun = Vector3.Lerp(landing, target,
+                    Mathf.Lerp(.48f, .94f, AarisWeaponRandom.Next01(ref seed)));
             }
             return plan;
+        }
+
+        // Sample the same cleared entry footprint, including its stair
+        // exclusions. Keep the original rolls independent of the extra slot.
+        private void PlanExtra(float left, float rightEdge, float front, float back)
+        {
+            uint seed = weaponSeed ^ 0xD35961CFu;
+            float best = 1f;
+            for (int i = 0; i < 8; i++)
+            {
+                float u = AarisWeaponRandom.Next01(ref seed) * .15f;
+                float v = AarisWeaponRandom.Next01(ref seed) * .15f;
+                float x = Mathf.Lerp(left, rightEdge, (i & 1) == 0 ? u : 1f - u);
+                float z = Mathf.Lerp(front, back, (i & 2) == 0 ? v : 1f - v);
+                Vector3 p = center + right * x + forward * z;
+                float space = Mathf.Min((p - rooms[0].gun).sqrMagnitude, (p - rooms[0].gloo).sqrMagnitude);
+                space = Mathf.Min(space, Mathf.Min((p - ammo).sqrMagnitude, (p - medical).sqrMagnitude));
+                space = Mathf.Min(space, (p - armor).sqrMagnitude);
+                if (space < best) continue;
+                best = space;
+                extra = p;
+                hasExtra = true;
+            }
+            if (!hasExtra) return;
+            float roll = AarisWeaponRandom.Next01(ref seed);
+            extraWeapon = rooms.Length == 1 || roll < .4f;
+            extraSupply = roll < .62f ? AarisSupplyKind.Ammo :
+                roll < .84f ? AarisSupplyKind.Medkit : AarisSupplyKind.FragPickup;
         }
 
         // These five landmarks have no reliable walk-in route to the old

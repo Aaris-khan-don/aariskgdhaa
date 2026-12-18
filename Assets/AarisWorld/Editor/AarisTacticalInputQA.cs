@@ -168,7 +168,7 @@ namespace Aaris.MapReview.Editor
                 else if (kind.StartsWith("aim-", StringComparison.Ordinal))
                 {
                     wall.BeginAim();
-                    passed = !wall.Aiming && wall.Count == 5;
+                    passed = !wall.Aiming && wall.Count == 1;
                 }
                 else passed = wall.CanUse == (kind == "wall-valid");
 

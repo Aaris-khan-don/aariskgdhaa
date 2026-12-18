@@ -260,7 +260,48 @@ namespace Aaris.MapReview.Editor
                 "UNBOUNDED_WEAPON_PLANNING");
             VerifyLootGrid(world);
             VerifyRoomArrival(world);
+            VerifyHouseBonuses(world);
             Debug.Log("ROOM_PLANNING_PASS candidates=" + data.Length + " yields=" + yields);
+        }
+
+        private static void VerifyHouseBonuses(AarisWeaponLootWorld world)
+        {
+            var choices = (AarisWeaponSpec[])Read(world, "choices");
+            var candidates = (Array)Read(world, "candidates");
+            var allGuns = new HashSet<string>();
+            int houses = 0, roofs = 0, extraGuns = 0, supplies = 0;
+            for (int h = 0; h < world.CompoundPlan.HomeCount; h++)
+            {
+                var home = world.CompoundPlan.GetHome(h);
+                var layout = Call(world, "RoomsFor", home.Origin);
+                if (layout == null || Read(layout, "floor") is TerrainCollider) continue;
+                houses++;
+                var ids = new HashSet<string>();
+                foreach (var room in (Array)Read(layout, "rooms"))
+                    Require(ids.Add(choices[(int)Read(room, "gunIndex")].id), "Duplicate room weapon");
+                int extra = (int)Read(layout, "extraIndex");
+                if (extra >= 0)
+                {
+                    Require(ids.Add(choices[extra].id), "Duplicate entry weapon " + home.Origin);
+                    extraGuns++;
+                }
+                else if ((bool)Read(layout, "hasExtra")) supplies++;
+                Require(ids.Count >= 2, "Missing second gun " + home.Origin);
+                int roof = (int)Read(layout, "roofIndex");
+                if ((bool)Read(layout, "hasRoof"))
+                {
+                    Require(roof >= 0 && (bool)Read(candidates.GetValue(roof), "rooftop") &&
+                        ids.Add(choices[roof].id), "Missing or duplicate roof weapon " + home.Origin);
+                    Vector3 p = (Vector3)Read(layout, "roofGun");
+                    Call(world, "CollectNearbyCandidateIndices", p);
+                    Require((int)Call(world, "PrioritizeRoom", p, 1f) == roof, "Roof lost arrival priority");
+                    roofs++;
+                }
+                allGuns.UnionWith(ids);
+            }
+            Require(houses == 83 && roofs == 12 && extraGuns > 0 && supplies > 0 &&
+                allGuns.Count == 7, "House bonus coverage " + houses + "/" + roofs + "/" + allGuns.Count);
+            Debug.Log($"HOUSE_PACKS homes={houses} roofGuns={roofs} bonusGuns={extraGuns} bonusSupplies={supplies} weaponTypes={allGuns.Count}");
         }
 
         // At either end of the pair, with no visual yet, check which
@@ -446,6 +487,34 @@ namespace Aaris.MapReview.Editor
                         "ROOM_FLOOR_FAIL " + home.name + " seed=" + seed + " item=" + i + " at " + p);
                     if (checks == 1) VerifyOccupiedRoomSlot(world, args, p);
                     checks++;
+                }
+                if (!exterior)
+                {
+                    Require(rooms.Length >= 2 || (bool)Read(plan, "extraWeapon"), "Single gun " + origin);
+                    if ((bool)Read(plan, "hasExtra")) CheckExtra("extra", false);
+                    if ((bool)Read(plan, "hasRoof")) CheckExtra("roofGun", true);
+
+                    void CheckExtra(string field, bool rooftop)
+                    {
+                        Vector3 p = (Vector3)Read(plan, field);
+                        foreach (var existing in points)
+                            Require((p - existing).sqrMagnitude >= 1f, "Bonus overlap " + origin);
+                        if (rooftop)
+                        {
+                            object[] landing = { default(Vector3) };
+                            Require((bool)Call(home, "TryRoofLanding", landing) &&
+                                (p - (Vector3)landing[0]).sqrMagnitude >= 1.5f * 1.5f, "Stair exit blocked " + origin);
+                        }
+                        Set(c, "rooftop", rooftop);
+                        Set(c, "x", p.x); Set(c, "y", p.y); Set(c, "z", p.z);
+                        object[] args = { c, terrains, default(Vector3), default(Vector3), 0f, 0f, false };
+                        Require((bool)Call(world, "TryResolve", args) &&
+                            ((Vector3)args[2] - p).sqrMagnitude < .01f,
+                            "BONUS_FLOOR_FAIL " + origin + " seed=" + seed + " " + field + " at " + p);
+                        Set(c, "rooftop", false);
+                    }
+                    if ((bool)Read(plan, "hasExtra")) checks++;
+                    if ((bool)Read(plan, "hasRoof")) checks++;
                 }
                 previous = points.ToArray();
             }
