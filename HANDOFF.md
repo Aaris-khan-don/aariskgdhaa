@@ -1,3 +1,7 @@
+## Start flight and home loot validation from b598423a
+
+Branch codex/match-entry-loot-rival-pacing at d332c4f2c61d7fc33585c96d76c3311e3b5d7927 adds an Android boarding screen, aerial orbit changes, a one-wall starter and additional entry and roof loot. Confirmed the selected checkout at b598423a with 2,020 materialized LFS files. The isolated Unity import and 48 drop asset checks passed. Island placement validation, bot and frame pacing changes, review, merge and checkout synchronization are pending. No Android build was started.
+
 ## Merged PR 311 and verified b598423a on the selected checkout
 
 Forest camera pacing, flight recovery and match loot improvements are merged into main at b598423a876aa13648f9ea3e425204a7f7197468. The existing detached checkout was fast-forwarded from 9292f938. Its clean status, revision, tree 95993ce5d963ea93d6a5414997b1491262fbbec5 and all 11 tested files match canonical main. Reclaimed only the disposable validation copies and isolated Python packages.
