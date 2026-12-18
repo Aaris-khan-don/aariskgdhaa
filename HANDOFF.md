@@ -1,3 +1,9 @@
+## 2026-12-18 — PR #312 merged and selected Codespace synchronized
+
+[PR #312](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/312) was squash-merged into `main` at `17268b273a6c29adbffcdf82e1049850ff5473c6`. The selected Codespace was fast-forwarded from `b598423a` and verified against remote main. The checkout is clean, all 23 changed files matched the tested copy and all 2,020 LFS files are hydrated. The private test copy was removed.
+
+Boarding keeps the island hidden until the aircraft camera and EJECT are ready. Flight swipes, bot scheduling and close-range tactics changed. Small homes receive distinct weapons, accessible roofs gain a weapon, and wall inventory starts at one and replenishes up to 15. The extended Play Mode visit test passed in six single-room homes and on all 12 stair-accessible roofs. Wall count advanced from one to seven. Earlier branch checks included 256 placement rolls, two fixed-step routes, a three-match restart fixture and 180 seconds of compact HUD combat. All six applicable pull-request workflows passed. No handset frame rate or GPU result is inferred from Editor checks. No APK build or release was started.
+
 ## 2026-12-18 — PR #312 validated through sustained combat
 
 Source head `5a260d1` passed the applicable PR workflows. Dedicated Editor runs covered async boarding at 30 and 60 fixed steps, eight live loot locations, core gameplay and 180 seconds of compact-HUD combat with all 100 initial rivals. The 256-roll room fixture and three-match restart acceptance also passed during the branch work. A separate extended visit probe was interrupted by provider shutdown. Same-machine START #314 was confirmed and a fresh terminal check succeeded. Repeating only the extended validation in a separate temporary project. No device FPS claim or APK. Merge and verify the same Codespace checkout after final review.
