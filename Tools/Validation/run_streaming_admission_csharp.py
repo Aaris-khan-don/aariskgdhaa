@@ -79,6 +79,11 @@ def fixture_source():
     frame_loop = (SRC / 'AarisMobileFrameLoop.cs').read_text()
     assert fixture.count('/* READ_GESTURE */') == 1
     fixture = fixture.replace('/* READ_GESTURE */', braced(frame_loop, 'private static void ReadGesture()'))
+    flight = (SRC / 'AarisOfflineDrop.cs').read_text()
+    leaves = (SRC / 'AarisFallingLeaves.cs').read_text()
+    defer = leaves.index('private static bool DeferWind(')
+    fixture = fixture.replace('/* DEFER_WIND */', leaves[defer:leaves.index(';', defer) + 1])
+    fixture = fixture.replace('/* FLIGHT_RETIRE */', braced(flight, 'private bool TryReserveRetirement('))
     quality_admission = 'private bool TryClaimWorldBudgetWork(bool due)'
     assert fixture.count('/* QUALITY_ADMISSION */') == 1
     fixture = fixture.replace('/* QUALITY_ADMISSION */',

@@ -46,7 +46,16 @@ namespace UnityEngine
     public sealed class AarisThirdPersonPlayer
     {
         public int MoveFingerId = -1, LookFingerId = -1;
+        public AarisOfflineDrop Flight;
         public bool isActiveAndEnabled = true;
+    }
+    public sealed class AarisOfflineDrop
+    {
+        public int LookFingerId = -1;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private int retiredVisualFrame = -1;
+        public bool TryReserveRetirement(float due) { /* FLIGHT_RETIRE */ }
+#endif
     }
     public static class AarisBattleHUD
     {
@@ -162,6 +171,7 @@ internal static class StreamingAdmissionTests
 
 #if UNITY_ANDROID && !UNITY_EDITOR
     private static void ReadGesture() { /* READ_GESTURE */ }
+    /* DEFER_WIND */
 
     // Production runtime admission helper with the complete production gate.
     // This reproduces the early Update / later native work / LateUpdate order.
@@ -1079,6 +1089,27 @@ internal static class StreamingAdmissionTests
         Input.touches = new[] { stick };
         ReadGesture();
         Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Missing right-side fallback during handoff");
+        Frame(20);
+        var flight = new AarisOfflineDrop { LookFingerId = 8 };
+        AarisBattleHUD.InputPlayer.Flight = flight;
+        Input.touches = new[] { look };
+        ReadGesture();
+        Check(AarisMobileStreamingFrameGate.CameraTurning &&
+            AarisMobileStreamingFrameGate.IsInteractionFrame, "Lost an airborne swipe crossing the screen");
+        Check(DeferWind(5.12d, 5d) && !DeferWind(5.16d, 5d), "Wind scan starved or ran into a turn");
+        float due = Time.time;
+        Check(!flight.TryReserveRetirement(due), "Destroyed a flight model on an active turn");
+        Frame(52);
+        ReadGesture();
+        Check(flight.TryReserveRetirement(due), "Continuous turns starved teardown");
+        Check(!flight.TryReserveRetirement(due), "Retired aircraft and canopy together");
+        Frame(53);
+        flight.LookFingerId = -1;
+        ReadGesture();
+        Check(!AarisMobileStreamingFrameGate.CameraTurning, "Released flight input retained camera ownership");
+        Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Teardown lost its settle frame");
+        Frame(58);
+        Check(flight.TryReserveRetirement(Time.time), "Clear frame failed to retire the other model");
         AarisBattleHUD.InputPlayer = null;
         Configure();
         int frame = 10;
