@@ -153,7 +153,7 @@ namespace Aaris.MapReview.Editor
             PlayerSettings.Android.targetArchitectures = AndroidArchitectures;
             PlayerSettings.Android.buildApkPerCpuArchitecture = false;
             PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
-            PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel33;
+            PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel35;
             // A reproducible GLES3 renderer/ETC2 pair avoids silently selecting a different
             // mobile graphics driver on each phone. HDR and render scale remain unchanged.
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);

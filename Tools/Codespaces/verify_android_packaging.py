@@ -48,9 +48,26 @@ def check_elf(stream, abi, size):
     require(loads > 0, "missing load segments")
 
 
+def check_resources(archive, stream):
+    # Android 11+ must be able to mmap the resource table. The data offset
+    # depends on the local header, whose extra fields can differ from the index.
+    resources = [i for i in archive.infolist() if i.filename == "resources.arsc"]
+    require(len(resources) == 1 and resources[0].file_size > 0, "missing or duplicate resources.arsc")
+    info = resources[0]
+    stream.seek(info.header_offset)
+    header = stream.read(30)
+    require(len(header) == 30 and header[:4] == b"PK\x03\x04", "bad resource header")
+    method = struct.unpack_from("<H", header, 8)[0]
+    require(method == info.compress_type == zipfile.ZIP_STORED, "compressed resources.arsc")
+    name_len, extra_len = struct.unpack_from("<HH", header, 26)
+    require(stream.read(name_len) == b"resources.arsc", "resource header name")
+    require((stream.tell() + extra_len) % 4 == 0, "unaligned resources.arsc")
+
+
 def check_apk(path):
     found = {abi: set() for abi in ABIS}
-    with zipfile.ZipFile(path) as archive:
+    with zipfile.ZipFile(path) as archive, open(path, "rb") as raw:
+        check_resources(archive, raw)
         for info in archive.infolist():
             if not info.filename.startswith("lib/") or not info.filename.endswith(".so"):
                 continue
