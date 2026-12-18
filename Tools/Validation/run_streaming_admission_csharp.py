@@ -79,6 +79,11 @@ def fixture_source():
     frame_loop = (SRC / 'AarisMobileFrameLoop.cs').read_text()
     assert fixture.count('/* READ_GESTURE */') == 1
     fixture = fixture.replace('/* READ_GESTURE */', braced(frame_loop, 'private static void ReadGesture()'))
+    loot = (SRC / 'AarisWeaponLootWorld.cs').read_text()
+    refresh = loot.index('private const int StreamFramesPerRefresh')
+    fixture = fixture.replace('/* LOOT_WINDOW_SIZE */', loot[refresh:loot.index(';', refresh) + 1])
+    tick = braced(loot[loot.index('public sealed class AarisWeaponLootWorld'):], 'private void Update()')
+    fixture = fixture.replace('/* LOOT_WINDOW */', tick[tick.index('if (streamFramesRemaining > 0)'):])
     flight = (SRC / 'AarisOfflineDrop.cs').read_text()
     leaves = (SRC / 'AarisFallingLeaves.cs').read_text()
     defer = leaves.index('private static bool DeferWind(')

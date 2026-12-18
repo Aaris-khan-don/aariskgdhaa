@@ -1056,6 +1056,56 @@ internal static class StreamingAdmissionTests
         Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Right lift left a stale fence");
     }
 
+    private sealed class RoomStream
+    {
+        private struct Vector3 { }
+        /* LOOT_WINDOW_SIZE */
+        private int streamFramesRemaining;
+        public int attempts, admitted;
+
+        // The poll schedule is controlled. The window and both admission
+        // calls are production code. A valid floor always awaits a model.
+        public void Tick(bool refresh)
+        {
+            if (refresh) streamFramesRemaining = StreamFramesPerRefresh;
+            var playerPosition = new Vector3();
+            float now = Time.unscaledTime;
+            /* LOOT_WINDOW */
+        }
+
+        private bool StreamNearby(Vector3 position, float now)
+        {
+            attempts++;
+            const AarisMobileStreamingFrameGate.Work work = AarisMobileStreamingFrameGate.Work.GroundLoot;
+            if (AarisMobileStreamingFrameGate.CanProbePlacement(work) &&
+                AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) admitted++;
+            return true;
+        }
+    }
+
+    private static void RoomStreamDuringTurn()
+    {
+        foreach (int fps in new[] { 30, 60 })
+        for (int offset = 0; offset < 5; ++offset)
+        {
+            Configure(4096, "Adreno 610", fps, fps);
+            var loot = new RoomStream();
+            int interval = (int)Math.Ceiling(.33 * fps);
+            for (int n = 0; n < 4 * interval + offset; n++)
+            {
+                Frame(n + 1, 1f / fps);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                AarisMobileStreamingFrameGate.ProtectInteraction(AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
+                int before = loot.attempts;
+                loot.Tick(n >= offset && (n - offset) % interval == 0);
+                if (n % 5 != 4) Check(loot.attempts == before, "Protected swipe scanned the loot grid");
+                if (n == offset + 4) Check(loot.admitted == 1, "Turn stranded a room pickup");
+            }
+            int expected = 4 * Math.Min(3, interval / 5);
+            Check(loot.attempts == expected && loot.admitted == expected, "Lost or banked room attempts");
+        }
+    }
+
     private static void StickTiming()
     {
         // A diagonal joystick drag and a long camera swipe can cross the
@@ -2612,6 +2662,7 @@ internal static class StreamingAdmissionTests
         LateColliderRelease();
         RivalPacingTests.Run();
         StickTiming();
+        RoomStreamDuringTurn();
         CompletedFrameMarkers();
         SustainedTurn();
         GroundStreamProgress();

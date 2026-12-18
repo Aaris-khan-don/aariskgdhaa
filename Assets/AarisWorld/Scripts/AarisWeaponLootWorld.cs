@@ -1792,6 +1792,14 @@ namespace Aaris.MapReview
 #endif
             if (streamFramesRemaining > 0)
             {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // A 330 ms poll can repeat every 10 or 20 frames, always
+                // missing the fifth-frame slot during a sustained turn.
+                // Keep the three attempts for frames where the gate could
+                // admit them. Never bank more than one refresh window.
+                if (AarisMobileStreamingFrameGate.PaceOptionalWork &&
+                    AarisMobileStreamingFrameGate.WorldWorkReserved) return;
+#endif
                 streamFramesRemaining--;
                 if (StreamNearby(playerPosition, now)) return;
                 streamFramesRemaining = 0;
@@ -1927,12 +1935,14 @@ namespace Aaris.MapReview
             {
                 int index = nearbyCandidateIndices[j];
                 var c = candidates[index];
-                if (c.roomFloor == null || consumed[index] || now < nextCandidateProbeAt[index] ||
-                    IsCurrentlyActive(index) || !c.roomFloor.enabled) continue;
+                if (consumed[index] || now < nextCandidateProbeAt[index]) continue;
                 float dx = c.x - position.x, dz = c.z - position.z, dy = c.y - position.y;
                 float distance = dx * dx + dz * dz + dy * dy;
                 if (Mathf.Abs(dy) > 1.8f) distance += 36f;
-                if (distance >= nearest) continue;
+                // Most members of the cached 64 m cells are outside the
+                // 12 m room radius. Reject them before native object checks.
+                if (distance >= nearest || c.roomFloor == null ||
+                    IsCurrentlyActive(index) || !c.roomFloor.enabled) continue;
                 nearest = distance;
                 best = j;
             }
