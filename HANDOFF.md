@@ -1,3 +1,9 @@
+## 18 December 2026 | PR #309 in verification
+
+PR #309 reviews b94e72fa08f5141ccdaf381cd5ad0d797897feda from b192c8a3f701d7b41ce11999e644798b52806831. The 17 intended files match the reviewed tree 819bfc8ef1128b23d07a46827b8ac0362a01e80d. Eight GitHub checks passed and two were skipped. Android simulation passed 28,860 streaming admission assertions and the Editor and desktop variants passed 606 each. The fixture now drives production gesture handling, wind deferral and flight teardown through crossed screen positions and a sustained turn. The Android symbol build of 113 runtime files reported no warnings or errors.
+
+The selected workspace shut down during a route test. Its original checkout stayed clean at the base. The same saved workspace resumed successfully and a new disposable test project is being prepared for the remaining Editor runs. The interrupted route is excluded. Main has not yet been merged. Phone profiling, GPU timing and visual confirmation on hardware remain open. No APK requested or started.
+
 ## 18 December 2026 | Forest turns and room loot in verification
 
 Work on perf/aris-forest-rematches from main b192c8a3f701d7b41ce11999e644798b52806831 has reached 2b46b1e20557d5b1c555b037f1767fd02179b4a4. The existing checkout remains on the base while a disposable copy runs Unity 6000.3.26f1 tests. No APK or phone run.
