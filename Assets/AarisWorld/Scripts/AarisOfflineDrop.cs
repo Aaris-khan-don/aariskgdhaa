@@ -42,6 +42,7 @@ namespace Aaris.MapReview
         private bool canopyRequested;
         private float nextHeightSample, nextContactSample;
         private float sampledGroundClearance = float.PositiveInfinity;
+        private bool sampledHighView;
         private float noGroundContactSince = -1f;
         private GameObject plane, canopy, preparedCanopy;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -102,12 +103,16 @@ namespace Aaris.MapReview
         public bool HasLanded => phase == DropPhase.Landed;
         public bool IsFreefall => phase == DropPhase.Freefall;
         internal bool IsRidingAircraft => controlsSuspended && phase == DropPhase.InPlane;
-        // Reuse telemetry. A lost support sample must not keep the cheap
-        // aerial view active during a low canopy approach.
+        // A canopy crossing a roof or a ridge can repeatedly cross 115 m.
+        // Keep the usual descent threshold, then require 15 m of clearance
+        // before switching the terrain, shadows and render target back.
+        // Invalid telemetry always releases the aerial cap.
+        private static bool UseHighView(bool wasHigh, float clearance) =>
+            clearance > (wasHigh ? 115f : 130f) && !float.IsInfinity(clearance);
+
         internal bool HighAltitudeView => IsRidingAircraft ||
             (controlsSuspended && !HasLanded &&
-                ((IsFreefall && Time.time - airborneSince < .2f) ||
-                 (sampledGroundClearance > 115f && !float.IsInfinity(sampledGroundClearance))));
+                ((IsFreefall && Time.time - airborneSince < .2f) || sampledHighView));
         internal bool WaitingForAircraftVisual => IsRidingAircraft && !planeReady;
         // The aircraft crosses several districts before the landing site is
         // known. Keep their always-resident silhouettes. At 200 m the fastest
@@ -409,6 +414,7 @@ namespace Aaris.MapReview
                 {
                     nextHeightSample = Time.time + 0.10f;
                     sampledGroundClearance = reliableHeight ? height : float.PositiveInfinity;
+                    sampledHighView = UseHighView(sampledHighView, sampledGroundClearance);
                 }
                 if (Input.GetKeyDown(KeyCode.Space) && phase == DropPhase.Freefall) canopyRequested = true;
                 if (phase == DropPhase.Freefall)

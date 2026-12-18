@@ -35,12 +35,12 @@ namespace Aaris.MapReview
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetRequests() => pending.Clear();
 
-        private static T Poll<T>(string resource) where T : UnityEngine.Object
+        private static T Poll<T>(string resource, bool due = true) where T : UnityEngine.Object
         {
             if (!pending.TryGetValue(resource, out ResourceRequest request))
             {
                 request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<T>(resource,
-                    AarisMobileStreamingFrameGate.Work.GroundSupply, due: true);
+                    AarisMobileStreamingFrameGate.Work.GroundSupply, due);
                 if (request != null) pending.Add(resource, request);
                 return null;
             }
@@ -50,6 +50,24 @@ namespace Aaris.MapReview
             if (asset != null) pending.Remove(resource);
             return asset;
         }
+
+        private const string WallMesh = "AarisLootGlooCanister";
+        private const string MedicalMesh = "AarisLootMedical";
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // Share the requests with the normal spatial scan. Flight may end
+        // between any two calls. Leave mesh upload and creation to the site.
+        internal static bool PrefetchRoomMeshes() =>
+            Warm(ref canister, WallMesh) && Warm(ref medical, MedicalMesh);
+
+        private static bool Warm(ref Mesh mesh, string path)
+        {
+            if (mesh != null) return true;
+            mesh = Poll<Mesh>(path, due: false);
+            // A completed miss must not prevent the second kind warming.
+            return mesh != null || (pending.TryGetValue(path, out var request) && request.isDone);
+        }
+#endif
 
         private static bool PrepareFinish()
         {
@@ -82,11 +100,11 @@ namespace Aaris.MapReview
             switch (kind)
             {
                 case AarisSupplyKind.Ammo: return Shared(ref crate, "AarisLootAmmoCrate", streaming);
-                case AarisSupplyKind.Medkit: return Shared(ref medical, "AarisLootMedical", streaming);
+                case AarisSupplyKind.Medkit: return Shared(ref medical, MedicalMesh, streaming);
                 case AarisSupplyKind.Helmet: return Shared(ref helmet, "AarisLootHelmet", streaming);
                 case AarisSupplyKind.Backpack: return Shared(ref backpack, "AarisLootBackpack", streaming);
                 case AarisSupplyKind.VestKit: return Shared(ref vest, "AarisLootVestKit", streaming);
-                case AarisSupplyKind.GlooCanister: return Shared(ref canister, "AarisLootGlooCanister", streaming);
+                case AarisSupplyKind.GlooCanister: return Shared(ref canister, WallMesh, streaming);
                 case AarisSupplyKind.FragPickup: return Shared(ref grenade, "AarisLootFragPickup", streaming);
                 default: return null;
             }
