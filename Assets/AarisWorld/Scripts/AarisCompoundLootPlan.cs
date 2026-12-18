@@ -22,19 +22,45 @@ namespace Aaris.MapReview
         }
 
         private readonly Home[] homes;
-        // Offline rematches only need the last model ID at each address. Keep
-        // no scene objects, pickup state or inventory references between maps.
+        // Only values survive an offline restart. Never retain a scene object,
+        // pickup state or inventory reference between maps.
         internal sealed class RoomHistory
         {
-            private readonly Dictionary<(string, int), string> ids =
-                new Dictionary<(string, int), string>(256);
+            private struct LastRoll
+            {
+                internal string id;
+                internal Vector3 gun, gloo;
+                internal bool placed;
+            }
+            private readonly Dictionary<(string, int), LastRoll> rolls =
+                new Dictionary<(string, int), LastRoll>(256);
 
             internal string Previous(string origin, int room) =>
-                ids.TryGetValue((origin, room), out string id) ? id : null;
+                rolls.TryGetValue((origin, room), out var roll) ? roll.id : null;
 
             internal void Remember(string origin, int room, AarisWeaponSpec choice)
             {
-                if (choice != null) ids[(origin, room)] = choice.id;
+                if (choice == null) return;
+                rolls.TryGetValue((origin, room), out var roll);
+                roll.id = choice.id;
+                rolls[(origin, room)] = roll;
+            }
+
+            internal void RememberSpots(string origin, int room, Vector3 gun, Vector3 gloo)
+            {
+                rolls.TryGetValue((origin, room), out var roll);
+                roll.gun = gun;
+                roll.gloo = gloo;
+                roll.placed = true;
+                rolls[(origin, room)] = roll;
+            }
+
+            internal bool RepeatsSpot(string origin, int room, Vector3 gun, Vector3 gloo)
+            {
+                if (!rolls.TryGetValue((origin, room), out var roll) || !roll.placed) return false;
+                const float clearance = 1.2f;
+                return (gun - roll.gun).sqrMagnitude < clearance * clearance ||
+                    (gloo - roll.gloo).sqrMagnitude < clearance * clearance;
             }
         }
         private int homeCount;

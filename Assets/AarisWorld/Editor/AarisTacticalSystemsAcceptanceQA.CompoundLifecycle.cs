@@ -64,6 +64,17 @@ namespace Aaris.MapReview.Editor
         private static void RetainCompoundGenerationForRestart()
         {
             Require(compoundExpansion != null && compoundWorld != null, "RESTART_COMPOUND_OWNERS_MISSING");
+            // Rebuild next match's expected expansion positions from what
+            // actually registered this match, independently of the live ledger.
+            var plan = compoundWorld.CompoundPlan;
+            for (int i = plan.AuthoredHomeCount; i < plan.HomeCount; i++)
+            {
+                string origin = plan.GetHome(i).Origin;
+                var layout = Call(compoundWorld, "RoomsFor", origin);
+                int address = 0;
+                foreach (object room in (Array)Read(layout, "rooms"))
+                    Call(expansionReplay, "RememberSpots", origin, address++, Read(room, "gun"), Read(room, "gloo"));
+            }
             retiredReceiptLedger = Read(compoundExpansion, "runtimeLootReceipts");
             retiredReceiptGeneration = compoundExpansion.RuntimeLootGeneration;
             retiredExpansionInstance = compoundExpansion.GetInstanceID();
@@ -127,7 +138,7 @@ namespace Aaris.MapReview.Editor
                 int[] slots = { home.FirstIndex, home.SecondIndex, home.ThirdIndex };
                 // The receipt is still the immutable doorway anchor. Recompute
                 // the expected room coordinates independently of registration.
-                object layout = MakeRoomPlan(traversal, receipt.Origin, (uint)Read(world, "matchSeed"));
+                object layout = MakeRoomPlan(traversal, receipt.Origin, (uint)Read(world, "matchSeed"), expansionReplay);
                 var rooms = (Array)Read(layout, "rooms");
                 Vector3[] positions = { (Vector3)Read(rooms.GetValue(0), "gun"),
                     (Vector3)Read(layout, "ammo"), (Vector3)Read(layout, "medical") };

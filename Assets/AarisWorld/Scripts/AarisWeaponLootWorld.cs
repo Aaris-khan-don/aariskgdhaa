@@ -254,7 +254,7 @@ namespace Aaris.MapReview
         private bool starterLootSettled;
         private uint rng, matchSeed;
         // Lives across offline scene restarts, never across app sessions.
-        // Only the island's fixed home names and short catalog IDs survive.
+        // Keep just the previous catalog ID and two positions per address.
         private static AarisCompoundLootPlan.RoomHistory roomHistory;
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetRoomHistory() => roomHistory = null;
@@ -607,7 +607,7 @@ namespace Aaris.MapReview
                 string key = route.name;
                 if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
                 string origin = key.Substring(prefix.Length);
-                var layout = AarisRoomLoot.Create(route, origin, matchSeed);
+                var layout = AarisRoomLoot.Create(route, origin, matchSeed, roomHistory);
                 if (layout == null || roomPlans.ContainsKey(origin)) continue;
                 roomPlans.Add(origin, layout);
                 additionalRoomCount += layout.rooms.Length - 1;
@@ -623,6 +623,7 @@ namespace Aaris.MapReview
             SetRoomCandidate(home.SecondIndex, 1, layout.ammo);
             SetRoomCandidate(home.ThirdIndex, 2, layout.medical);
             layout.rooms[0].gunIndex = home.FirstIndex;
+            roomHistory.RememberSpots(home.Origin, 0, layout.rooms[0].gun, layout.rooms[0].gloo);
             uint seed = layout.weaponSeed;
             AarisWeaponSpec first = choices[home.FirstIndex], second = null, previous = first;
             for (int i = 1; i < layout.rooms.Length; i++)
@@ -633,6 +634,7 @@ namespace Aaris.MapReview
                 var gun = AarisCompoundLootPlan.SelectRoomPrimary(first, second, previous, ref seed,
                     roomHistory.Previous(home.Origin, i));
                 roomHistory.Remember(home.Origin, i, gun);
+                roomHistory.RememberSpots(home.Origin, i, layout.rooms[i].gun, layout.rooms[i].gloo);
                 if (i == 1) second = gun;
                 choices[slot] = previous = gun;
             }
@@ -822,7 +824,7 @@ namespace Aaris.MapReview
             Transform placed = source.transform.Find(receipt.Origin);
             if (placed != null && placed.TryGetComponent(out AarisArchitecturalTraversal traversal))
             {
-                var layout = AarisRoomLoot.Create(traversal, receipt.Origin, matchSeed);
+                var layout = AarisRoomLoot.Create(traversal, receipt.Origin, matchSeed, roomHistory);
                 if (layout != null)
                 {
                     roomPlans[receipt.Origin] = layout;
