@@ -1,3 +1,13 @@
+## 2026-12-18 — Branch movement and mobile leaf clarity
+
+[PR #323](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/323) merged into main as 9aa567e7b9ea642d2bf856d13174efa6513e16e4 from 499b331cd44e967e7a83c698a769b1eef176b7a7. The selected checkout fast-forwarded from 410f3dd8b4a71f577891e659cb4c5a18041e940a. The remote and local trees matched and all 13 changed files matched their tested SHA-256 values. The checkout stayed clean.
+
+The Fast and Fastest wind tiers now share a twig bend with a longer range than tip flutter. Leaf joints stay pinned. The six texture biases, more precise UVs and green tint improve separation. Distant leaves skip a packed map read. Billboard, contact, projection and upload work is bounded. No changes to sound or placement.
+
+Unity 6000.3.26f1 passed all 216 SpeedTree variants on OpenGL Core, GLES3 and Vulkan with zero warnings, plus six leaf variants and the native contact tests. All 12 focused suites and four applicable PR workflows passed. The historical tree photo job is scoped to a different branch. Fixed views at 8, 20, 25 and 30 m were inspected. In the 25 m view, single-frame luma reversals over 25 levels fell from 370 to 261 across seven samples. Over 1.03 s the changed pixel count remained close to baseline. A separate trial with anisotropy disabled on the color atlases softened the 30 m view too much and was discarded.
+
+The software renderer had long stalls during the extended capture. The first 90 frames were available for motion review before the longer run timed out. Device frame pacing, thermal behavior and the final visual result on an actual Android handset remain unmeasured. No APK was built.
+
 ## 2026-12-18 — Mobile forest visibility and wind
 
 [PR #322](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/322) merged into main as 410f3dd8b4a71f577891e659cb4c5a18041e940a from 6b50311eb768c007108c466417c1588bff6633f4. The existing checkout fast-forwarded from 4f2aa8d67e8d092f88688c6e125c7438ee695a7d. All 23 changed file hashes matched the tested source and the checkout stayed clean.
