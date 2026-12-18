@@ -19,6 +19,19 @@ class AndroidPlaneStartupRegression(unittest.TestCase):
         self.assertLess(start.index("controlsSuspended = true;"), start.index("StartCoroutine(LoadPlaneAndBeginFlight());"))
         self.assertLess(start.index("BuildFlightPath();"), start.index("StartCoroutine(LoadPlaneAndBeginFlight());"))
 
+    def test_async_boarding_covers_spawn_until_camera_and_hud_are_ready(self):
+        awake = section(DROP, "private void Awake()", "private void EndBoarding()")
+        self.assertLess(awake.index("footMotor.RestorePlayerCameraVisibility();"),
+                        awake.index("boarding.Begin(view);"))
+        load = section(DROP, "private IEnumerator LoadPlaneAndBeginFlight()", "private void CompleteFlightSetup()")
+        create = load.index("AarisOfflineDropVisuals.CreatePlane(")
+        fence = load.index("FrameActivity.Drop, 1", create)
+        self.assertLess(load.index("yield return null;", fence), load.index("CompleteFlightSetup();"))
+        finish = section(DROP, "private void CompleteFlightSetup()", "private IEnumerator PrepareCanopyForFlight()")
+        for step in ["hud.SetAction(", "view.transform.SetPositionAndRotation(", "planeReady = true;"]:
+            self.assertLess(finish.index(step), finish.index("EndBoarding();"))
+        self.assertIn("EndBoarding();", DROP.split("private void OnDisable()", 1)[1])
+
     def test_authored_high_detail_first_and_async_fallback(self):
         load = section(DROP, "private IEnumerator LoadPlaneAndBeginFlight()", "private void CompleteFlightSetup()")
         self.assertIn('Resources.LoadAsync<GameObject>(\n                "AarisDrop/CargoPlaneRealistic")', load)

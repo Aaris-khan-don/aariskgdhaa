@@ -153,10 +153,13 @@ namespace Aaris.MapReview
             combat = GetComponent<AarisBattleActions>();
             vehicle = GetComponent<AarisVehicleSession>();
             view = footMotor != null ? footMotor.AimCamera : Camera.main;
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             // A player added during Start may render before our own Start.
             if (view != null && isActiveAndEnabled)
             {
+                // Commit any close-wall body mask restoration before saving
+                // the mask. Disabling the motor later must not reveal a layer.
+                if (footMotor != null) footMotor.RestorePlayerCameraVisibility();
                 boarding = gameObject.AddComponent<AarisBoardingScreen>();
                 boarding.Begin(view);
             }
@@ -218,7 +221,7 @@ namespace Aaris.MapReview
             if (weaponCanvas != null) weaponCanvas.enabled = false;
 
             BuildFlightPath();
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             // Keep the opening view covered until the model and HUD are ready.
             StartCoroutine(LoadPlaneAndBeginFlight());
 #else
@@ -228,7 +231,7 @@ namespace Aaris.MapReview
 #endif
         }
 
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
         private IEnumerator LoadPlaneAndBeginFlight()
         {
             // Keep the exact authored high-detail and backup plane assets.
@@ -262,6 +265,8 @@ namespace Aaris.MapReview
             if (!isActiveAndEnabled) yield break;
             plane = AarisOfflineDropVisuals.CreatePlane(pathStart,
                 planeHeadingRotation, out propellers, source, highDetail, true);
+            AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Drop, 1);
             // Do not stack canvas construction and the first world render on
             // the same frame as native hierarchy and material integration.
             yield return null;
@@ -297,7 +302,7 @@ namespace Aaris.MapReview
 
         private IEnumerator PrepareCanopyForFlight()
         {
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             yield return StartCoroutine(AarisOfflineDropVisuals.PrewarmCanopyPrefab());
 #endif
             // Prefetch alone leaves hierarchy creation, material assignment,
@@ -1222,8 +1227,12 @@ namespace Aaris.MapReview
             // a second delay to the look direction. Keep positional easing
             // for ejection, canopy motion and obstacle recovery only.
             Vector3 carried = view.transform.position + cameraTravel;
-            Quaternion turn = Quaternion.Euler(0f, dragYaw, 0f);
-            if (dragYaw != 0f) carried = focus + turn * (carried - focus);
+            Quaternion turn = Quaternion.identity;
+            if (dragYaw != 0f && phase != DropPhase.InPlane)
+            {
+                turn = Quaternion.Euler(0f, dragYaw, 0f);
+                carried = focus + turn * (carried - focus);
+            }
             dragYaw = 0f;
             Vector3 next = phase == DropPhase.InPlane ? pos :
                 Vector3.Lerp(carried, pos, 1f - Mathf.Exp(-7f * orbitSeconds));

@@ -954,7 +954,11 @@ namespace Aaris.MapReview
                 int added = inventory.AddFieldAmmo(site.rounds, site.ammoSource);
                 if (added == 0) return false;
                 site.rounds -= added;
-                if (site.rounds > 0) return true;
+                if (site.rounds > 0)
+                {
+                    ProtectSupplyTransfer();
+                    return true;
+                }
             }
             else if (site.ownerDropped &&
                 (site.kind == AarisSupplyKind.Helmet || site.kind == AarisSupplyKind.VestKit))
@@ -969,12 +973,21 @@ namespace Aaris.MapReview
                 if (!equipped) return false;
             }
             else if (!CollectSupply(site.kind)) return false;
+            ProtectSupplyTransfer();
             site.taken = true;
             RecycleMedicalCase(site);
             activeMedicalSites.RemoveAt(index);
             if (site.ownerDropped) ownerDrops.Remove(site);
             if (manualSupply == site) manualSupply = null;
             return true;
+        }
+
+        private static void ProtectSupplyTransfer()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Loot, tailFrames: 0);
+#endif
         }
 
         private void StartHealing()
@@ -1282,6 +1295,9 @@ namespace Aaris.MapReview
                 manualSupply = null;
             }
 
+            // On a constrained phone, let a dense pile retire one case per
+            // frame. Keep scanning for manual prompts and far retirements.
+            bool collectedThisFrame = false;
             // Pickup follows nearby live cases only. At sprint speed a player
             // can cross several metres between the slower streaming scans.
             if (refresh || checkPickup)
@@ -1300,11 +1316,17 @@ namespace Aaris.MapReview
                     float dz = liveSitePosition.z - playerPosition.z;
                     float distanceSq = dx * dx + dz * dz;
                     bool canAutoTake = site.ownerLock.AllowsAutoPickup(distanceSq, now);
-                    if (checkPickup && InSupplyReach(liveSitePosition - playerPosition) &&
+                    if (checkPickup && (!canAutoTake || !collectedThisFrame) &&
+                        InSupplyReach(liveSitePosition - playerPosition) &&
                         CanReceiveSite(site) && CanCollectMedical(site))
                     {
                         if (canAutoTake && TransferSupply(i))
                         {
+                            if (AarisMobileStreamingFrameGate.PaceOptionalWork)
+                            {
+                                collectedThisFrame = true;
+                                nextMedicalPickup = now;
+                            }
                             if (!site.taken) i++;
                             continue;
                         }
@@ -1322,7 +1344,7 @@ namespace Aaris.MapReview
                 if (canCollect) RefreshSupplyCue(playerPosition);
             }
 
-            if (medicalSiteIndex == null || medicalSpawnCursor < 0) return;
+            if (collectedThisFrame || medicalSiteIndex == null || medicalSpawnCursor < 0) return;
             // The extra query margin keeps a resumed scan valid during movement.
             // A larger move (including a teleport) requires a fresh local scan.
             Vector2 playerXZ = new Vector2(playerPosition.x, playerPosition.z);

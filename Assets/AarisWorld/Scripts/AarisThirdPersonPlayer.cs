@@ -1275,7 +1275,7 @@ namespace Aaris.MapReview
             playerVisualsHiddenForCamera = hide;
         }
 
-        private void RestorePlayerCameraVisibility()
+        internal void RestorePlayerCameraVisibility()
         {
             if (!playerVisualsHiddenForCamera || followCamera == null) return;
             // The aerial and vehicle systems share this Camera. Never leave
