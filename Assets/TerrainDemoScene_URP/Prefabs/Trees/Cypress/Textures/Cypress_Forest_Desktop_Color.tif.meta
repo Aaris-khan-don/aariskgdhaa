@@ -35,7 +35,7 @@ TextureImporter:
     serializedVersion: 2
     filterMode: 2
     aniso: 1
-    mipBias: 0.5
+    mipBias: 0.95
     wrapU: 0
     wrapV: 0
     wrapW: 0

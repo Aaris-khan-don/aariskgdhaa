@@ -42,9 +42,11 @@ struct SpeedTreeVertexInput
     #include "AarisFoliageShock.hlsl"
 #endif
 
+// Keep the atlas coordinates at full precision through every pass.
+// A 2K cutout can lose subtexel detail to a half-precision UV near 1.
 struct SpeedTreeVertexOutput
 {
-    half2 uv                        : TEXCOORD0;
+    float2 uv                       : TEXCOORD0;
     half4 color                     : TEXCOORD1;
 
     half4 fogFactorAndVertexLight   : TEXCOORD2;    // x: fogFactor, yzw: vertex light
@@ -74,7 +76,7 @@ struct SpeedTreeVertexOutput
 
 struct SpeedTreeVertexDepthOutput
 {
-    half2 uv                        : TEXCOORD0;
+    float2 uv                       : TEXCOORD0;
     half4 color                     : TEXCOORD1;
     half3 viewDirWS                 : TEXCOORD2;
     float4 clipPos                  : SV_POSITION;
@@ -84,7 +86,7 @@ struct SpeedTreeVertexDepthOutput
 
 struct SpeedTreeVertexDepthNormalOutput
 {
-    half2 uv                        : TEXCOORD0;
+    float2 uv                       : TEXCOORD0;
     half4 color                     : TEXCOORD1;
 
     #ifdef EFFECT_BUMP
@@ -189,44 +191,81 @@ void AarisCoherentTreeSway(inout SpeedTreeVertexInput input, inout float3 positi
 }
 
 #if defined(_WINDQUALITY_FAST) && !defined(EFFECT_BILLBOARD)
-void AarisFastLeafWind(inout SpeedTreeVertexInput input, inout float3 positionOS,
-    float3 anchorOS, float3 windOS, bool leafTwo, float distanceSq, float gust,
+float2 AarisFastLeafWind(float weight, float3 anchorOS, bool leafTwo, float distanceSq, float gust,
     float leafCycle, float fieldPhase)
 {
     // Fade independent tip motion before the cutout gaps shrink to a pixel.
     // The shared branch/trunk wave continues past this band in every pass.
     const float fullFlutterDistanceSq = 9.0 * 9.0;
     const float endFlutterDistanceSq = 32.0 * 32.0;
-    UNITY_BRANCH if (distanceSq >= endFlutterDistanceSq)
+    float2 response = float2(0.0, 0.0);
+    UNITY_BRANCH if (distanceSq < endFlutterDistanceSq)
+    {
+        float fade = AarisWindDistanceFade(distanceSq, fullFlutterDistanceSq, endFlutterDistanceSq);
+        fade *= fade;
+        // Each authored card retains its hinge and phase. Never use a native
+        // per-tree ripple clock for the custom flutter: it may change with LOD.
+        float rippleAmplitude = leafTwo ? _ST_WindLeaf2Ripple.y : _ST_WindLeaf1Ripple.y;
+        // Reuse the already-computed landscape phase for stable per-tree
+        // variation. Identical cloned meshes no longer flutter in lockstep.
+        // Adjacent sprays catch the same wave. Keep the spatial phase fixed
+        // while the camera moves, even as the amplitude changes.
+        float leafPhase = leafCycle + dot(anchorOS, float3(0.10, 0.16, 0.13))
+            + fieldPhase * 1.618 + (leafTwo ? 0.08 : 0.0) - 0.24 * saturate(anchorOS.y * AarisWindInverseHeight());
+        float flutter = 2.0 * AarisSmoothWindWave(leafPhase) - 1.0;
+        // A signed mid-slope shoulder comes from the same wave. It is zero at
+        // extrema and centre, adding organic acceleration without another wave.
+        float shoulder = flutter * (1.0 - abs(flutter));
+        // Some mobile variants have zero native ripple even while the shared
+        // wind is active. Keep tip motion independent of that native minimum.
+        // Lift partially weighted tips without moving a zero-weight hinge.
+        // The gain fades with distance and leaves the maximum angle unchanged.
+        weight += 0.65 * fade * weight * (1.0 - weight);
+        float bend = clamp(abs(rippleAmplitude) * 5.0, 0.12, 0.18) * weight * fade;
+        float angle = bend * gust * (0.23 + 0.77 * flutter + 0.05 * shoulder);
+        // Opposite authored leaf groups reuse the same single-wave shoulder.
+        float twist = (leafTwo ? -1.0 : 1.0) *
+            (angle * 0.11 + bend * gust * shoulder * 0.035);
+        response = float2(angle, twist);
+    }
+    return response;
+}
+#endif
+
+#if !defined(EFFECT_BILLBOARD) && !defined(_WINDQUALITY_BETTER) && !defined(_WINDQUALITY_BEST) && !defined(_WINDQUALITY_PALM)
+void AarisBendLeafSpray(inout SpeedTreeVertexInput input, inout float3 positionOS,
+    float3 windOS, bool leafTwo, float distanceSq, float gust, float cycle, float fieldPhase)
+{
+    // Keep the branch response on both 3D wind tiers. Smaller trees can
+    // already be on Fastest when the player is only 20 m away.
+    const float endSpraySq = 44.0 * 44.0;
+    UNITY_BRANCH if (distanceSq >= endSpraySq)
         return;
 
-    float fade = AarisWindDistanceFade(distanceSq, fullFlutterDistanceSq, endFlutterDistanceSq);
-    fade *= fade;
-    // Each authored card retains its hinge and phase. Never use a native
-    // per-tree ripple clock for the custom flutter: it may change with LOD.
-    float rippleAmplitude = leafTwo ? _ST_WindLeaf2Ripple.y : _ST_WindLeaf1Ripple.y;
-    // Reuse the already-computed landscape phase for stable per-tree
-    // variation. Identical cloned meshes no longer flutter in lockstep.
-    // Adjacent sprays catch the same wave. Keep the spatial phase fixed
-    // while the camera moves, even as the amplitude changes.
-    float leafPhase = leafCycle + dot(anchorOS, float3(0.10, 0.16, 0.13))
-        + fieldPhase * 1.618 + (leafTwo ? 0.08 : 0.0) - 0.24 * saturate(anchorOS.y * AarisWindInverseHeight());
-    float flutter = 2.0 * AarisSmoothWindWave(leafPhase) - 1.0;
-    // A signed mid-slope shoulder comes from the same wave. It is zero at
-    // extrema and centre, adding organic acceleration without another wave.
-    float shoulder = flutter * (1.0 - abs(flutter));
-    // Some mobile variants have zero native ripple even while the shared
-    // wind is active. Keep tip motion independent of that native minimum.
-    // Lift partially weighted tips without moving a zero-weight hinge.
-    // The gain fades with distance and leaves the maximum angle unchanged.
+    float3 anchorOS = float3(input.texcoord1.zw, input.texcoord2.w);
     float weight = saturate(input.texcoord3.x);
-    weight += 0.65 * fade * weight * (1.0 - weight);
-    float bend = clamp(abs(rippleAmplitude) * 5.0, 0.12, 0.18) * weight * fade;
-    float angle = bend * gust * (0.23 + 0.77 * flutter + 0.05 * shoulder);
+    float reach = weight * (2.0 - weight);
+    float envelope = AarisWindDistanceFade(distanceSq, 18.0 * 18.0, endSpraySq);
+    // Use the wrapped crown clock. The phase is fixed to
+    // neighbouring hinges, so changing distance never retimes the gust.
+    float phase = cycle + fieldPhase * 0.23
+        - dot(anchorOS, float3(0.046, 0.071, 0.038));
+    float spring = 2.0 * AarisSmoothWindWave(phase) - 1.0;
+    float load = reach * envelope * gust;
+    float angle = load * (0.020 + 0.070 * spring);
+    float twist = load * (0.018 * (1.0 - spring * spring)) * (leafTwo ? -1.0 : 1.0);
+
+    #if defined(_WINDQUALITY_FAST)
+        float leafCycle = _AarisLandscapeWindClock.w > 0.0 ?
+            _AarisLandscapeWindClock.y : frac(_Time.y * 1.04);
+        // Let the tips relax when the supporting twig bends into the wind.
+        float2 flutter = AarisFastLeafWind(weight, anchorOS, leafTwo, distanceSq, gust,
+            leafCycle, fieldPhase);
+        angle += flutter.x * (0.72 - 0.12 * spring);
+        twist += flutter.y;
+    #endif
+    angle = clamp(angle, -0.18, 0.18);
     float3 rotation = float3(windOS.z, 0.0, -windOS.x) * angle;
-    // Opposite authored leaf groups reuse the same single-wave shoulder.
-    float twist = (leafTwo ? -1.0 : 1.0) *
-        (angle * 0.11 + bend * gust * shoulder * 0.035);
     rotation += windOS * twist;
 
     // Small-angle hinge rotation: pin the anchor, and move the lighting
@@ -275,6 +314,10 @@ void AarisShapeTreeRoot(inout SpeedTreeVertexInput input, float geometryType)
 void AarisPitchLeafCard(inout SpeedTreeVertexInput input, bool alternate)
 {
     float3 anchor = float3(input.texcoord1.zw, input.texcoord2.w);
+    // Fill short sprays more than long boughs. The added length is
+    // 0.14*r/(1+r*r), at most 7 cm in local space, zero at the joint.
+    float3 offset = input.vertex.xyz - anchor;
+    input.vertex.xyz += offset * (0.14 / (1.0 + dot(offset, offset)));
     float2 fromHinge = input.vertex.xz - anchor.xz;
     float phase = frac(dot(anchor, float3(0.17, 0.29, 0.41)));
     float2 tilt = float2((phase - 0.5) * 0.32, alternate ? -0.12 : 0.12);
@@ -372,16 +415,11 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
                             float cycle = _AarisLandscapeWindClock.w > 0.0 ?
                                 _AarisLandscapeWindClock.x : frac(_Time.y * 0.30);
                             float swayFade = AarisWindDistanceFade(distanceSq, fullSwayDistanceSq, endSwayDistanceSq);
-                            #if defined(_WINDQUALITY_FAST) && !defined(EFFECT_BILLBOARD)
+                            #if !defined(EFFECT_BILLBOARD)
                                 if (geometryType > GEOM_TYPE_FROND)
-                                {
-                                    float3 anchor = float3(input.texcoord1.zw, input.texcoord2.w);
-                                    float leafCycle = _AarisLandscapeWindClock.w > 0.0 ?
-                                        _AarisLandscapeWindClock.y : frac(_Time.y * 1.04);
-                                    AarisFastLeafWind(input, windyPosition, anchor, rotatedWindVector, leafTwo,
+                                    AarisBendLeafSpray(input, windyPosition, rotatedWindVector, leafTwo,
                                         distanceSq, (0.62 + 0.38 * gust) * min(windStrength, 1.0),
-                                        leafCycle, fieldPhase);
-                                }
+                                        cycle, fieldPhase);
                             #endif
                             AarisCoherentTreeSway(input, windyPosition, rotatedWindVector, height01,
                                 gust, cycle + fieldPhase * 0.23, windStrength * swayFade);
@@ -430,19 +468,6 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
     #if defined(EFFECT_BILLBOARD)
         float3 treePos = float3(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[1].w, UNITY_MATRIX_M[2].w);
         float3 toCameraWS = GetCameraPositionWS() - treePos;
-        #if defined(ENABLE_WIND) && defined(_WINDQUALITY_NONE)
-            // Reuse the existing faces in every pass. The top-down cap
-            // follows the side faces, so the crown cannot open at a seam.
-            float crownDistanceSq = dot(toCameraWS, toCameraWS);
-            UNITY_BRANCH if (_AarisLandscapeWindClock.w > 0.0 && crownDistanceSq < 190.0 * 190.0 &&
-                input.vertex.y * _AarisInverseTreeHeight > 0.15)
-            {
-                float2 direction = mul(_WindDir.xyz, (float3x3)UNITY_MATRIX_M).xz;
-                direction *= rsqrt(max(0.0000001, dot(direction, direction)));
-                input.vertex.xz += AarisFarCrown(input.vertex.y, _AarisInverseTreeHeight, direction,
-                    treePos.xz, crownDistanceSq, min(_AarisLandscapeWindClock.z, 1.35));
-            }
-        #endif
         // crossfade faces
         bool topDown = (input.texcoord.z > 0.5);
         // A perspective tree uses its own eye ray, an orthographic one the
@@ -464,11 +489,28 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         viewDot *= viewDot;
         viewDot += topDown ? 0.38 : 0.18 * sideFade;
 
-        // if invisible, avoid overdraw
-        if (viewDot < 0.3333)
+        // The eye ray is independent of wind. Reject hidden atlas
+        // directions before their crown wave and normal reconstruction.
+        UNITY_BRANCH if (viewDot < 0.3333)
         {
             input.vertex.xyz = float3(0, 0, 0);
+            input.color.a = 0.0;
+            return;
         }
+
+        #if defined(ENABLE_WIND) && defined(_WINDQUALITY_NONE)
+            // Reuse the existing faces in every pass. The top-down cap
+            // follows the side faces, so the crown cannot open at a seam.
+            float crownDistanceSq = dot(toCameraWS, toCameraWS);
+            UNITY_BRANCH if (_AarisLandscapeWindClock.w > 0.0 && crownDistanceSq < 190.0 * 190.0 &&
+                input.vertex.y * _AarisInverseTreeHeight > 0.15)
+            {
+                float2 direction = mul(_WindDir.xyz, (float3x3)UNITY_MATRIX_M).xz;
+                direction *= rsqrt(max(0.0000001, dot(direction, direction)));
+                input.vertex.xz += AarisFarCrown(input.vertex.y, _AarisInverseTreeHeight, direction,
+                    treePos.xz, crownDistanceSq, min(_AarisLandscapeWindClock.z, 1.35));
+            }
+        #endif
 
         input.color = float4(1, 1, 1, clamp(viewDot, 0, 1));
 
@@ -923,7 +965,7 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
     UNITY_SETUP_INSTANCE_ID(input.interpolated);
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input.interpolated);
 
-    half2 uv = input.interpolated.uv;
+    float2 uv = input.interpolated.uv;
     half4 diffuse = SampleAlbedoAlpha(uv, TEXTURE2D_ARGS(_MainTex, sampler_MainTex)) * _Color;
 
     half alpha = diffuse.a * input.interpolated.color.a;
@@ -961,9 +1003,9 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
         half leafDetail = input.interpolated.color.b - 0.5h;
         // These atlases are yellow-olive under the warm daylight sky.
         // Keep the same green palette on the close mesh and its distant LODs.
-        albedo *= half3(0.77h + leafDetail * 0.173h,
-                        1.03h + leafDetail * 0.095h,
-                        1.18h - leafDetail * 0.105h);
+        albedo *= half3(0.655h + leafDetail * 0.173h,
+                        1.06h + leafDetail * 0.095h,
+                        1.24h - leafDetail * 0.105h);
     #endif
 
     #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
@@ -994,7 +1036,13 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
     #endif
 
     // extra
-    #ifdef EFFECT_EXTRA_TEX
+    #if defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD) && !defined(EFFECT_BUMP) && defined(EFFECT_EXTRA_TEX)
+        // The distant 3D leaf materials use vertex normals. Retain their
+        // baked vertex occlusion and the average roughness of the six
+        // packed maps without fetching subpixel specular detail.
+        smoothness = 0.20h;
+        occlusion = 0.93h * input.interpolated.color.r;
+    #elif defined(EFFECT_EXTRA_TEX)
         half4 extra = tex2D(_ExtraTex, uv);
         smoothness = extra.r;
         metallic = extra.g;
@@ -1086,7 +1134,7 @@ half4 SpeedTree8FragDepth(SpeedTreeVertexDepthOutput input) : SV_Target
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
-    half2 uv = input.uv;
+    float2 uv = input.uv;
     half4 diffuse = SampleAlbedoAlpha(uv, TEXTURE2D_ARGS(_MainTex, sampler_MainTex)) * _Color;
 
     half alpha = diffuse.a * input.color.a;
@@ -1148,7 +1196,7 @@ half4 SpeedTree8FragDepthNormal(SpeedTreeDepthNormalFragmentInput input) : SV_Ta
     UNITY_SETUP_INSTANCE_ID(input.interpolated);
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input.interpolated);
 
-    half2 uv = input.interpolated.uv;
+    float2 uv = input.interpolated.uv;
     half4 diffuse = SampleAlbedoAlpha(uv, TEXTURE2D_ARGS(_MainTex, sampler_MainTex)) * _Color;
 
     half alpha = diffuse.a * input.interpolated.color.a;

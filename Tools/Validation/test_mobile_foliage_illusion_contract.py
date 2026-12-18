@@ -386,6 +386,10 @@ def check_filtered_canopy():
         value = re.search(r"(?m)^    - _AarisLeafCoverage: ([0-9.]+)$", material)
         return float(value[1]) if value else default
 
+    # These profiles are paired with the rendered alpha masks, not the
+    # normal, packed or billboard atlases. A single bias thins cypress and
+    # closes gaps in the denser pine textures.
+    expected_bias = {"Conifer": 1.4, "Cypress": 0.95, "Pine": 0.4}
     count = 0
     for path in TREE.rglob("*_Distant.mat"):
         far = path.read_text()
@@ -400,11 +404,26 @@ def check_filtered_canopy():
         assert "filterMode: 2" in meta and "mipMapsPreserveCoverage: 1" in meta, path
         assert coverage(near) == coverage(far), path
         bias = float(re.search(r"mipBias: ([-0-9.]+)", meta)[1])
+        assert bias == expected_bias[path.name.split("_")[0]], path
         if path.name.startswith(("Conifer_", "Cypress_")):
-            assert default < coverage(near) <= 1.7 and 0.0 < bias < 1.0, path
+            assert default < coverage(near) <= 1.7, path
         else:
-            assert coverage(near) == default and bias == 0.0, path
+            assert coverage(near) == default, path
     assert count == 6
+    assert len(re.findall(r"float2 uv\s+: TEXCOORD0;", source)) == 3
+    assert source.count("float2 uv = input.") == 3
+    assert "half2 uv" not in source
+    # Distant 3D leaves avoid a packed texture lookup. Keep the authored
+    # vertex AO and the detailed path for near and billboard materials.
+    packed = source.split("    // extra\n", 1)[1].split("#else", 1)[0]
+    cheap, detailed = packed.split("#elif defined(EFFECT_EXTRA_TEX)")
+    for term in ("defined(EFFECT_SUBSURFACE)", "!defined(EFFECT_BUMP)",
+                 "!defined(EFFECT_BILLBOARD)", "0.93h * input.interpolated.color.r"):
+        assert term in cheap
+    assert "tex2D(" not in cheap and "tex2D(_ExtraTex, uv)" in detailed
+    assert "defined(EFFECT_BILLBOARD) || (defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BUMP))" in shader
+    fade = source.split("float viewDot =", 1)[1].split("// adjust lighting on billboards", 1)[0]
+    assert fade.index("if (viewDot < 0.3333)") < fade.index("return;") < fade.index("AarisFarCrown(")
 
 
 def check_tree_graph_illusions():
@@ -770,10 +789,24 @@ def check_mobile_leaf_wind():
     assert "endSwayDistanceSq = 85.0 * 85.0" in mobile
     distance_test = re.search(r"if \(distanceSq (?:<|>=) endSwayDistanceSq\)", source)
     assert distance_test and distance_test.start() < source.index("AarisLandscapeGust(treePos.xz")
-    start = source.index("void AarisFastLeafWind(")
+    start = source.index("float2 AarisFastLeafWind(")
     wind = source[start:source.index("\n}\n", start)]
-    assert wind.index("distanceSq >= endFlutterDistanceSq") < wind.index("AarisSmoothWindWave")
-    assert "float3 windOS" in wind and "dot(anchorOS," in wind
+    assert wind.index("float2 response = float2(0.0, 0.0);") < wind.index("distanceSq < endFlutterDistanceSq")
+    assert wind.index("distanceSq < endFlutterDistanceSq") < wind.index("AarisSmoothWindWave")
+    start = source.index("void AarisBendLeafSpray(")
+    spray = source[start:source.index("\n}\n", start)]
+    assert "float3 windOS" in spray and "dot(anchorOS," in wind
+    assert wind.count("return ") == 1 and "return response;" in wind
+    assert wind.index("response = float2(angle, twist);") < wind.index("return response;")
+    assert "AarisFastLeafWind(weight, anchorOS, leafTwo, distanceSq, gust," in spray
+    assert "float weight = saturate(input.texcoord3.x)" in spray
+    assert spray.index("distanceSq >= endSpraySq") < spray.index("AarisSmoothWindWave")
+    assert "float reach = weight * (2.0 - weight)" in spray
+    assert "cycle + fieldPhase * 0.23" in spray
+    assert "angle = clamp(angle, -0.18, 0.18)" in spray
+    assert "angle += flutter.x * (0.72 - 0.12 * spring)" in spray
+    assert "twist += flutter.y;" in spray
+    assert spray.count("AarisSmoothWindWave") == 1
     assert "leafCycle + dot(anchorOS" in wind and "fieldPhase * 1.618" in wind
     assert "- 0.24 * saturate(anchorOS.y * AarisWindInverseHeight())" in wind
     assert "weight += 0.65 * fade * weight * (1.0 - weight)" in wind
@@ -781,11 +814,11 @@ def check_mobile_leaf_wind():
     assert "0.23 + 0.77 * flutter + 0.05 * shoulder" in wind
     assert "float twist = (leafTwo ? -1.0 : 1.0) *" in wind
     assert "angle * 0.11 + bend * gust * shoulder * 0.035" in wind
-    assert "rotation += windOS * twist;" in wind
+    assert "rotation += windOS * twist;" in spray
     assert wind.count("AarisSmoothWindWave") == 1
     assert "_ST_WindLeaf1Ripple.x" not in wind and "_ST_WindLeaf2Ripple.x" not in wind
-    assert "cross(rotation, positionOS - anchorOS)" in wind
-    assert "cross(rotation, input.normal)" in wind and "cross(rotation, input.tangent.xyz)" in wind
+    assert "cross(rotation, positionOS - anchorOS)" in spray
+    assert "cross(rotation, input.normal)" in spray and "cross(rotation, input.tangent.xyz)" in spray
     start = source.index("void AarisCoherentTreeSway(")
     sway = source[start:source.index("\n}\n", start)]
     assert "inverseHeight <= 0.00001" in sway
@@ -807,8 +840,8 @@ def check_mobile_leaf_wind():
     shock = (FOLIAGE / "CustomFunctions/AarisFoliageShock.hlsl").read_text()
     assert "height01 <= 0.15" in shock
     assert "smoothstep(0.15, 0.65, height01)" in shock
-    assert "AarisFastLeafWind(input, windyPosition, anchor, rotatedWindVector, leafTwo," in source
-    for body in (wind, sway, grass):
+    assert "AarisBendLeafSpray(input, windyPosition, rotatedWindVector, leafTwo," in source
+    for body in (wind, spray, sway, grass):
         assert not any(operation in body for operation in
                        ("SAMPLE_TEXTURE", "tex2D", "sin(", "cos(", "pow(", "Raycast("))
     # The more expensive native options remain available for other authored
@@ -904,7 +937,7 @@ def check_continuous_wind_math():
     # Follow the live shader's squared-distance envelope. Branch movement
     # retains its independent, longer band after the leaf tips quiet down.
     passes = (FOLIAGE / "CustomFunctions/AarisSpeedTree8MobilePasses.hlsl").read_text()
-    motion = passes.split("void AarisFastLeafWind(", 1)[1].split("\n}", 1)[0]
+    motion = passes.split("float2 AarisFastLeafWind(", 1)[1].split("\n}", 1)[0]
 
     def bound(which):
         match = re.search(rf"{which}FlutterDistanceSq = ([0-9.]+) \* ([0-9.]+);", motion)
@@ -912,11 +945,33 @@ def check_continuous_wind_math():
         return float(match[1])
 
     start, stop = bound("full"), bound("end")
-    assert "fade *= fade;" in motion and "if (distanceSq >= endFlutterDistanceSq)" in motion
+    assert "fade *= fade;" in motion and "if (distanceSq < endFlutterDistanceSq)" in motion
     flutter = [fade(distance, start, stop) ** 2 for distance in (8, 20, 25, 30, 35)]
     assert flutter[0] == 1 and 0.25 <= flutter[1] < 0.65
     assert 0.03 <= flutter[2] <= 0.2 and flutter[3] < 0.01 and flutter[4] == 0
-    for full, end in ((start, stop), (35, 75), (60, 85), (85, 150)):
+    # The common bough survives the 3D wind tier change without
+    # bringing back high-frequency tip movement. Limit the deformation
+    # at every hinge and check continuity when the crown clock wraps.
+    spray = passes.split("void AarisBendLeafSpray(", 1)[1].split("\n}", 1)[0]
+    assert "const float endSpraySq = 44.0 * 44.0;" in spray
+    assert "AarisWindDistanceFade(distanceSq, 18.0 * 18.0, endSpraySq)" in spray
+    assert "reach * envelope * gust" in spray and "0.020 + 0.070 * spring" in spray
+    assert "offset * (0.14 / (1.0 + dot(offset, offset)))" in passes
+    for i in range(501):
+        r = i * .01
+        assert 0 <= .14 * r / (1 + r*r) <= .070001
+    for distance in (8, 20, 25, 30, 44, 55):
+        gate = fade(distance, 18, 44)
+        for weight in (0, .115, .5, 1):
+            arc = [weight * (2 - weight) * gate * (.020 + .070 *
+                   (2 * wave(frac(i / 100) - .263) - 1)) for i in range(101)]
+            assert abs(arc[0] - arc[-1]) < 1e-7
+            assert max(abs(a-b) for a, b in zip(arc, arc[1:])) < .0103
+            if weight == 0 or distance >= 44:
+                assert all(a == 0 for a in arc)
+            elif distance <= 30:
+                assert max(arc) - min(arc) > .019
+    for full, end in ((start, stop), (18, 44), (35, 75), (60, 85), (85, 150)):
         samples = [fade(x / 10.0, full, end) for x in range(0, 1800)]
         assert all(a >= b for a, b in zip(samples, samples[1:]))
         assert fade(full, full, end) == 1.0 and fade(end, full, end) == 0.0

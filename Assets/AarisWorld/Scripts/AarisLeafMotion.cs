@@ -294,6 +294,7 @@ namespace Aaris.MapReview
             private readonly Vector4[] carries = new Vector4[Capacity];
             private bool carryDirty = true;
             private bool contactDirty = true;
+            private bool poseDirty = true;
             private bool styleDirty = true;
 
             internal bool Set(int slot, in Flight flight, float settleStart)
@@ -306,16 +307,26 @@ namespace Aaris.MapReview
                 }
                 Vector3 normal = SafeNormal(flight.contactNormal);
                 Vector3 sourceNormal = SafeNormal(flight.sourceNormal);
+                // A landing reuses the same flight. Avoid resending each
+                // immutable 32-slot array when only the contact pose changed.
+                Vector4 initial = new Vector4(flight.initialVelocity.x, flight.initialVelocity.y, flight.initialVelocity.z, flight.drag);
+                Vector4 motion = new Vector4(flight.seed, flight.flutterAmplitude, flight.flutterFrequency, flight.aspect);
+                Vector4 heading = new Vector4(flight.flutterHeading.x, 0f, flight.flutterHeading.z, 0f);
+                if (!initials[slot].Equals(initial) || !motions[slot].Equals(motion) ||
+                    !uvs[slot].Equals(flight.uvRect) || !headings[slot].Equals(heading))
+                {
+                    initials[slot] = initial;
+                    motions[slot] = motion;
+                    uvs[slot] = flight.uvRect;
+                    headings[slot] = heading;
+                    styleDirty = true;
+                }
                 origins[slot] = new Vector4(flight.origin.x, flight.origin.y, flight.origin.z, settleStart);
-                initials[slot] = new Vector4(flight.initialVelocity.x, flight.initialVelocity.y, flight.initialVelocity.z, flight.drag);
                 terminals[slot] = new Vector4(flight.terminalVelocity.x, flight.terminalVelocity.y, flight.terminalVelocity.z, flight.contactTime);
                 contacts[slot] = new Vector4(flight.contactPosition.x, flight.contactPosition.y, flight.contactPosition.z, flight.lifetime);
                 normals[slot] = new Vector4(normal.x, normal.y, normal.z, flight.size);
-                motions[slot] = new Vector4(flight.seed, flight.flutterAmplitude, flight.flutterFrequency, flight.aspect);
-                uvs[slot] = flight.uvRect;
-                headings[slot] = new Vector4(flight.flutterHeading.x, 0f, flight.flutterHeading.z, 0f);
                 launches[slot] = new Vector4(sourceNormal.x, sourceNormal.y, sourceNormal.z, flight.touchesGround ? 1f + flight.settleDrop : 0f);
-                styleDirty = contactDirty = true;
+                poseDirty = contactDirty = true;
                 return true;
             }
 
@@ -343,7 +354,7 @@ namespace Aaris.MapReview
 
             internal bool Upload(Material material)
             {
-                if (material == null || (!styleDirty && !contactDirty && !carryDirty)) return false;
+                if (material == null || (!styleDirty && !poseDirty && !contactDirty && !carryDirty)) return false;
                 if (carryDirty)
                 {
                     material.SetVectorArray(CarryId, carries);
@@ -354,16 +365,22 @@ namespace Aaris.MapReview
                     material.SetVectorArray(ContactId, contacts);
                     contactDirty = false;
                 }
-                if (!styleDirty) return true;
-                material.SetVectorArray(OriginId, origins);
-                material.SetVectorArray(InitialId, initials);
-                material.SetVectorArray(TerminalId, terminals);
-                material.SetVectorArray(NormalId, normals);
-                material.SetVectorArray(MotionId, motions);
-                material.SetVectorArray(UvId, uvs);
-                material.SetVectorArray(LaunchId, launches);
-                material.SetVectorArray(HeadingId, headings);
-                styleDirty = false;
+                if (poseDirty)
+                {
+                    material.SetVectorArray(OriginId, origins);
+                    material.SetVectorArray(TerminalId, terminals);
+                    material.SetVectorArray(NormalId, normals);
+                    material.SetVectorArray(LaunchId, launches);
+                    poseDirty = false;
+                }
+                if (styleDirty)
+                {
+                    material.SetVectorArray(InitialId, initials);
+                    material.SetVectorArray(MotionId, motions);
+                    material.SetVectorArray(UvId, uvs);
+                    material.SetVectorArray(HeadingId, headings);
+                    styleDirty = false;
+                }
                 return true;
             }
         }
