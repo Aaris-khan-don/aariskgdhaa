@@ -143,10 +143,28 @@ namespace Aaris.MapReview
                 out RaycastHit hit, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
                 hit.collider.GetComponentInParent<AarisVehicleMotor>() != car) return false;
             dodgeDirection = side * (Mathf.Abs(lateral) < .08f ? avoidanceHandedness : Mathf.Sign(lateral));
+            // Check the exit only after confirming a visible collision course.
+            // Prefer the short way out, but do not step off a roof or into cover.
+            if (!CanDodge(feet, dodgeDirection))
+            {
+                if (Mathf.Abs(lateral) > .45f || !CanDodge(feet, -dodgeDirection)) return false;
+                dodgeDirection = -dodgeDirection;
+            }
             dodgeUntil = now + .48f;
             nextDodgeCheck = now + 1.6f;
             nextAttack = Mathf.Max(nextAttack, dodgeUntil);
             return true;
+        }
+
+        private static bool CanDodge(Vector3 feet, Vector3 side)
+        {
+            Vector3 at = feet + Vector3.up * .9f;
+            const float travel = 1.8f;
+            return !Physics.SphereCast(at, .22f, side, out _, travel,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                Physics.Raycast(at + side * travel, Vector3.down, out RaycastHit ground, 1.55f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                ground.normal.y > .75f && ground.point.y <= feet.y + .42f;
         }
 
         internal enum Approach { Push, Patient, Balanced, Cautious }

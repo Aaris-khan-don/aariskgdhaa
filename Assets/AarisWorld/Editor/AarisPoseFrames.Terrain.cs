@@ -23,6 +23,10 @@ namespace Aaris.MapReview.Editor
         private static byte[] slopeParts;
         private static bool movingTrial;
         private static int sampledFrames, photoPhases;
+        private static AarisOfflineDrop.DropPhase? waitingForPhoto;
+        private static float posePhaseBegan;
+        private static bool PhotographDrop => !MetricsOnly &&
+            Environment.GetEnvironmentVariable("AARIS_POSE_FLIGHT") == "1";
         private static bool MetricsOnly =>
             SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null;
 
@@ -175,16 +179,25 @@ namespace Aaris.MapReview.Editor
                 "TERRAIN_PENETRATION_" + worstGroundGap.ToString("F4"));
         }
 
-        private static void ReviewFlight(AarisThirdPersonPlayer player, AarisOfflineDrop drop)
+        private static bool AwaitFlightPhoto(AarisThirdPersonPlayer player, AarisOfflineDrop drop)
         {
-            if (MetricsOnly || Environment.GetEnvironmentVariable("AARIS_POSE_FLIGHT") != "1") return;
+            if (!PhotographDrop) return false;
             var phase = drop.Phase;
             if (phase != AarisOfflineDrop.DropPhase.InPlane && phase != AarisOfflineDrop.DropPhase.Freefall &&
-                phase != AarisOfflineDrop.DropPhase.Gliding) return;
+                phase != AarisOfflineDrop.DropPhase.Gliding) return false;
             int flag = 1 << (int)phase;
-            if ((photoPhases & flag) != 0 || player.AimCamera == null) return;
+            if ((photoPhases & flag) != 0) return false;
+            if (waitingForPhoto != phase)
+            {
+                waitingForPhoto = phase;
+                posePhaseBegan = Time.time;
+            }
+            if (Time.time - posePhaseBegan < .7f) return true;
             photoPhases |= flag;
+            if (player.AimCamera == null) throw new InvalidOperationException("No active camera");
+            Log("FLIGHT " + phase + " forward=" + player.AimCamera.transform.forward.ToString("F3"));
             TerrainPhoto(player, "flight-" + phase, -1f);
+            return false;
         }
 
         private static void TerrainPhoto(AarisThirdPersonPlayer player, string name, float eye)

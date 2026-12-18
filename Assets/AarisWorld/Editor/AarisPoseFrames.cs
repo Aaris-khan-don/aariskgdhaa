@@ -881,7 +881,12 @@ int n=SessionState.GetInt("pose.step",-1);
 double age=Now-SessionState.GetFloat("pose.time",(float)Now);
 if(n<0){
 if(SessionState.GetBool(TerrainKey,false)&&age>1.2){
- try{ReviewFlight(p,d);}catch(Exception ex){Finish("FLIGHT_ERROR_"+ex.Message);return;}
+ try{
+  if(AwaitFlightPhoto(p,d)){
+   if(age>600)Finish("TIMEOUT_PHOTO_"+d.Phase);
+   return;
+  }
+ }catch(Exception ex){Finish("FLIGHT_ERROR_"+ex.Message);return;}
 }
 if(d.Phase==AarisOfflineDrop.DropPhase.InPlane&&age>1.6){
 d.OnAction();SessionState.SetFloat("pose.air",(float)Now);}
@@ -911,7 +916,7 @@ if(d.HasLanded&&b!=null){
  }else Stage(0,p,b);
  return;
 }
-if(age>85)Finish("TIMEOUT_"+d.Phase);
+if(age>(SessionState.GetBool(TerrainKey,false)&&PhotographDrop?600:85))Finish("TIMEOUT_"+d.Phase);
 return;
 }
 if(b==null){Finish("NO_BATTLE_COMPONENT");return;}

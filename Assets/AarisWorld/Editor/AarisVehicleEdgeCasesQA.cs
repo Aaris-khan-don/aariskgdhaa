@@ -100,7 +100,9 @@ namespace Aaris.MapReview.Editor
                     "receiver-controller-contact", "receiver-controller-stationary",
                     "receiver-controller-grazing", "receiver-controller-approaching",
                     "receiver-controller-restored", "bot-front", "bot-reverse", "bot-graze",
-                    "bot-away", "bot-lethal", "bot-parked", "bot-miss", "swipe-density" };
+                    "bot-away", "bot-lethal", "bot-parked", "bot-miss", "swipe-density",
+                    "bot-drive", "bot-fast", "bot-backup", "bot-dodge", "bot-blind",
+                    "bot-ledge", "bot-occluded", "bot-opposite-side" };
                 int failed = 0;
                 foreach (string kind in cases)
                 {
@@ -152,6 +154,7 @@ namespace Aaris.MapReview.Editor
         private static void CheckBotStrike(string kind)
         {
             var root = new GameObject("Rival bumper QA");
+            var mode = Physics.simulationMode;
             try
             {
                 var vehicle = new GameObject("Bumper");
@@ -166,9 +169,12 @@ namespace Aaris.MapReview.Editor
                 var session = driver.AddComponent<AarisVehicleSession>();
                 Set(motor, "driver", session);
                 var health = Victim(root.transform, "Offline rival");
-                float sign = kind == "bot-reverse" ? -1f : 1f;
+                bool moving = kind == "bot-drive" || kind == "bot-fast" || kind == "bot-backup";
+                bool evade = kind == "bot-dodge" || kind == "bot-blind" || kind == "bot-ledge" ||
+                    kind == "bot-occluded" || kind == "bot-opposite-side";
+                float sign = kind == "bot-reverse" || kind == "bot-backup" ? -1f : 1f;
                 health.transform.position = Origin + new Vector3(0f, .08f,
-                    sign * (kind == "bot-miss" ? 2.34f : 2.23f));
+                    sign * (evade ? 9f : moving ? 4.15f : kind == "bot-miss" ? 2.34f : 2.23f));
                 var capsule = health.gameObject.AddComponent<CharacterController>();
                 capsule.height = 1.8f; capsule.center = Vector3.up * .9f;
                 capsule.radius = .32f; capsule.skinWidth = .02f;
@@ -186,12 +192,47 @@ namespace Aaris.MapReview.Editor
                 body.linearVelocity = kind == "bot-parked" ? Vector3.zero :
                     kind == "bot-graze" ? Vector3.right * 15f :
                     kind == "bot-away" ? Vector3.back * 15f :
-                    Vector3.forward * sign * (kind == "bot-lethal" ? 15f : 10f);
+                    Vector3.forward * sign * (kind == "bot-lethal" ? 15f : kind == "bot-fast" ? 23f : 10f);
+                if (evade)
+                {
+                    Set(session, "car", motor);
+                    Set(rival, "playerTarget", driver.transform);
+                    Set(rival, "avoidanceHandedness", 1f);
+                    health.transform.forward = kind == "bot-blind" ? Vector3.forward : Vector3.back;
+                    void Obstacle(Vector3 location, Vector3 size)
+                    {
+                        var box = new GameObject("Dodge geometry").AddComponent<BoxCollider>();
+                        box.transform.SetParent(root.transform);
+                        box.transform.position = Origin + location;
+                        box.size = size;
+                    }
+                    if (kind != "bot-ledge") Obstacle(new Vector3(0f, -.5f, 9f), new Vector3(7f, 1f, 5f));
+                    if (kind == "bot-occluded") Obstacle(new Vector3(0f, 1f, 5f), new Vector3(7f, 3f, .3f));
+                    if (kind == "bot-opposite-side") Obstacle(new Vector3(1f, 1f, 9f), new Vector3(.3f, 3f, 5f));
+                    Physics.SyncTransforms();
+                    bool dodged = (bool)Call(rival, "EvadeVehicle", Time.time, health.transform.position, 81f);
+                    Require(dodged == (kind == "bot-dodge" || kind == "bot-opposite-side"), "DODGE_VISIBILITY_OR_SUPPORT");
+                    if (kind == "bot-opposite-side")
+                        Require(((Vector3)rival.GetType().GetField("dodgeDirection", Private).GetValue(rival)).x < 0f,
+                            "DODGE_CLEAR_SIDE");
+                    return;
+                }
+                if (moving)
+                {
+                    Physics.simulationMode = SimulationMode.Script;
+                    body.linearDamping = 0f;
+                    body.constraints = RigidbodyConstraints.FreezeRotation | RigidbodyConstraints.FreezePositionY;
+                    for (int i = 0; i < 30 && events == 0; i++)
+                    {
+                        Call(motor, "FixedUpdate");
+                        Physics.Simulate(.02f);
+                    }
+                }
                 Call(motor, "FixedUpdate");
                 Call(motor, "FixedUpdate");
-                bool strike = kind == "bot-lethal" || kind == "bot-front" || kind == "bot-reverse";
+                bool strike = moving || kind == "bot-lethal" || kind == "bot-front" || kind == "bot-reverse";
                 Require(events == (strike ? 1 : 0), "STRIKE_COUNT_" + events);
-                Require(health.IsDead == (kind == "bot-lethal"), "STRIKE_FATALITY");
+                Require(health.IsDead == (kind == "bot-lethal" || kind == "bot-fast"), "STRIKE_FATALITY");
                 if (health.IsDead) Require(health.KillingAttacker == driver, "STRIKE_KILL_CREDIT");
                 if (strike && !health.IsDead)
                 {
@@ -203,7 +244,11 @@ namespace Aaris.MapReview.Editor
                     Require(distance > 1.9f && distance < 2.2f, "STRIKE_TRAVEL");
                 }
             }
-            finally { Object.DestroyImmediate(root); }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Physics.simulationMode = mode;
+            }
         }
 
         private static void CheckPlayContact(string kind)

@@ -34,6 +34,7 @@ namespace Aaris.MapReview
 
         internal AarisBattleHUD.Action Kind => kind;
         internal bool HasPointers => heldPointers.Count > 0;
+        internal bool OwnsFireDrag(int id) => id == aimPointerId && dragAim && HasPointers;
 
         internal void Configure(AarisBattleHUD controller, AarisBattleHUD.Action action,
             Image image, Image icon, bool canDragAim)
