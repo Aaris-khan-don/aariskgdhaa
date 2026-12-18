@@ -27,6 +27,7 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
         _BillboardShadowFade ("Billboard Shadow Fade", Range(0.0, 1.0)) = 0.5
 
         [Enum(No,2,Yes,0)] _TwoSided ("Two Sided", Int) = 2 // enum matches cull mode
+        _AarisLeafCoverage ("Filtered leaf coverage", Range(1,2)) = 1.12
         [HideInInspector] _AarisInverseTreeHeight ("Inverse local tree height", Float) = 0
         [KeywordEnum(None,Fastest,Fast,Better,Best,Palm)] _WindQuality ("Wind Quality", Range(0,5)) = 0
     }

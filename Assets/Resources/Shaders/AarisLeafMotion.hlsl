@@ -129,7 +129,6 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
     int slot = clamp((int)(input.slot + 0.5),
         0, AARIS_LEAF_CAPACITY - 1);
-    float4 origin = _LeafOrigin[slot];
     float4 contact = _LeafContact[slot];
     float4 carry = _LeafCarry[slot];
     float age = carry.w;
@@ -140,6 +139,7 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
         return output;
     }
 
+    float4 origin = _LeafOrigin[slot];
     float4 initial = _LeafInitial[slot];
     float4 terminal = _LeafTerminal[slot];
     float4 ground = _LeafNormal[slot];
@@ -223,7 +223,8 @@ half4 AarisLeafFragment(AarisLeafVaryings input,
     half visibility = mainLight.distanceAttenuation * mainLight.shadowAttenuation;
     half wrapped = saturate(dot(normal, mainLight.direction) * 0.5h + 0.5h);
     half transmission = saturate(dot(-normal, mainLight.direction)) * 0.12h;
-    half3 albedo = texel.rgb * _Color.rgb * input.fogAndTone.y;
+    // Detached leaves stay in the canopy palette with warmer, aging tips.
+    half3 albedo = texel.rgb * _Color.rgb * input.fogAndTone.y * half3(0.86h, 1.02h, 1.12h);
     half3 ambient = max(SampleSH(normal), 0.0h);
     half3 color = albedo * (ambient + mainLight.color * visibility * (wrapped + transmission));
     color = MixFog(color, input.fogAndTone.x);

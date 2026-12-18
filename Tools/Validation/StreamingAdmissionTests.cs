@@ -1434,6 +1434,7 @@ internal static class StreamingAdmissionTests
         Frame(10);
         AarisMobileStreamingFrameGate.BeginBudgetFrame();
         Check(!AarisMobileStreamingFrameGate.LateFrameBusy, "idle release blocked");
+        Check(!DeferWind(5.01d, 5d), "quiet frame delayed ambient leaves");
         Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "read consumed model slot");
         Check(AarisMobileStreamingFrameGate.LateFrameBusy, "earlier model was ignored");
         Frame(11);
@@ -1446,6 +1447,7 @@ internal static class StreamingAdmissionTests
         AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
         Frame(13);
         Check(AarisMobileStreamingFrameGate.LateFrameBusy, "scene integration overlap");
+        Check(DeferWind(5.04d, 5d) && !DeferWind(5.16d, 5d), "scene integration must defer wind within its deadline");
         scene.isDone = true;
         Frame(14);
         Check(AarisMobileStreamingFrameGate.LateFrameBusy, "scene completion overlap");
@@ -1460,6 +1462,7 @@ internal static class StreamingAdmissionTests
             Frame(i);
             AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(4);
             Check(AarisMobileStreamingFrameGate.LateFrameBusy, "catch-up overlap");
+            Check(DeferWind(5.1d, 5d) && !DeferWind(5.16d, 5d), "catch-up must defer wind without starvation");
         }
     }
 

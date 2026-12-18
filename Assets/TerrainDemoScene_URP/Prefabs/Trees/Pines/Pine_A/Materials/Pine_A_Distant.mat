@@ -29,7 +29,6 @@ Material:
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords:
   - _WINDQUALITY_FASTEST
-  - EFFECT_BUMP
   - EFFECT_HUE_VARIATION
   - EFFECT_SUBSURFACE
   - EFFECT_EXTRA_TEX
@@ -116,7 +115,7 @@ Material:
     - _Metallic: 0
     - _Mip_Bias: 1
     - _Mip_Scale: 0
-    - _NormalMapKwToggle: 1
+    - _NormalMapKwToggle: 0
     - _OldHueVarBehavior: 0
     - _OpaqueCullMode: 2
     - _QueueControl: 0

@@ -367,6 +367,46 @@ def check_speedtree_materials():
 
 
 
+def check_filtered_canopy():
+    """Keep colour/depth/shadow coverage and the real mobile LOD bindings aligned."""
+    shader = (FOLIAGE / "AarisSpeedTree8Mobile.shader").read_text()
+    source = (FOLIAGE / "CustomFunctions/AarisSpeedTree8MobilePasses.hlsl").read_text()
+    init = source.split("void InitializeData(", 1)[1].split("\n}", 1)[0]
+    assert "if (geometryType > GEOM_TYPE_FROND)\n        input.color.a *= _AarisLeafCoverage;" in init
+    assert source.count("AlphaDiscard(alpha, 0.3333)") == 3
+    default = float(re.search(r'_AarisLeafCoverage .* = ([0-9.]+)', shader)[1])
+    assert 1.0 <= default <= 1.2
+    textures = {re.search(r'(?m)^guid: (\w+)', p.read_text())[1]: p
+                for p in TREE.rglob('*.meta') if p.parent.name == "Textures"}
+
+    def main_texture(material):
+        return textures[re.search(r'_MainTex:\n        m_Texture: .*guid: (\w+)', material)[1]]
+
+    def coverage(material):
+        value = re.search(r"(?m)^    - _AarisLeafCoverage: ([0-9.]+)$", material)
+        return float(value[1]) if value else default
+
+    count = 0
+    for path in TREE.rglob("*_Distant.mat"):
+        far = path.read_text()
+        if "- EFFECT_SUBSURFACE" not in far:
+            continue
+        count += 1
+        near = path.with_name(path.name.replace("_Distant.mat", ".mat")).read_text()
+        assert "- EFFECT_BUMP" in near and "_NormalMapKwToggle: 1" in near, path
+        assert "- EFFECT_BUMP" not in far and "_NormalMapKwToggle: 0" in far, path
+        assert main_texture(near) == main_texture(far), path
+        meta = main_texture(near).read_text()
+        assert "filterMode: 2" in meta and "mipMapsPreserveCoverage: 1" in meta, path
+        assert coverage(near) == coverage(far), path
+        bias = float(re.search(r"mipBias: ([-0-9.]+)", meta)[1])
+        if path.name.startswith(("Conifer_", "Cypress_")):
+            assert default < coverage(near) <= 1.7 and 0.0 < bias < 1.0, path
+        else:
+            assert coverage(near) == default and bias == 0.0, path
+    assert count == 6
+
+
 def check_tree_graph_illusions():
     """Validate root contact and stable instance tint without disturbing emission."""
     for file_name, func_name, expected_outputs in (
@@ -861,7 +901,22 @@ def check_continuous_wind_math():
     # retain distinct ripple phases instead of swaying as synchronized clones.
     assert abs(wave(.173 + (25 * .011 + 30 * .035) * 1.618) -
                wave(.173 + (31 * .011 + 32 * .035) * 1.618)) > 0.05
-    for full, end in ((35, 75), (60, 85), (85, 150)):
+    # Follow the live shader's squared-distance envelope. Branch movement
+    # retains its independent, longer band after the leaf tips quiet down.
+    passes = (FOLIAGE / "CustomFunctions/AarisSpeedTree8MobilePasses.hlsl").read_text()
+    motion = passes.split("void AarisFastLeafWind(", 1)[1].split("\n}", 1)[0]
+
+    def bound(which):
+        match = re.search(rf"{which}FlutterDistanceSq = ([0-9.]+) \* ([0-9.]+);", motion)
+        assert match and match[1] == match[2]
+        return float(match[1])
+
+    start, stop = bound("full"), bound("end")
+    assert "fade *= fade;" in motion and "if (distanceSq >= endFlutterDistanceSq)" in motion
+    flutter = [fade(distance, start, stop) ** 2 for distance in (8, 20, 25, 30, 35)]
+    assert flutter[0] == 1 and 0.25 <= flutter[1] < 0.65
+    assert 0.03 <= flutter[2] <= 0.2 and flutter[3] < 0.01 and flutter[4] == 0
+    for full, end in ((start, stop), (35, 75), (60, 85), (85, 150)):
         samples = [fade(x / 10.0, full, end) for x in range(0, 1800)]
         assert all(a >= b for a, b in zip(samples, samples[1:]))
         assert fade(full, full, end) == 1.0 and fade(end, full, end) == 0.0
@@ -1233,6 +1288,7 @@ if __name__ == "__main__":
     check_neutral_ground_chroma_fastpath()
     check_ground_detail_mips()
     check_speedtree_materials()
+    check_filtered_canopy()
     check_tree_graph_illusions()
     check_custom_speedtree_shader()
     check_tree_indirect_light_and_facing()
@@ -1248,4 +1304,4 @@ if __name__ == "__main__":
     check_vertical_canopy_exposure_math()
     check_tactical_bush_scatter()
     print("AARIS_MOBILE_FOLIAGE_CONTRACT_PASS")
-    print("23 foliage source/math groups checked")
+    print("24 foliage source/math groups checked")

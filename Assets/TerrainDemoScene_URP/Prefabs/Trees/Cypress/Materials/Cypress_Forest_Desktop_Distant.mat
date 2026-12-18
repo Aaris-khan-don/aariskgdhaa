@@ -13,7 +13,6 @@ Material:
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords:
   - _WINDQUALITY_FASTEST
-  - EFFECT_BUMP
   - EFFECT_HUE_VARIATION
   - EFFECT_SUBSURFACE
   - EFFECT_EXTRA_TEX
@@ -64,6 +63,7 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _AarisLeafCoverage: 1.34
     - _AarisInverseTreeHeight: 0.137594299
     - _BillboardKwToggle: 0
     - _TwoSided: 0
@@ -99,7 +99,7 @@ Material:
     - _HueVariationKwToggle: 1
     - _Metallic: 0
     - _Mip_Bias: 0
-    - _NormalMapKwToggle: 1
+    - _NormalMapKwToggle: 0
     - _OldHueVarBehavior: 0
     - _OpaqueCullMode: 2
     - _QueueControl: 0

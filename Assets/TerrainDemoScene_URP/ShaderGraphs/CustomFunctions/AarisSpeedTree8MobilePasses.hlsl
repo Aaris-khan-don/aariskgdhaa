@@ -19,6 +19,11 @@
 half _WindQuality;
 #endif
 
+#if !defined(EFFECT_BILLBOARD)
+// Keep this available to shadow and depth variants without EFFECT_SUBSURFACE.
+half _AarisLeafCoverage;
+#endif
+
 struct SpeedTreeVertexInput
 {
     float4 vertex       : POSITION;
@@ -188,20 +193,24 @@ void AarisFastLeafWind(inout SpeedTreeVertexInput input, inout float3 positionOS
     float3 anchorOS, float3 windOS, bool leafTwo, float distanceSq, float gust,
     float leafCycle, float fieldPhase)
 {
-    const float fullFlutterDistanceSq = 35.0 * 35.0;
-    const float endFlutterDistanceSq = 75.0 * 75.0;
+    // Fade independent tip motion before the cutout gaps shrink to a pixel.
+    // The shared branch/trunk wave continues past this band in every pass.
+    const float fullFlutterDistanceSq = 9.0 * 9.0;
+    const float endFlutterDistanceSq = 32.0 * 32.0;
     UNITY_BRANCH if (distanceSq >= endFlutterDistanceSq)
         return;
 
     float fade = AarisWindDistanceFade(distanceSq, fullFlutterDistanceSq, endFlutterDistanceSq);
+    fade *= fade;
     // Each authored card retains its hinge and phase. Never use a native
     // per-tree ripple clock for the custom flutter: it may change with LOD.
     float rippleAmplitude = leafTwo ? _ST_WindLeaf2Ripple.y : _ST_WindLeaf1Ripple.y;
     // Reuse the already-computed landscape phase for stable per-tree
     // variation. Identical cloned meshes no longer flutter in lockstep.
-    // A single phase drives the tip, its normal and the shadow silhouette.
-    float leafPhase = leafCycle + dot(anchorOS, float3(0.31, 0.57, 0.41))
-        + fieldPhase * 1.618 + (leafTwo ? 0.37 : 0.0) - 0.24 * saturate(anchorOS.y * AarisWindInverseHeight());
+    // Adjacent sprays catch the same wave. Keep the spatial phase fixed
+    // while the camera moves, even as the amplitude changes.
+    float leafPhase = leafCycle + dot(anchorOS, float3(0.10, 0.16, 0.13))
+        + fieldPhase * 1.618 + (leafTwo ? 0.08 : 0.0) - 0.24 * saturate(anchorOS.y * AarisWindInverseHeight());
     float flutter = 2.0 * AarisSmoothWindWave(leafPhase) - 1.0;
     // A signed mid-slope shoulder comes from the same wave. It is zero at
     // extrema and centre, adding organic acceleration without another wave.
@@ -297,6 +306,11 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         geometryType -= 2;
         leafTwo = true;
     }
+    // Preserve thin sprays in the filtered atlas without stretching the
+    // mesh or moving its baked hinges. Apply before the colour, depth and
+    // shadow paths split. Bark, fronds and the billboard retain their mask.
+    if (geometryType > GEOM_TYPE_FROND)
+        input.color.a *= _AarisLeafCoverage;
     AarisShapeTreeRoot(input, geometryType);
     UNITY_BRANCH if (geometryType > GEOM_TYPE_FROND && geometryType < GEOM_TYPE_FACINGLEAF)
         AarisPitchLeafCard(input, leafTwo);
@@ -789,7 +803,7 @@ half3 AarisLeafSun(half3 normalWS, half3 viewDirectionWS, Light light, half occl
         }
     #endif
     half visibility = saturate(light.distanceAttenuation) * light.shadowAttenuation;
-    half3 warmSunTint = half3(1.045h, 1.0h, 0.84h);
+    half3 warmSunTint = half3(1.015h, 1.0h, 0.93h);
     // Reuse authored canopy AO as thickness: dark inner clusters transmit
     // less than exposed tips. Keep the same exposed-leaf peak and a bounded
     // floor so coarse LODs cannot collapse to black silhouettes.
@@ -945,9 +959,11 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
 
     #if defined(EFFECT_SUBSURFACE)
         half leafDetail = input.interpolated.color.b - 0.5h;
-        albedo *= half3(1.0h + leafDetail * 0.173h,
-                        1.0h + leafDetail * 0.095h,
-                        1.0h - leafDetail * 0.105h);
+        // These atlases are yellow-olive under the warm daylight sky.
+        // Keep the same green palette on the close mesh and its distant LODs.
+        albedo *= half3(0.77h + leafDetail * 0.173h,
+                        1.03h + leafDetail * 0.095h,
+                        1.18h - leafDetail * 0.105h);
     #endif
 
     #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)

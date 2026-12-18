@@ -64,6 +64,7 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _AarisLeafCoverage: 1.34
     - _AarisInverseTreeHeight: 0.137594299
     - _BillboardKwToggle: 0
     - _TwoSided: 0
