@@ -2589,17 +2589,19 @@ namespace Aaris.MapReview
                 side * sign * Mathf.Lerp(.15f, .42f + tuck * 1.6f, extension);
             Vector3 floorPoint = new Vector3(probe.x, ground, probe.z);
             float kneeFloor = ground + .084f;
+            float kneeRise = 0f;
             if (extension > .01f)
             {
                 // Anchor the knee guard at the knee, not the boot. An uphill
                 // foot can be a full shin-length away from the knee sample.
                 Vector3 middle = Vector3.Lerp(hip, probe, upper / span);
+                kneeRise = bootTile.Rise(middle, floorPoint, up);
                 kneeFloor = middle.y + (.084f - Vector3.Dot(middle - floorPoint, normal)) / normal.y;
             }
             PlantLegToTarget(thigh, shin, foot, goal, pole, weight,
                 kneeFloor, 1f, supportNormal: up, enforceFootSupport: true,
                 minimumFootSupportDistance: Vector3.Dot(probe, up),
-                jointPlaneNormal: up, jointPlaneDistance: Vector3.Dot(floorPoint, up) + .084f);
+                jointPlaneNormal: up, jointPlaneDistance: Vector3.Dot(floorPoint, up) + .084f + kneeRise);
             foot.rotation = rotation;
         }
 
