@@ -400,7 +400,9 @@ namespace Aaris.MapReview
             Vector3 scale = transform.lossyScale;
             Vector3 center = body.position + rotation * Vector3.Scale(impactShell.center, scale);
             Vector3 half = Vector3.Scale(impactShell.size, scale) * .5f;
-            int count = Physics.OverlapBoxNonAlloc(center, half + new Vector3(.06f, 0f, .06f),
+            // PhysX can shrink a 32 cm query radius to roughly 26 cm.
+            // Widen only discovery, then require the actual motor silhouette.
+            int count = Physics.OverlapBoxNonAlloc(center, half + Vector3.one * .20f,
                 impactCandidates, rotation, Physics.AllLayers, QueryTriggerInteraction.Ignore);
             Quaternion inverse = Quaternion.Inverse(rotation);
             for (int i = 0; i < count; i++)
@@ -415,7 +417,12 @@ namespace Aaris.MapReview
                 Vector3 point = inverse * (actor.transform.TransformPoint(actor.center) - center);
                 Vector3 outside = new Vector3(point.x - Mathf.Clamp(point.x, -half.x, half.x),
                     0f, point.z - Mathf.Clamp(point.z, -half.z, half.z));
-                if (outside.sqrMagnitude < .0001f) continue;
+                Vector3 actorScale = actor.transform.lossyScale;
+                float radius = actor.radius * Mathf.Max(Mathf.Abs(actorScale.x), Mathf.Abs(actorScale.z));
+                float reach = radius + .025f;
+                float height = Mathf.Max(radius, actor.height * Mathf.Abs(actorScale.y) * .5f);
+                if (outside.sqrMagnitude < .0001f || outside.sqrMagnitude > reach * reach ||
+                    Mathf.Abs(point.y) > half.y + height) continue;
                 Vector3 normal = rotation * outside.normalized;
                 if (Vector3.Dot(velocity, normal) <= MinimumCharacterImpactSpeed) continue;
                 TryApplyCharacterImpact(target, Vector3.Dot(velocity - actor.velocity, normal));

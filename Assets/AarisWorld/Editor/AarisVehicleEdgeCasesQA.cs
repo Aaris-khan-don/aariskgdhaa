@@ -28,6 +28,13 @@ namespace Aaris.MapReview.Editor
         // Omit -quit: completion leaves Play Mode, writes the report and exits.
         public static void RunPlay()
         {
+            // Let the default Search database finish startup before Play
+            // reloads the domain. Keep all runtime error accounting intact.
+            EditorApplication.delayCall += () => EditorApplication.delayCall += BeginNative;
+        }
+
+        private static void BeginNative()
+        {
             Require(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode &&
                 !EditorApplication.isCompiling, "BATCH_IDLE_EDITOR_REQUIRED");
             for (int i = 0; i < SceneManager.sceneCount; i++)
@@ -161,7 +168,7 @@ namespace Aaris.MapReview.Editor
                 var health = Victim(root.transform, "Offline rival");
                 float sign = kind == "bot-reverse" ? -1f : 1f;
                 health.transform.position = Origin + new Vector3(0f, .08f,
-                    sign * (kind == "bot-miss" ? 2.7f : 2.23f));
+                    sign * (kind == "bot-miss" ? 2.34f : 2.23f));
                 var capsule = health.gameObject.AddComponent<CharacterController>();
                 capsule.height = 1.8f; capsule.center = Vector3.up * .9f;
                 capsule.radius = .32f; capsule.skinWidth = .02f;
