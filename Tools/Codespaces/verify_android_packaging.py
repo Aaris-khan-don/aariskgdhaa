@@ -38,6 +38,10 @@ def check_elf(stream, abi, size):
             continue
         loads += 1
         offset, address = entry[2:4] if bits == 2 else entry[1:3]
+        file_bytes, memory_bytes = entry[5:7] if bits == 2 else entry[4:6]
+        # A valid ZIP and aligned headers can still describe a truncated .so.
+        # The remainder of a larger in-memory segment is zero-initialized.
+        require(file_bytes <= memory_bytes and offset + file_bytes <= size, "ELF load bounds")
         align = entry[-1]
         require(align >= page and not (align & (align - 1)) and
                 (address - offset) % align == 0, "ELF alignment")
