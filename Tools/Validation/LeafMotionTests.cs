@@ -108,6 +108,18 @@ internal static class LeafMotionTests
         }
     }
 
+    private static void TestWindSourceRadius()
+    {
+        float tangent = (float)Math.Tan(28.0 * Math.PI / 180.0);
+        float phone = AarisLeafMotion.WindSourceRadius(540f * 0.8f, tangent);
+        Near(phone, 12.82f, 0.02f, "low render scale suppresses distant airborne specks");
+        Near(AarisLeafMotion.WindSourceRadius(864, tangent), phone * 2, 0.001f, "projection scales with height");
+        Near(AarisLeafMotion.WindSourceRadius(2160, tangent), 28, 0, "grid stays bounded");
+        Near(AarisLeafMotion.WindSourceRadius(180, 1f), 10, 0, "retain nearby leaves");
+        Near(AarisLeafMotion.WindSourceRadius(0, 0), 10, 0, "invalid projection");
+        Near(AarisLeafMotion.WindSourceRadius(float.NaN, tangent), 10, 0, "invalid render target");
+    }
+
     private static void TestBufferAndInvalidInput()
     {
         var material = new Material();
@@ -132,10 +144,23 @@ internal static class LeafMotionTests
         Vector4 live = material.arrays[Shader.PropertyToID("_LeafCarry")][31];
         Near(new Vector3(live.x, live.y, live.z), new Vector3(0.3f, 0, 2f), 0f, "integrated carry reaches shader");
         Near(live.w, 5, 0, "local leaf age reaches shader");
+        before = material.uploads;
         buffer.Clear(31);
-        buffer.Upload(material);
+        Assert(buffer.Upload(material) && material.uploads == before + 2, "retire only lifetime and carry");
+        Near(material.arrays[Shader.PropertyToID("_LeafCarry")][31].w, 0, 0, "clear resets age");
         Near(material.arrays[Shader.PropertyToID("_LeafContact")][31].w, 0, 0, "clear deactivates slot");
+        buffer.Clear(31);
+        buffer.Clear(30);
+        Assert(!buffer.Upload(material), "repeated clear and cancelled reservation cost no upload");
+        flight.origin.x = 6f;
+        Assert(buffer.Set(31, in flight, 0) && buffer.Upload(material), "slot reusable");
+        Near(material.arrays[Shader.PropertyToID("_LeafOrigin")][31].x, 6, 0, "new style replaces inactive data");
+        Near(material.arrays[Shader.PropertyToID("_LeafContact")][31].w, flight.lifetime, 0, "reuse restores lifetime");
+        before = material.uploads;
         flight.origin.x = float.NaN;
+        Assert(!buffer.Set(31, in flight, 0) && buffer.Upload(material) && material.uploads == before + 1,
+            "invalid replacement hides slot with just lifetime");
+        Near(material.arrays[Shader.PropertyToID("_LeafContact")][31].w, 0, 0, "invalid reuse cannot draw");
         Assert(!buffer.Set(0, in flight, 0), "NaN cannot reach GPU");
         flight = Sample();
         flight.initialVelocity.x = float.MaxValue;
@@ -264,6 +289,7 @@ internal static class LeafMotionTests
         if (args.Length == 1 && args[0] == "--fixtures") { Fixtures(); return 0; }
         TestReleaseAndContact();
         TestBoundsAndEnvelope();
+        TestWindSourceRadius();
         TestBufferAndInvalidInput();
         TestRivalSegments();
         TestFlutterHeading();

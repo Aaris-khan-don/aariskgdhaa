@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace Aaris.MapReview
 {
@@ -16,7 +17,6 @@ namespace Aaris.MapReview
         private const int MaximumPlansPerFrame = 2;
         private const int MaximumQueriesPerFrame = 2;
         private const int MaximumPhysicsQueriesPerFrame = 40;
-        private const float NaturalRadius = 28f;
         private const float VisibleDistance = 42f;
         private const float ContactClearance = 0.025f;
         private const float FlightLookahead = 0.20f;
@@ -355,13 +355,18 @@ namespace Aaris.MapReview
         private int WindCandidates(Vector3 eye, Vector3 ahead, Vector3 look,
             Vector3 right, Vector3 up, float verticalTangent, float tangent)
         {
-            int found = sources.Query(eye, NaturalRadius, candidates);
+            var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            float renderHeight = view.scaledPixelHeight * (pipeline != null ? pipeline.renderScale : 1f);
+            float radius = AarisLeafMotion.WindSourceRadius(renderHeight, verticalTangent);
+            int found = sources.Query(eye, radius, candidates);
             int count = 0;
             for (int i = 0; i < found; i++)
             {
                 AarisLeafSourceIndex.Source source = candidates[i];
                 if (!InRange(in source, eye)) continue;
                 Vector3 offset = source.position - eye;
+                // The grid ranks tree roots. Check the actual branch as well.
+                if (offset.x * offset.x + offset.z * offset.z > radius * radius) continue;
                 // Allow a little drift into frame and overhead releases.
                 if (!InFallCorridor(offset, ahead, tangent) &&
                     !InCameraFrustum(offset, look, right, up, verticalTangent, tangent)) continue;
@@ -406,12 +411,12 @@ namespace Aaris.MapReview
             DrawLeaves();
         }
 
-        // The old due time remains fixed. A long pan can delay a new wind
-        // scan or release by at most 150 ms plus one simulation step. Existing
-        // paths and combat effects do not wait for a quiet camera.
+        // Defer new ambient work on turns, interaction, streaming and
+        // physics catch-up frames. Keep the original deadline so the wait
+        // stays bounded to 150 ms plus one step, even under sustained load.
         private static bool DeferWind(double now, double due) =>
             now < due + .15d && AarisMobileStreamingFrameGate.PaceOptionalWork &&
-            (AarisMobileStreamingFrameGate.CameraTurning || AarisMobileStreamingFrameGate.IsInteractionFrame);
+            (AarisMobileStreamingFrameGate.CameraTurning || AarisMobileStreamingFrameGate.LateFrameBusy);
 
         private void ReleaseDue(double now)
         {
@@ -956,7 +961,7 @@ namespace Aaris.MapReview
             initial += new Vector3((Next(ref seed) - 0.5f) * 0.16f, -0.03f,
                 (Next(ref seed) - 0.5f) * 0.16f);
             slot.flight = AarisLeafMotion.Create(origin, initial, terminal, source.normal, source.uvRect, seed,
-                size: slot.cause == Cause.Wind ? .195f : .14f,
+                size: slot.cause == Cause.Wind ? AarisLeafMotion.WindLeafSize : .14f,
                 releaseDirection: wind != null && wind.IsBlowing ? wind.Direction : initial);
             if (!AarisLeafMotion.Valid(in slot.flight) || !Ground(origin, out float ground, out _, out _) ||
                 origin.y <= ground + 0.35f) return false;

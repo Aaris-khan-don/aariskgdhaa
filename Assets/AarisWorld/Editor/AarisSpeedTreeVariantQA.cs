@@ -26,7 +26,7 @@ namespace Aaris.MapReview.Editor
             "ForwardLit", "ShadowCaster", "DepthOnly", "DepthNormals"
         };
 
-        private enum Surface { Leaf, Bark, Billboard, BillboardWithoutExtra }
+        private enum Surface { Leaf, DistantLeaf, Bark, Billboard, BillboardWithoutExtra }
         private static IEnumerable<(Surface surface, string wind, bool crossFade)> Variants()
         {
             foreach (string wind in WindKeywords)
@@ -34,6 +34,9 @@ namespace Aaris.MapReview.Editor
                 yield return (Surface.Leaf, wind, false);
                 yield return (Surface.Leaf, wind, true);
             }
+            // The Fastest 3D canopy uses the default wind keyword and vertex normals.
+            yield return (Surface.DistantLeaf, "", false);
+            yield return (Surface.DistantLeaf, "", true);
             yield return (Surface.Bark, "", false);
             yield return (Surface.Bark, "", true);
             yield return (Surface.Billboard, "_WINDQUALITY_NONE", true);
@@ -173,7 +176,7 @@ namespace Aaris.MapReview.Editor
             if (billboard) keywords.Add("EFFECT_BILLBOARD");
             if (passName == "ForwardLit" || passName == "DepthNormals")
             {
-                keywords.Add("EFFECT_BUMP");
+                if (surface != Surface.DistantLeaf) keywords.Add("EFFECT_BUMP");
                 if (surface != Surface.Bark) keywords.Add("EFFECT_SUBSURFACE");
             }
             if (passName == "ForwardLit")

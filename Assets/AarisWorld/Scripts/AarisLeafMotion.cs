@@ -11,6 +11,21 @@ namespace Aaris.MapReview
         internal const float MaximumFlightTime = 40f;
         internal const float SettleSeconds = 0.30f;
 
+        internal const float WindLeafSize = 0.195f;
+        private const float MinimumSizeFactor = 0.89f;
+
+        // Limit ambient shedding before querying the grid or planning a flight.
+        // A sparse, tumbling card needs several pixels along its long edge.
+        // Horizontal range lets overhead leaves enter the view as they fall.
+        internal static float WindSourceRadius(float renderHeight, float verticalTangent)
+        {
+            const float minimumPixels = 5.5f;
+            if (!Finite(renderHeight) || !Finite(verticalTangent) ||
+                renderHeight <= 0f || verticalTangent <= 0f) return 10f;
+            float pixelsAtOneMetre = WindLeafSize * MinimumSizeFactor * renderHeight / (2f * verticalTangent);
+            return Mathf.Clamp(pixelsAtOneMetre / minimumPixels, 10f, 28f);
+        }
+
         internal struct Flight
         {
             internal Vector3 origin, initialVelocity, terminalVelocity;
@@ -48,7 +63,7 @@ namespace Aaris.MapReview
                 // Keep the broad sway slow; fast motion belongs to blast tumble.
                 flutterFrequency = 0.42f + 0.38f * variation,
                 seed = variation,
-                size = Mathf.Clamp(size * (0.89f + 0.31f * variation), 0.12f, 0.20f),
+                size = Mathf.Clamp(size * (MinimumSizeFactor + 0.31f * variation), 0.12f, 0.20f),
                 aspect = family == 2 ? 0.48f + 0.15f * variation : 0.66f + 0.18f * variation,
                 contactTime = MaximumFlightTime,
                 lifetime = MaximumFlightTime + 3f
@@ -278,7 +293,8 @@ namespace Aaris.MapReview
             private readonly Vector4[] headings = new Vector4[Capacity];
             private readonly Vector4[] carries = new Vector4[Capacity];
             private bool carryDirty = true;
-            internal bool IsDirty { get; private set; } = true;
+            private bool contactDirty = true;
+            private bool styleDirty = true;
 
             internal bool Set(int slot, in Flight flight, float settleStart)
             {
@@ -299,17 +315,21 @@ namespace Aaris.MapReview
                 uvs[slot] = flight.uvRect;
                 headings[slot] = new Vector4(flight.flutterHeading.x, 0f, flight.flutterHeading.z, 0f);
                 launches[slot] = new Vector4(sourceNormal.x, sourceNormal.y, sourceNormal.z, flight.touchesGround ? 1f + flight.settleDrop : 0f);
-                IsDirty = true;
+                styleDirty = contactDirty = true;
                 return true;
             }
 
             internal void Clear(int slot)
             {
                 if ((uint)slot >= Capacity) throw new ArgumentOutOfRangeException(nameof(slot));
-                origins[slot] = initials[slot] = terminals[slot] = contacts[slot] =
-                    normals[slot] = motions[slot] = uvs[slot] = launches[slot] = headings[slot] = Vector4.zero;
-                carries[slot] = Vector4.zero;
-                carryDirty = IsDirty = true;
+                // Lifetime zero clips the entire card. Set replaces every style
+                // field on reuse, so retiring a leaf need only clear its live data.
+                if (contacts[slot].w != 0f)
+                {
+                    contacts[slot] = Vector4.zero;
+                    contactDirty = true;
+                }
+                SetCarry(slot, Vector3.zero, 0f);
             }
 
             internal void SetCarry(int slot, Vector3 offset, float age)
@@ -323,23 +343,27 @@ namespace Aaris.MapReview
 
             internal bool Upload(Material material)
             {
-                if (material == null || !IsDirty && !carryDirty) return false;
+                if (material == null || (!styleDirty && !contactDirty && !carryDirty)) return false;
                 if (carryDirty)
                 {
                     material.SetVectorArray(CarryId, carries);
                     carryDirty = false;
                 }
-                if (!IsDirty) return true;
+                if (contactDirty)
+                {
+                    material.SetVectorArray(ContactId, contacts);
+                    contactDirty = false;
+                }
+                if (!styleDirty) return true;
                 material.SetVectorArray(OriginId, origins);
                 material.SetVectorArray(InitialId, initials);
                 material.SetVectorArray(TerminalId, terminals);
-                material.SetVectorArray(ContactId, contacts);
                 material.SetVectorArray(NormalId, normals);
                 material.SetVectorArray(MotionId, motions);
                 material.SetVectorArray(UvId, uvs);
                 material.SetVectorArray(LaunchId, launches);
                 material.SetVectorArray(HeadingId, headings);
-                IsDirty = false;
+                styleDirty = false;
                 return true;
             }
         }
