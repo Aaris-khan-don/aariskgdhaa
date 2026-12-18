@@ -5415,6 +5415,10 @@ namespace Aaris.MapReview
                 bool valid = !canSee && owner.AllowRivalDuel && target != null && target != playerTarget &&
                     targetHealth != null && !targetHealth.IsDead &&
                     (target.position - selfPosition).sqrMagnitude < SightRange * SightRange;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                bool measureSearch = valid && AarisMobileStreamingFrameGate.PaceOptionalWork;
+                long searchStarted = measureSearch ? AarisMobileStreamingFrameGate.Timestamp() : 0L;
+#endif
                 // Cover may have moved since our turn was requested.
                 if (valid && !decided) canSee = HasSight();
                 if (valid && !canSee && owner.TryFindVisibleRivalAlternative(this, target,
@@ -5427,6 +5431,10 @@ namespace Aaris.MapReview
                     // Revalidate after adopting the real target capsule.
                     canSee = HasSight();
                 }
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (measureSearch)
+                    owner.RecordAlternativeCost(AarisMobileStreamingFrameGate.ElapsedMs(searchStarted));
+#endif
             }
             if (decided)
             {

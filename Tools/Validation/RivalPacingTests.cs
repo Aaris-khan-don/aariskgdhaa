@@ -234,6 +234,64 @@ internal sealed class RivalPacingTests
         Console.WriteLine("RIVAL_BLOCKED hz=" + fps + " scans=" + limit + " actors=100");
     }
 
+    void TestMeasuredSearches()
+    {
+        ResetSightTurns();
+        Time.smoothDeltaTime = .08f;
+        Time.frameCount++;
+        Check(TryBeginAlternativeSearch(0), "Fresh wave did not get an initial search");
+        RecordAlternativeCost(.73f);
+        for (int i = 1; i < RivalCount; ++i)
+            Check(!TryBeginAlternativeSearch(i), "Spent frame accepted an extra sight search");
+        var served = new int[RivalCount];
+        for (int frame = 1; frame <= 200; frame++)
+        {
+            Time.frameCount++;
+            int scans = 0, primary = 0;
+            for (int i = 0; i < RivalCount; i++)
+            {
+                int slot = (frame * 31 + i) % RivalCount;
+                if (TryBeginSightSearch(slot)) primary++;
+                if (!TryBeginAlternativeSearch(slot)) continue;
+                served[slot]++;
+                scans++;
+                RecordAlternativeCost(.73f);
+            }
+            Check(primary == 8 && scans == 1, "Expensive blocked checks interfered with a primary search");
+        }
+        foreach (int count in served) Check(count == 2, "Measured search cost stranded a waiter");
+
+        // A gap on a quieter part of the map forgets the old indoor cost.
+        Time.frameCount += 5;
+        for (int i = 0; i < 3; i++)
+        {
+            Check(TryBeginAlternativeSearch(i), "Peak cost outlived the fight");
+            RecordAlternativeCost(.12f);
+        }
+        Check(!TryBeginAlternativeSearch(3), "Excessive scans after cost recovery");
+        AarisMobileStreamingFrameGate.LateFrameBusy = true;
+        Time.frameCount++;
+        Check(TryBeginAlternativeSearch(3), "Oldest reservation denied by streaming");
+        RecordAlternativeCost(.34f);
+        Check(!TryBeginAlternativeSearch(4), "Expensive fallback overlapped other native work");
+        Time.frameCount++;
+        Check(TryBeginAlternativeSearch(4), "Busy frame dropped queued sight turn");
+        RecordAlternativeCost(.08f);
+        Check(TryBeginAlternativeSearch(5) && !TryBeginAlternativeSearch(6),
+            "Measured contention failed to bound the next reservation wave");
+        AarisMobileStreamingFrameGate.LateFrameBusy = false;
+        Time.frameCount++;
+        Check(TryBeginAlternativeSearch(6) && TryBeginAlternativeSearch(7) && TryBeginAlternativeSearch(8),
+            "Quiet frames could not restore full throughput");
+        RecordAlternativeCost(12f);
+        ResetSightTurns();
+        Time.frameCount++;
+        Check(TryBeginAlternativeSearch(0) && TryBeginAlternativeSearch(1) && TryBeginAlternativeSearch(2),
+            "New match inherited a previous spike");
+        ResetSightTurns();
+        Console.WriteLine("MEASURED_SIGHT_PASS actors=100 primary=8 busy=1 quiet=3 frames=200");
+    }
+
     // Supply a known blocking footprint. Use the production corner selection
     // and movement state. The island fixture also checks real collider hits.
     sealed class AarisOfflineBRDirector
@@ -722,6 +780,7 @@ internal sealed class RivalPacingTests
         TestExpensiveDormantTurns();
         TestContendedDormantTurns();
         TestSwipePressure();
+        new RivalPacingTests(true).TestMeasuredSearches();
         TestPatrolProgress();
         TestPatrolGuidance();
         foreach (bool constrained in new[] { false, true })
