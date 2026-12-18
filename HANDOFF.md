@@ -1,3 +1,7 @@
+## 2026-12-18 — Mobile combat and hillside audit in progress
+
+Work continues on `codex/aris-touch-impact-landing` at 177693595b120453cf78db772a809f504132fdd4 from 9aa567e7b9ea642d2bf856d13174efa6513e16e4. Earlier candidates passed 32 vehicle and swipe cases, 396 tactical checks, 118 mobile HUD checks, 25 standalone C# fixtures, and forest camera sweeps at 30 and 60 Hz. The new map harness found leg, sleeve and coat penetration in motion that static portraits missed. The last complete sweep cleared four of five routes. The 17 degree route still had three outliers. The latest idle rifle, knee and drape adjustments await a full rerun. The session was interrupted during a separate seven-ramp graphics check. Recheck those photos and the new drop and foliage views before merge. No Android package or handset results.
+
 ## 2026-12-18 — Branch movement and mobile leaf clarity
 
 [PR #323](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/323) merged into main as 9aa567e7b9ea642d2bf856d13174efa6513e16e4 from 499b331cd44e967e7a83c698a769b1eef176b7a7. The selected checkout fast-forwarded from 410f3dd8b4a71f577891e659cb4c5a18041e940a. The remote and local trees matched and all 13 changed files matched their tested SHA-256 values. The checkout stayed clean.
