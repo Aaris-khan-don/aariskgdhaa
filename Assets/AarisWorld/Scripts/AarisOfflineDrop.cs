@@ -34,7 +34,7 @@ namespace Aaris.MapReview
         private AarisBattleActions combat;
         private Camera view;
         private AarisBoardingScreen boarding;
-        private float dragYaw;
+        private float dragYaw, dragPitch;
         private AarisOfflineDropHud hud;
         private AarisVehicleSession vehicle;
         private Canvas battleCanvas, weaponCanvas;
@@ -607,9 +607,19 @@ namespace Aaris.MapReview
         {
             float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), 0.75f, 1.5f);
             float delta = pixels.x * 0.18f * scale;
+            float oldPitch = pitch;
             yaw += delta;
             dragYaw += delta;
             pitch = Mathf.Clamp(pitch + pixels.y * 0.15f * scale, -55f, 70f);
+            float vertical = pitch - oldPitch;
+            dragPitch += vertical;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // The early touch pass normally reserves the turn. A quick lift
+            // or a coalesced sample can be the only movement of this finger.
+            if (delta * delta + vertical * vertical >= 36f)
+                AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
+#endif
         }
 
         // Android may remove a canceled camera touch without a final Ended
@@ -1187,7 +1197,7 @@ namespace Aaris.MapReview
         private void LateUpdate()
         {
             if (!planeReady || view == null || phase == DropPhase.Landed) return;
-            Vector3 pos, focus;
+            Vector3 pos, focus, orbitChange = Vector3.zero;
             if (phase == DropPhase.InPlane)
             {
                 // Keep the camera independent from the tiny visual airframe
@@ -1198,7 +1208,10 @@ namespace Aaris.MapReview
             else
             {
                 Vector3 behind = Quaternion.Euler(-pitch, yaw, 0f) * Vector3.back;
-                pos = transform.position + behind * (phase == DropPhase.Freefall ? 9.5f : 8.5f)
+                float radius = phase == DropPhase.Freefall ? 9.5f : 8.5f;
+                if (dragPitch != 0f)
+                    orbitChange = (behind - Quaternion.Euler(dragPitch - pitch, yaw, 0f) * Vector3.back) * radius;
+                pos = transform.position + behind * radius
                     + Vector3.up * (phase == DropPhase.Freefall ? 3.2f : 4.6f);
                 focus = transform.position + Vector3.up * 2.8f;
             }
@@ -1220,6 +1233,7 @@ namespace Aaris.MapReview
             // The aircraft flies hundreds of metres above the highest saved
             // terrain point; its own collider is excluded from this sweep.
             // Skip the two unnecessary per-frame physics casts in plane mode.
+            Vector3 requestedArm = pos - focus;
             if (phase != DropPhase.InPlane) pos = CameraSafePosition(focus, pos);
             // Carry the current camera with its subject before easing the
             // orbit. Damping world-space travel made the framing pump when
@@ -1239,12 +1253,21 @@ namespace Aaris.MapReview
             // for ejection, canopy motion and obstacle recovery only.
             Vector3 carried = view.transform.position + cameraTravel;
             Quaternion turn = Quaternion.identity;
-            if (dragYaw != 0f && phase != DropPhase.InPlane)
+            if ((dragYaw != 0f || dragPitch != 0f) && phase != DropPhase.InPlane)
             {
                 turn = Quaternion.Euler(0f, dragYaw, 0f);
+                if (dragPitch != 0f)
+                {
+                    // The fall and canopy pivots differ from the look point.
+                    // Rotate by the change in actual viewing angle at that
+                    // pivot. Applying raw pitch here would overshoot a glide.
+                    // Use unoccluded arms so a wall cannot change sensitivity.
+                    Vector3 beforeArm = requestedArm - orbitChange;
+                    turn = Quaternion.FromToRotation(beforeArm, requestedArm) * turn;
+                }
                 carried = focus + turn * (carried - focus);
             }
-            dragYaw = 0f;
+            dragYaw = dragPitch = 0f;
             Vector3 next = phase == DropPhase.InPlane ? pos :
                 Vector3.Lerp(carried, pos, 1f - Mathf.Exp(-7f * orbitSeconds));
             cameraTravel = Vector3.zero;
@@ -1262,9 +1285,17 @@ namespace Aaris.MapReview
             if (lookDirection.sqrMagnitude > 0.00000001f)
             {
                 Quaternion aim = Quaternion.LookRotation(lookDirection, Vector3.up);
-                view.transform.rotation = phase == DropPhase.InPlane ? aim :
-                    Quaternion.Slerp(turn * view.transform.rotation, aim,
-                        1f - Mathf.Exp(-9f * Time.deltaTime));
+                if (phase == DropPhase.InPlane)
+                {
+                    view.transform.rotation = aim;
+                    return;
+                }
+                Quaternion carriedAim = turn * view.transform.rotation;
+                // A diagonal drag during ejection can rotate the old
+                // shoulder offset about a different axis. Keep a level horizon.
+                if (orbitChange.sqrMagnitude > 0f && Mathf.Abs((carriedAim * Vector3.right).y) > .0001f)
+                    carriedAim = Quaternion.LookRotation(carriedAim * Vector3.forward, Vector3.up);
+                view.transform.rotation = Quaternion.Slerp(carriedAim, aim, 1f - Mathf.Exp(-9f * Time.deltaTime));
             }
         }
 

@@ -85,6 +85,31 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        // Reverse a vertical gesture on consecutive frames in settled flight.
+        // Compare both the actual arm and optical axis to the commanded view.
+        static void CheckPitch(int tick)
+        {
+            if (tick < 0 || tick > 2) return;
+            if (tick > 0)
+            {
+                float pitch = tick == 1 ? 53f : 13f;
+                float radius = flight.IsFreefall ? 9.5f : 8.5f;
+                float pivot = flight.IsFreefall ? 3.2f : 4.6f;
+                Vector3 goal = Quaternion.Euler(-pitch, 90f, 0f) * Vector3.back * radius
+                    + Vector3.up * (pivot - 2.8f);
+                Vector3 live = camera.position - (motor.transform.position + Vector3.up * 2.8f);
+                float armError = Vector3.Angle(goal, live);
+                float aimError = Vector3.Angle(-goal, camera.forward);
+                Debug.Log($"QA_PITCH hz={hz} canopy={flight.IsUnderCanopy} step={tick} armError={armError:F3} aimError={aimError:F3}");
+                if (!(aimError < 1f && armError < 1f && live.sqrMagnitude > 16f))
+                    throw new InvalidOperationException("Airborne look lagged a vertical reversal");
+            }
+            if (tick == 2) return;
+            float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), .75f, 1.5f);
+            typeof(AarisOfflineDrop).GetMethod("ApplyLookDrag", Hidden).Invoke(flight,
+                new object[] { new Vector2(0f, (tick == 0 ? 40f : -40f) / (.15f * scale)) });
+        }
+
         static void Advance()
         {
             if (stage == 0)
@@ -165,6 +190,7 @@ namespace Aaris.MapReview.Editor
                 if (!flight.HasLanded)
                 {
                     if (flight.IsUnderCanopy) samples++;
+                    CheckPitch(flight.IsFreefall ? elapsed - hz * 4 : samples - hz * 2);
                     previous = camera.position;
                     return;
                 }

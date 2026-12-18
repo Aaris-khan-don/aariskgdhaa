@@ -531,8 +531,10 @@ namespace Aaris.MapReview
         internal static bool TryFinishLook(Touch sample, Vector2 previous, out Vector2 delta)
         {
             delta = sample.position - previous;
+            // A coalesced lift can have a new absolute position and a zero
+            // native delta. Consume only new travel from the owning finger.
             return sample.phase == TouchPhase.Ended && delta.sqrMagnitude > 0f &&
-                Vector2.Dot(delta, sample.deltaPosition) > 0f;
+                (sample.deltaPosition.sqrMagnitude == 0f || Vector2.Dot(delta, sample.deltaPosition) > 0f);
         }
 
         private void Look(Vector2 delta)

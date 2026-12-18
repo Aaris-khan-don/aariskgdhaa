@@ -629,6 +629,13 @@ internal static class RuntimeNativeWorkTests
             Check(PlayerStepFixture.TryFinishLook(sample, start + moved, out Vector2 tail) &&
                 (moved + tail - full).sqrMagnitude < .00001f, "Release dropped the final camera step");
             Check(!PlayerStepFixture.TryFinishLook(sample, sample.position, out _), "Repeated lift delta doubled the turn");
+            sample.deltaPosition = Vector2.zero;
+            Check(PlayerStepFixture.TryFinishLook(sample, start + moved, out tail) &&
+                (moved + tail - full).sqrMagnitude < .00001f, "Coalesced lift lost travel");
+            Check(!PlayerStepFixture.TryFinishLook(sample, sample.position, out _), "Tap rotated the camera");
+            sample.deltaPosition = step * -1f;
+            Check(!PlayerStepFixture.TryFinishLook(sample, start + moved, out _), "Contradictory lift turned the camera");
+            sample.deltaPosition = step;
             foreach (var phase in new[] { TouchPhase.Canceled, TouchPhase.Began, TouchPhase.Stationary, TouchPhase.Moved })
             {
                 sample.phase = phase;
