@@ -1,3 +1,7 @@
+## 2026-12-18 — Aircraft entry, house loot and rival pacing in PR #312
+
+Ready PR #312 on `codex/match-entry-loot-rival-pacing` is at `5a260d10208201c73a99414bc82e15f94889e765` against `b598423a`. The selected Codespace checkout remains on its original revision during isolated validation. Initial Unity room, flight, input, rival and tactical probes passed. The latest revision adds paced auto-pickups and an opt-in asynchronous flight probe. Recheck those and current PR checks before merging and fast-forwarding. No APK or handset measurement.
+
 ## Start flight and home loot validation from b598423a
 
 Branch codex/match-entry-loot-rival-pacing at d332c4f2c61d7fc33585c96d76c3311e3b5d7927 adds an Android boarding screen, aerial orbit changes, a one-wall starter and additional entry and roof loot. Confirmed the selected checkout at b598423a with 2,020 materialized LFS files. The isolated Unity import and 48 drop asset checks passed. Island placement validation, bot and frame pacing changes, review, merge and checkout synchronization are pending. No Android build was started.
