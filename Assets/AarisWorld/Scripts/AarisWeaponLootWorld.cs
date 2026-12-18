@@ -663,23 +663,27 @@ namespace Aaris.MapReview
                 string last = roomHistory.Previous(home.Origin, key);
                 var specs = AarisWeaponCatalog.LoadedSpecs;
                 if (specs == null || specs.Count == 0) return -1;
-                int start = (int)(AarisWeaponRandom.Next(ref seed) % (uint)specs.Count);
-                AarisWeaponSpec gun = null;
+                // Choosing the next unused item after a random catalogue
+                // index biases the first gun after a long run of duplicates.
+                // Reservoir sampling gives each eligible model equal odds.
+                int eligible = 0;
+                AarisWeaponSpec gun = null, repeat = null;
                 for (int j = 0; j < specs.Count; j++)
                 {
-                    var candidate = specs[(start + j) % specs.Count];
+                    var candidate = specs[j];
                     if (candidate == null || (layout.extraIndex >= 0 && choices[layout.extraIndex] == candidate))
                         continue;
                     bool duplicate = false;
                     for (int k = 0; k < layout.rooms.Length; k++)
                         if (choices[layout.rooms[k].gunIndex] == candidate) { duplicate = true; break; }
                     if (duplicate) continue;
-                    gun = candidate;
-                    if (gun.id != last) break;
+                    if (candidate.id == last) { repeat = candidate; continue; }
+                    if (AarisWeaponRandom.Next01(ref seed) * ++eligible < 1f) gun = candidate;
                 }
+                gun = gun ?? repeat;
                 if (gun == null) return -1;
                 int index = nextRoomIndex++;
-                SetRoomCandidate(index, key + 2, point);
+                SetRoomCandidate(index, AarisRoomLoot.EntryBonusSlot + (rooftop ? 1 : 0), point);
                 candidates[index].rooftop = rooftop;
                 choices[index] = gun;
                 roomHistory.Remember(home.Origin, key, gun);
@@ -2005,7 +2009,7 @@ namespace Aaris.MapReview
         {
             int best = -1;
             float nearest = 12f * 12f;
-            bool foundFloor = false;
+            int bestRank = -1;
             for (int j = 0; j < nearbyCandidateIndices.Count; ++j)
             {
                 int index = nearbyCandidateIndices[j];
@@ -2015,15 +2019,20 @@ namespace Aaris.MapReview
                 float distance = dx * dx + dz * dz + dy * dy;
                 if (distance >= ActivationMetres * ActivationMetres) continue;
                 bool sameFloor = Mathf.Abs(dy) <= 1.8f;
-                if (!sameFloor && foundFloor) continue;
+                if (!sameFloor && bestRank >= 1) continue;
                 bool here = sameFloor && InPlayerRoom(index, position);
-                if (!here && (distance >= 12f * 12f ||
-                    (sameFloor == foundFloor && distance >= nearest))) continue;
+                // Keep the primary first even when the previous ordering
+                // promoted its bonus. A second weapon in this room beats
+                // a closer gun behind a partition or on a different level.
+                int rank = here ? (c.slot == AarisRoomLoot.EntryBonusSlot ? 2 : 3) :
+                    (sameFloor ? 1 : 0);
+                if (rank < bestRank || (!here && distance >= 12f * 12f) ||
+                    (rank == bestRank && distance >= nearest)) continue;
                 if (IsCurrentlyActive(index) || !c.roomFloor || !c.roomFloor.enabled) continue;
                 best = j;
-                if (here) break;
+                if (rank == 3) break;
                 nearest = distance;
-                foundFloor = sameFloor;
+                bestRank = rank;
             }
             if (best < 0) return -1;
             int selected = nearbyCandidateIndices[best];

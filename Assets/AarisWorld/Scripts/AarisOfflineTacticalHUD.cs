@@ -59,7 +59,7 @@ namespace Aaris.MapReview
         private readonly MedicalSite[] runtimeGlooSites =
             CreateRuntimeMedicalSlots(AarisCompoundLootPlan.MaximumRuntimeHomes * AarisRoomLoot.MaxRooms);
         private readonly MedicalSite[] runtimeBonusSites =
-            CreateRuntimeMedicalSlots(AarisCompoundLootPlan.MaximumRuntimeHomes);
+            CreateRuntimeMedicalSlots(AarisCompoundLootPlan.MaximumRuntimeHomes * 2);
         private int runtimeMedicalSlotsUsed, runtimeGlooSlotsUsed, runtimeBonusSlotsUsed;
         public int RuntimeMedicalCompoundCount => runtimeMedicalSlotsUsed / 2;
         private readonly List<MedicalSite> activeMedicalSites = new List<MedicalSite>(MaxMedicalVisuals);
@@ -717,6 +717,16 @@ namespace Aaris.MapReview
                         bonus.compoundOffset = RoomOffset(layout.extra, layout.rooms[0].gun);
                         medicalSites.Add(bonus);
                     }
+                    if (layout.hasRoof && layout.roofIndex >= 0)
+                    {
+                        var stock = home.IsRuntime ? runtimeBonusSites[runtimeBonusSlotsUsed++] : new MedicalSite();
+                        stock.position = layout.roofStock;
+                        stock.kind = layout.roofSupply;
+                        stock.rooftop = true;
+                        stock.compoundCandidate = layout.roofIndex;
+                        stock.compoundOffset = RoomOffset(layout.roofStock, layout.roofGun);
+                        medicalSites.Add(stock);
+                    }
                     foreach (var room in layout.rooms)
                     {
                         var site = home.IsRuntime ? runtimeGlooSites[runtimeGlooSlotsUsed++] : new MedicalSite();
@@ -1161,7 +1171,7 @@ namespace Aaris.MapReview
             medicalCandidatesCached = true;
         }
 
-        // Promote one nearby canister on the player's floor. Keep the
+        // Promote the room canister or the refill on this roof. Keep the
         // spatial index immutable: retries and a cached query still use
         // source ordinals, including a late expansion home's last item.
         private void PrioritizeRoomCanister(Vector3 playerPosition, float now,
@@ -1173,15 +1183,15 @@ namespace Aaris.MapReview
                 visited++;
                 var site = medicalSites[medicalCandidateCount >= 0 ?
                     medicalSiteIndex.CandidateAt(ordinal) : ordinal];
-                if (site.kind != AarisSupplyKind.GlooCanister || site.compoundCandidate < 0 ||
+                if ((!site.rooftop && site.kind != AarisSupplyKind.GlooCanister) || site.compoundCandidate < 0 ||
                     site.taken || now < site.retry || site.visual != null) continue;
                 Vector3 delta = site.position - playerPosition;
                 if (Mathf.Abs(delta.y) > 1.8f) continue;
                 float distance = delta.sqrMagnitude;
-                // Only one canister belongs to this room. The spawn pass
+                // Only one priority pack belongs to this room. The spawn pass
                 // still visits every ordinal and validates the actual floor.
                 if (distance < MedicalActivationMetres * MedicalActivationMetres &&
-                    IsLocalCanister(site, playerPosition))
+                    IsLocalPack(site, playerPosition))
                 {
                     firstCanisterOrdinal = ordinal;
                     roomSearchCursor = scanCount;
@@ -1433,15 +1443,15 @@ namespace Aaris.MapReview
         private static float FloorPenalty(float height) =>
             Mathf.Abs(height) > 1.8f ? 36f : 0f;
 
-        private bool IsLocalCanister(MedicalSite site, Vector3 playerPosition) =>
-            site.kind == AarisSupplyKind.GlooCanister && site.compoundCandidate >= 0 &&
+        private bool IsLocalPack(MedicalSite site, Vector3 playerPosition) =>
+            (site.rooftop || site.kind == AarisSupplyKind.GlooCanister) && site.compoundCandidate >= 0 &&
             compoundLootWorld != null && compoundLootWorld.InPlayerRoom(site.compoundCandidate, playerPosition);
 
-        // Give the current room's single canister the same retention as a
+        // Give the room canister or rooftop pack the same retention as a
         // case at the player's feet. Use the same score for admission and
         // eviction so a scan cannot immediately replace the one it promoted.
         private float SupplyRank(MedicalSite site, Vector3 playerPosition, float planar, float height) =>
-            Mathf.Abs(height) <= 1.8f && IsLocalCanister(site, playerPosition)
+            Mathf.Abs(height) <= 1.8f && IsLocalPack(site, playerPosition)
                 ? 0f : planar + FloorPenalty(height);
 
         private int FindMedicalReplacement(Vector3 playerPosition, float candidateDistanceSquared)
@@ -1586,7 +1596,9 @@ namespace Aaris.MapReview
             float ground = site.ownerDropped ? p.y : float.NegativeInfinity;
             bool supported = site.ownerDropped;
             Vector3 normal = site.ownerDropped ? site.dropRotation * Vector3.up : Vector3.up;
-            if (site.rooftop)
+            // The landing medkit has its own anchor. A roof refill uses the
+            // same actual slab and player-safe overlap test as the roof gun.
+            if (site.rooftop && !compoundSupply)
             {
                 if (!TryRoofFloor(site.roof, p, out Vector3 roofPoint, out normal)) return false;
                 p = roofPoint;
