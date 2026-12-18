@@ -1,3 +1,11 @@
+## 2026-12-18 — Aaris Test 0.3.6, PR #316 and Android run 50259019964
+
+Main and the selected Codespace are at 7567f071b0f5e5813eb65af61576820dd5a255d3. The checkout fast-forwarded cleanly from 250a96a. The tree 33a41c725a03fdf7e39d6f4544fe0fde84f08b0a matches the reviewed head e50fbb622b93a75432232fbf82afed21a2e0a6d2. All 13 applicable PR workflows passed. The historical feature-branch-only gunplay check was skipped. Verified all 2,020 Git LFS payloads, active Unity license, Editor 6000.3.26f1, Android modules, JDK 17 and NDK r27c.
+
+Swipes rotate the camera arm, primary bot searches use a measured budget, blocked sidesteps pause, weapon indexing yields and unavailable district operations retry on a per-scene delay. Unity Editor passed 166 checks in each HUD mode, 3,749 stance assertions, 192 rival checks, 83 houses and 12 accessible roofs. Async launch remained masked until aircraft and rig readiness. The simulated forest route recorded 111 contacts with no discontinuity. Device FPS is unmeasured.
+
+The requested isolated test build was dispatched through #317. Follow [Actions run 50259019964](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/50259019964) for the authoritative install tests and release outcome. Preserve the private test signer. Do not dispatch a duplicate. The current handoff precedes APK verification, publication and physical handset testing.
+
 ## 2026-12-18 — Match update merged in #315
 
 GitHub main and the selected Codespace are at 250a96a51e58baf81ee84ea24962ac2d8e4546c7. The merged tree f8b18401dc2d4e321be116908ce605f739a01684 matches reviewed head 9ad9a0162d40c98005df6b679a7b03d3ea5c2b68. The checkout fast-forwarded from 17268b2 with no local changes. Verified all 2,020 LFS payloads. The 10 applicable PR workflows passed. A separate historical branch-only workflow was skipped by its own trigger.
