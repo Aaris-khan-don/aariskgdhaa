@@ -1153,6 +1153,15 @@ namespace Aaris.MapReview
                 Vector3 delta = site.position - playerPosition;
                 if (Mathf.Abs(delta.y) > 1.8f) continue;
                 float distance = delta.sqrMagnitude;
+                // Only one canister belongs to this room. The spawn pass
+                // still visits every ordinal and validates the actual floor.
+                if (distance < MedicalActivationMetres * MedicalActivationMetres &&
+                    IsLocalCanister(site, playerPosition))
+                {
+                    firstCanisterOrdinal = ordinal;
+                    roomSearchCursor = scanCount;
+                    break;
+                }
                 if (distance >= closestCanisterSquared) continue;
                 firstCanisterOrdinal = ordinal;
                 closestCanisterSquared = distance;
@@ -1344,7 +1353,8 @@ namespace Aaris.MapReview
                 // usable case on this floor. Leave open-ground Y (unresolved
                 // until the physics probe) out of the preliminary ranking.
                 if (site.compoundCandidate >= 0 || site.rooftop)
-                    candidateDistanceSquared += FloorPenalty(site.position.y - playerPosition.y);
+                    candidateDistanceSquared = SupplyRank(site, playerPosition, candidateDistanceSquared,
+                        site.position.y - playerPosition.y);
                 // A full pool must still admit a materially nearer pack. Far
                 // source-order entries can otherwise hide a player's next home
                 // indefinitely while remaining inside the 56m retention band.
@@ -1388,6 +1398,17 @@ namespace Aaris.MapReview
         private static float FloorPenalty(float height) =>
             Mathf.Abs(height) > 1.8f ? 36f : 0f;
 
+        private bool IsLocalCanister(MedicalSite site, Vector3 playerPosition) =>
+            site.kind == AarisSupplyKind.GlooCanister && site.compoundCandidate >= 0 &&
+            compoundLootWorld != null && compoundLootWorld.InPlayerRoom(site.compoundCandidate, playerPosition);
+
+        // Give the current room's single canister the same retention as a
+        // case at the player's feet. Use the same score for admission and
+        // eviction so a scan cannot immediately replace the one it promoted.
+        private float SupplyRank(MedicalSite site, Vector3 playerPosition, float planar, float height) =>
+            Mathf.Abs(height) <= 1.8f && IsLocalCanister(site, playerPosition)
+                ? 0f : planar + FloorPenalty(height);
+
         private int FindMedicalReplacement(Vector3 playerPosition, float candidateDistanceSquared)
         {
             // The farthest live case is independent of the proposed site.
@@ -1404,7 +1425,7 @@ namespace Aaris.MapReview
                     MedicalSite retained = activeMedicalSites[i];
                     if (retained.visual == null) continue;
                     Vector3 delta = retained.visual.transform.position - playerPosition;
-                    float squared = delta.x * delta.x + delta.z * delta.z + FloorPenalty(delta.y);
+                    float squared = SupplyRank(retained, playerPosition, delta.x * delta.x + delta.z * delta.z, delta.y);
                     AarisMedicalSupplyAdmission.ConsiderFarthest(squared, i, ref farthestCaseSquared, ref farthestCase);
                 }
             }
@@ -1610,7 +1631,7 @@ namespace Aaris.MapReview
             {
                 Vector3 delta = spot - transform.position;
                 replacementIndex = FindMedicalReplacement(transform.position,
-                    delta.x * delta.x + delta.z * delta.z + FloorPenalty(delta.y));
+                    SupplyRank(site, transform.position, delta.x * delta.x + delta.z * delta.z, delta.y));
                 if (replacementIndex < 0) return false;
             }
             for (int i = medicalVisualPool.Count - 1; i >= 0; i--)

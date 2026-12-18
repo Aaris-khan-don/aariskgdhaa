@@ -795,9 +795,6 @@ namespace Aaris.MapReview
             if (androidPipeline == null) return;
             if (Time.timeScale <= 0f) { worldPressure.ResetWindow(); return; }
             bool airborne = startupDrop != null && startupDrop.isActiveAndEnabled && !startupDrop.HasLanded;
-            // A larger phone can start smoothly and throttle later. Leave its
-            // flight alone and monitor ground play for reversible relief only.
-            if (!monitorFromFlight && airborne) return;
             worldPressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
                 AarisAndroidThermalGovernor.ModerateThermalPressure ||
                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch,
@@ -812,6 +809,12 @@ namespace Aaris.MapReview
             if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
             else if (worldPressure.SpaceBackgroundWork)
                 AarisMobileStreamingFrameGate.MarkPeriodicStalls();
+            // An unlisted GPU with more RAM can still struggle on descent.
+            // Leave its authored view alone through isolated stalls. Only
+            // sustained slow windows or severe clusters earn a temporary
+            // profile, which stays through the existing touchdown grace.
+            if (!monitorFromFlight && airborne && temporaryWorldBudget == null &&
+                !worldPressure.Sustained && !worldPressure.Severe) return;
             // Decide once per overload episode. Avoid per-frame Screen calls
             // and target reallocations as timing samples arrive or expire.
             if (!worldPressure.Critical) criticalScale = 0f;
@@ -842,7 +845,8 @@ namespace Aaris.MapReview
                     // pressure history is not permission to overlap a shot,
                     // asset integration or physics catch-up in THIS frame.
                     if (temporaryWorldBudget == null) return;
-                    if (holdGrowth || !TryClaimWorldBudgetWork(true))
+                    if (temporaryWorldBudget.SettlingTarget(dt, holdGrowth) ||
+                        holdGrowth || !TryClaimWorldBudgetWork(true))
                     {
                         worldPressure.DeferRecovery();
                         return;
@@ -867,7 +871,7 @@ namespace Aaris.MapReview
                         if (scopedVegetationRangeAvailable && startupDrop != null)
                             scopedViewPlayer = startupDrop.GetComponent<AarisThirdPersonPlayer>();
                     }
-                    else temporaryWorldBudget = new AarisMobileWorldBudget(androidPipeline, terrains);
+                    else temporaryWorldBudget = new AarisMobileWorldBudget(androidPipeline, terrains, preview: airborne);
                 }
             }
             var budget = worldBudget ?? temporaryWorldBudget;
@@ -1188,8 +1192,11 @@ namespace Aaris.MapReview
         private void UpdateGroundView()
         {
             var temporary = temporaryWorldBudget;
-            bool manageRange = temporary != null && Time.unscaledTime >= flightResolutionUntil &&
-                (worldPressure.Severe || temporary.GroundRangeTier > 0);
+            bool pastGrace = temporary != null && Time.unscaledTime >= flightResolutionUntil;
+            if (pastGrace && worldPressure.Heavy && Time.timeScale > 0f &&
+                startupDrop != null && startupDrop.HasLanded)
+                temporary.EndFlightPreview();
+            bool manageRange = pastGrace && (worldPressure.Severe || temporary.GroundRangeTier > 0);
             bool ground = (worldPressure.Severe || AarisChunkHlodGroup.Limited || manageRange) &&
                 Time.timeScale > 0f &&
                 startupDrop != null && startupDrop.HasLanded && scopedViewPlayer != null;
@@ -1322,7 +1329,7 @@ namespace Aaris.MapReview
                 float details = ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired);
                 if (desired == 0 && (busy || highView))
                     details = Mathf.Min(details, highView ? AarisMobileWorldBudget.HighDetails :
-                        critical ? 20f : AarisMobileWorldBudget.BusyDetails);
+                        critical ? AarisMobileWorldBudget.CriticalDetails : AarisMobileWorldBudget.BusyDetails);
                 if (!allowGrowth)
                 {
                     vegetationRecoveryPending |= details > appliedDetailDistances[i];

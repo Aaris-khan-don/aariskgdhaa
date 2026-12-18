@@ -55,12 +55,12 @@ namespace Aaris.MapReview
                 rolls[(origin, room)] = roll;
             }
 
-            internal bool RepeatsSpot(string origin, int room, Vector3 gun, Vector3 gloo)
+            internal bool TryGetSpots(string origin, int room, out Vector3 gun, out Vector3 gloo)
             {
-                if (!rolls.TryGetValue((origin, room), out var roll) || !roll.placed) return false;
-                const float clearance = 1.2f;
-                return (gun - roll.gun).sqrMagnitude < clearance * clearance ||
-                    (gloo - roll.gloo).sqrMagnitude < clearance * clearance;
+                rolls.TryGetValue((origin, room), out var roll);
+                gun = roll.gun;
+                gloo = roll.gloo;
+                return roll.placed;
             }
         }
         private int homeCount;

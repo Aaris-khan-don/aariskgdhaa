@@ -12,7 +12,11 @@ namespace Aaris.MapReview
         internal const float MaxScopeMultiplier = 850f / 600f;
 
         internal const float BusyTrees = 240f;
-        internal const float BusyDetails = 28f;
+        // A short turn can expose several full terrain detail patches.
+        // Keep the normal and scoped view intact. Limit only the wide view
+        // during repeated misses, before moving to the aerial detail cap.
+        internal const float BusyDetails = 16f;
+        internal const float CriticalDetails = 12f;
         internal const float HighTrees = 280f;
         internal const float HighDetails = 12f;
         private const float CriticalTreeLod = .75f;
@@ -424,13 +428,24 @@ namespace Aaris.MapReview
         // An unknown or narrow lens always gets the largest mobile range.
         internal void LimitGroundVegetation() => SetGroundRangeTier(0);
 
+        // A slow descent can leave this temporary profile active after
+        // landing. Transfer its original tile snapshots to the ground lens
+        // without a full restore or a second capture of the reduced ranges.
+        internal void EndFlightPreview()
+        {
+            if (!vegetationLimited || ownsTemporaryGround || releasingVegetation) return;
+            ownsTemporaryGround = true;
+            GroundRangeTier = 2;
+            groundRangePending = true;
+        }
+
         // Ground-only phones start at authored distances. A flight preview
         // and the permanent profile must keep their own vegetation settings.
         internal void SetGroundRangeTier(int tier, bool paceGrowth = false)
         {
             if (vegetationLimited && (!ownsTemporaryGround || (tier == GroundRangeTier && !groundRangePending))) return;
             float trees = tier == 2 ? BusyTrees : tier == 1 ? WideTrees : WideTrees * MaxScopeMultiplier;
-            float details = tier == 2 ? 20f : tier == 1 ? BusyDetails : WideDetails * MaxScopeMultiplier;
+            float details = tier == 2 ? CriticalDetails : tier == 1 ? BusyDetails : WideDetails * MaxScopeMultiplier;
             float billboards = tier == 2 ? 40f : tier == 1 ? 55f : 85f;
             if (!vegetationLimited)
             {
@@ -493,6 +508,15 @@ namespace Aaris.MapReview
             {
                 releasingVegetation = true;
                 return false;
+            }
+            // The temporary profile used to jump straight to Restore here,
+            // growing the render target, MSAA, shadows and global LOD on the
+            // same frame. Use the live recovery path for the target first.
+            // A new overload can still interrupt this release at any stage.
+            if (tiles.Length > 1)
+            {
+                SetResolutionPressureWithRecovery(false, false, true);
+                if (ExpandedThisFrame) return false;
             }
             Restore();
             return true;

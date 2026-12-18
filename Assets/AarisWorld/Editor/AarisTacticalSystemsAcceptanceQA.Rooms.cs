@@ -10,6 +10,7 @@ namespace Aaris.MapReview.Editor
 {
     public static partial class AarisTacticalSystemsAcceptanceQA
     {
+        private const int SavedRooms = 175 + 5; // House rooms and five accessible landmark packs.
         private static readonly Dictionary<(string, int), (string id, Vector3 gun, Vector3 wall)> previousRooms =
             new Dictionary<(string, int), (string, Vector3, Vector3)>();
         private static object expansionReplay;
@@ -48,7 +49,7 @@ namespace Aaris.MapReview.Editor
                     count++;
                 }
             }
-            Check(count == 175 && (report.completedRestarts == 0 || changed == count),
+            Check(count == SavedRooms && (report.completedRestarts == 0 || changed == count),
                 "Each original room rolls a fresh gun and separate canister positions on rematch",
                 "rooms=" + count + " moved=" + changed);
         }
@@ -102,7 +103,7 @@ namespace Aaris.MapReview.Editor
                         (wall - gun).sqrMagnitude >= 2.499f * 2.499f, "ROOM_GLOO_MISSING_" + home.Origin);
                 }
             }
-            Require(saved == 175 && added == world.RuntimeCompoundCount * 2 && gloo.Count == used.Count,
+            Require(saved == SavedRooms && added == world.RuntimeCompoundCount * 2 && gloo.Count == used.Count,
                 "ROOM_REGISTRATION_MISMATCH_" + saved + "_" + added + "_" + gloo.Count);
             VerifyLootGrid(world);
             Debug.Log("ROOM_REGISTRATION_PASS saved=" + saved + " expansion=" + added + " pairs=" + used.Count);
@@ -161,13 +162,29 @@ namespace Aaris.MapReview.Editor
                     expansion.Add(building.GetComponent<AarisArchitecturalTraversal>());
                 }
                 Physics.SyncTransforms();
-                int saved = 0, added = 0, checks = 0;
-                foreach (var home in houses) saved += VerifyRoomPoints(world, home, terrains, ref checks);
-                foreach (var home in expansion) added += VerifyRoomPoints(world, home, terrains, ref checks);
+                int saved = 0, added = 0, checks = 0, swaps = 0;
+                int rolls = Environment.GetEnvironmentVariable("AARIS_EXTENDED_ROOMS") == "1" ? 256 : 32;
+                foreach (var home in houses) saved += VerifyRoomPoints(world, home, terrains, rolls, ref checks, ref swaps);
+                foreach (var home in expansion) added += VerifyRoomPoints(world, home, terrains, rolls, ref checks, ref swaps);
                 Require(saved == 175 && expansion.Count == 18 && added == 36,
                     "Room totals changed " + saved + "/" + added);
+                foreach (var rootCover in Object.FindObjectsByType<AarisChunkFallbackVisibility>(FindObjectsSortMode.None))
+                {
+                    if (!rootCover.name.StartsWith("__AarisPersistentCover_", StringComparison.Ordinal) ||
+                        (!rootCover.name.Contains("_warehouse_loading_dock_") &&
+                         !rootCover.name.EndsWith("_HanokVillage_01", StringComparison.Ordinal) &&
+                         !rootCover.name.EndsWith("_lighthouse_01", StringComparison.Ordinal))) continue;
+                    saved += VerifyRoomPoints(world, rootCover.GetComponent<MeshCollider>(), terrains, rolls,
+                        ref checks, ref swaps);
+                }
+                Require(saved == SavedRooms, "Unexpected landmark count " + (saved - 175));
                 VerifyRoomPriority(world, houses[0].GetComponent<MeshCollider>());
                 VerifyRoomCanisterOrder(root);
+                int pairs = (saved + added) * (rolls - 1);
+                Debug.Log($"ROOM_VARIETY rolls={rolls} pairs={pairs} nearOtherSpot={swaps}");
+                // Exact per-role separation is checked for every rematch.
+                // Also catch mass gun/canister swaps in the narrow rooms.
+                Require(swaps * 100 < pairs, "TOO_MANY_CROSS_ROLE_REPEATS");
                 VerifySlicedPlanning(root);
                 Debug.Log("ROOM_LOOT_PASS saved=" + saved + " expansion=" + added + " placements=" + checks);
             }
@@ -242,7 +259,95 @@ namespace Aaris.MapReview.Editor
             Require(yields >= Mathf.CeilToInt(data.Length / 192f) && world.CompoundPlan.AuthoredHomeCount == 88,
                 "UNBOUNDED_WEAPON_PLANNING");
             VerifyLootGrid(world);
+            VerifyRoomArrival(world);
             Debug.Log("ROOM_PLANNING_PASS candidates=" + data.Length + " yields=" + yields);
+        }
+
+        // At either end of the pair, with no visual yet, check which
+        // candidate actually gets the next slot in the two production scans.
+        private static void VerifyRoomArrival(AarisWeaponLootWorld world)
+        {
+            var child = new GameObject("Room arrival order");
+            child.SetActive(false);
+            child.transform.SetParent(world.transform);
+            var hud = child.AddComponent<AarisOfflineTacticalHUD>();
+            Set(hud, "compoundLootWorld", world);
+            Call(hud, "PrepareMedicalSites");
+            Require((bool)Read(hud, "medicalSitesLoaded"), "MISSING_SUPPLY_GRID");
+            var sites = (System.Collections.IList)Read(hud, "medicalSites");
+            var grid = Read(hud, "medicalSiteIndex");
+            var plan = world.CompoundPlan;
+            int count = 0, guns = 0, walls = 0, wrongFloor = 0;
+            for (int h = 0; h < plan.AuthoredHomeCount; h++)
+            {
+                var home = plan.GetHome(h);
+                var layout = Call(world, "RoomsFor", home.Origin);
+                if (layout == null) continue;
+                foreach (object room in (Array)Read(layout, "rooms"))
+                {
+                    int index = (int)Read(room, "gunIndex");
+                    Vector3 gun = (Vector3)Read(room, "gun"), gloo = (Vector3)Read(room, "gloo");
+                    Call(world, "CollectNearbyCandidateIndices", gloo);
+                    int first = (int)Call(world, "PrioritizeRoom", gloo, 1f);
+                    if (first == index) guns++;
+                    else if (first >= 0)
+                    {
+                        var slot = ((Array)Read(world, "candidates")).GetValue(first);
+                        if (Mathf.Abs((float)Read(slot, "y") - gloo.y) > 1.8f) wrongFloor++;
+                    }
+                    Call(hud, "RefreshMedicalCandidates", gun);
+                    int total = (int)Read(hud, "medicalCandidateCount");
+                    Require(total > 0, "EMPTY_SUPPLY_GRID_CELL");
+                    for (int cursor = 0; cursor < total; cursor += 48)
+                        Call(hud, "PrioritizeRoomCanister", gun, 1f, total, 48, 0);
+                    int ordinal = (int)Read(hud, "firstCanisterOrdinal");
+                    if (ordinal >= 0)
+                    {
+                        object selected = sites[(int)Call(grid, "CandidateAt", ordinal)];
+                        if ((int)Read(selected, "compoundCandidate") == index)
+                        {
+                            if (walls == 0) VerifyCanisterRetention(hud, selected, gun, gloo);
+                            walls++;
+                        }
+                    }
+                    count++;
+                }
+            }
+            Debug.Log($"ROOM_ARRIVAL rooms={count} gunFirst={guns} wallFirst={walls} otherFloor={wrongFloor}");
+            Require(count == SavedRooms && guns == count && walls == count, "ANOTHER_ROOM_WON_ARRIVAL");
+        }
+
+        private static void VerifyCanisterRetention(AarisOfflineTacticalHUD hud, object local,
+            Vector3 player, Vector3 position)
+        {
+            // All eight cases are nearer than the canister across the room.
+            // It must get a slot, keep it through the next scan, then lose
+            // priority when the player changes floors within the same cell.
+            var pool = (System.Collections.IList)Read(hud, "activeMedicalSites");
+            for (int i = 0; i < 8; i++)
+            {
+                var visual = new GameObject("Near case");
+                visual.transform.SetParent(hud.transform);
+                visual.transform.position = player + Vector3.right * (1.2f + i * .1f);
+                var site = Activator.CreateInstance(local.GetType());
+                Set(site, "visual", visual);
+                pool.Add(site);
+            }
+            float rank = (float)Call(hud, "SupplyRank", local, player, (position - player).sqrMagnitude, 0f);
+            int slot = (int)Call(hud, "FindMedicalReplacement", player, rank);
+            Require(slot == 7, "LOCAL_CANISTER_DENIED_BY_FULL_POOL");
+            var moved = (GameObject)Read(pool[slot], "visual");
+            moved.transform.position = position;
+            pool[slot] = local;
+            Set(local, "visual", moved);
+            Set(hud, "replacementFrame", -1);
+            Require((int)Call(hud, "FindMedicalReplacement", player, 0f) == 6,
+                "LOCAL_CANISTER_IMMEDIATELY_EVICTED");
+            Require((int)Call(hud, "FindMedicalReplacement", player + Vector3.up * 3f, 0f) == slot,
+                "OLD_FLOOR_CANISTER_KEPT_PRIORITY");
+            Set(local, "visual", null);
+            pool.Clear();
+            Set(hud, "replacementFrame", -1);
         }
 
         private static void VerifyRoomCanisterOrder(GameObject root)
@@ -285,8 +390,8 @@ namespace Aaris.MapReview.Editor
                 "CACHED_QUERY_RETAINED_LOWER_FLOOR_PRIORITY");
         }
 
-        private static int VerifyRoomPoints(AarisWeaponLootWorld world, AarisArchitecturalTraversal home,
-            Terrain[] terrains, ref int checks)
+        private static int VerifyRoomPoints(AarisWeaponLootWorld world, Component home,
+            Terrain[] terrains, int rolls, ref int checks, ref int swaps)
         {
             var type = typeof(AarisWeaponLootWorld).Assembly.GetType("Aaris.MapReview.AarisLootCandidate", true);
             var c = Activator.CreateInstance(type);
@@ -295,9 +400,20 @@ namespace Aaris.MapReview.Editor
             Set(c, "kind", "indoor");
             Vector3[] previous = null;
             object history = NewRoomHistory();
-            for (uint seed = 1; seed <= 32; seed++)
+            var planner = typeof(AarisWeaponLootWorld).Assembly.GetType("Aaris.MapReview.AarisRoomLoot", true);
+            string origin = home.name.Replace("__AarisPersistentCover_", "");
+            for (uint seed = 1; seed <= rolls; seed++)
             {
-                var plan = MakeRoomPlan(home, home.name, seed, history);
+                Vector3 pivot = home.transform.position;
+                var plan = home is AarisArchitecturalTraversal route
+                    ? MakeRoomPlan(route, origin, seed, history)
+                    : Call(planner, "CreateLandmark", floor,
+                        Call(typeof(AarisWeaponLootWorld), "TerrainAt", pivot.x, pivot.z, terrains), origin, seed, history);
+                Require(plan != null, "No floor layout for " + origin);
+                var support = (Collider)Read(plan, "floor");
+                bool exterior = home is MeshCollider;
+                Require(exterior ? support is TerrainCollider : support == floor, "WRONG_SUPPORT_" + origin);
+                Set(c, "roomFloor", support);
                 var rooms = (Array)Read(plan, "rooms");
                 var points = new List<Vector3>();
                 int address = 0;
@@ -305,7 +421,9 @@ namespace Aaris.MapReview.Editor
                 {
                     Vector3 gun = (Vector3)Read(room, "gun"), wall = (Vector3)Read(room, "gloo");
                     Require((gun - wall).sqrMagnitude >= 2.499f * 2.499f, "ROOM_PAIR_SPACING " + home.name);
-                    Call(history, "RememberSpots", home.name, address++, gun, wall);
+                    if (previous != null && ((gun - previous[2 * address + 1]).sqrMagnitude < 1.2f * 1.2f ||
+                        (wall - previous[2 * address]).sqrMagnitude < 1.2f * 1.2f)) swaps++;
+                    Call(history, "RememberSpots", origin, address++, gun, wall);
                     points.Add(gun);
                     points.Add(wall);
                 }

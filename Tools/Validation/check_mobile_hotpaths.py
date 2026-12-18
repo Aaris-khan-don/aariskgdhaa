@@ -604,7 +604,13 @@ def audit():
     assert "internal const float WideTrees = 360f;" in world
     assert "if (constrainedGraphics) ApplyWorldBudget();" in quality_setup
     assert "monitorFromFlight = constrainedGraphics || memoryMB <= 4096;" in quality_setup
-    assert "if (!monitorFromFlight && airborne) return;" in quality_setup
+    # Unlisted phones keep full quality through isolated stalls. Repeated
+    # slow flight windows can only use the reversible preview.
+    observe = quality_setup.index("worldPressure.Observe(dt,")
+    flight_guard = quality_setup.index("if (!monitorFromFlight && airborne && temporaryWorldBudget == null")
+    assert observe < flight_guard < quality_setup.index("highView = airborne")
+    assert "!worldPressure.Sustained && !worldPressure.Severe) return;" in quality_setup[flight_guard:]
+    assert "new AarisMobileWorldBudget(androidPipeline, terrains, preview: airborne)" in quality_setup
     assert "bool switchProfile = monitorFromFlight && worldPressure.Sustained;" in quality_setup
     assert "worldPressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds()," in quality_setup
     assert "temporaryWorldBudget?.Restore();" in teardown

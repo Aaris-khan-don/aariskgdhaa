@@ -11,7 +11,7 @@ namespace Aaris.MapReview
         public string kind, origin;
         public float x, y, z;
         public int slot;
-        [NonSerialized] internal MeshCollider roomFloor;
+        [NonSerialized] internal Collider roomFloor;
     }
 
     [Serializable]
@@ -597,7 +597,9 @@ namespace Aaris.MapReview
             // Persistent colliders are available before any district visuals.
             // Snapshot once, then spread layout math over aircraft frames.
             const string prefix = "__AarisPersistentCover_";
-            var routes = FindObjectsByType<AarisArchitecturalTraversal>(FindObjectsSortMode.None);
+            // The persistent roots include both traversable houses and
+            // landmarks. Share one snapshot for the two.
+            var routes = FindObjectsByType<AarisChunkFallbackVisibility>(FindObjectsSortMode.None);
             if (timeSlice) yield return null;
             for (int i = 0; i < routes.Length; i++)
             {
@@ -607,7 +609,16 @@ namespace Aaris.MapReview
                 string key = route.name;
                 if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
                 string origin = key.Substring(prefix.Length);
-                var layout = AarisRoomLoot.Create(route, origin, matchSeed, roomHistory);
+                AarisRoomLoot layout;
+                if (route.TryGetComponent(out AarisArchitecturalTraversal traversal))
+                    layout = AarisRoomLoot.Create(traversal, origin, matchSeed, roomHistory);
+                else
+                {
+                    if (cachedTerrains == null || cachedTerrains.Length == 0) cachedTerrains = Terrain.activeTerrains;
+                    Vector3 pivot = route.transform.position;
+                    layout = AarisRoomLoot.CreateLandmark(route.GetComponent<MeshCollider>(),
+                        TerrainAt(pivot.x, pivot.z, cachedTerrains), origin, matchSeed, roomHistory);
+                }
                 if (layout == null || roomPlans.ContainsKey(origin)) continue;
                 roomPlans.Add(origin, layout);
                 additionalRoomCount += layout.rooms.Length - 1;
@@ -1058,6 +1069,7 @@ namespace Aaris.MapReview
             float x = c.x + offsetX, z = c.z + offsetZ;
             var terrain = TerrainAt(x, z, terrains);
             if (terrain == null) return false;
+            forceOutdoor |= c.roomFloor is TerrainCollider;
             bool indoor = c.kind == "indoor" && !forceOutdoor;
             // For outdoor positions use the native Terrain surface, NOT
             // the first arbitrary roof encountered from the sky.
@@ -1924,27 +1936,40 @@ namespace Aaris.MapReview
                 Destroy(pickup.gameObject);
         }
 
-        // Upstairs and expansion guns live at the tail of the authored list.
-        // Promote just one local floor point, leaving the remaining cells in
-        // order. Re-evaluate on each streaming step, even within the same cell.
+        internal bool InPlayerRoom(int index, Vector3 position)
+        {
+            if (candidates == null || (uint)index >= (uint)candidates.Length) return false;
+            string origin = candidates[index]?.origin;
+            return origin != null && roomPlans.TryGetValue(origin, out var layout) &&
+                layout.ContainsPlayer(index, position);
+        }
+
+        // A weapon just through a wall or directly overhead can be closer
+        // than the one across this room. Prefer this room, then this floor.
+        // Crossing a partition need not change the cached 64 m cells.
         private int PrioritizeRoom(Vector3 position, float now)
         {
             int best = -1;
             float nearest = 12f * 12f;
+            bool foundFloor = false;
             for (int j = 0; j < nearbyCandidateIndices.Count; ++j)
             {
                 int index = nearbyCandidateIndices[j];
                 var c = candidates[index];
-                if (consumed[index] || now < nextCandidateProbeAt[index]) continue;
+                if (c.roomFloor is null || consumed[index] || now < nextCandidateProbeAt[index]) continue;
                 float dx = c.x - position.x, dz = c.z - position.z, dy = c.y - position.y;
                 float distance = dx * dx + dz * dz + dy * dy;
-                if (Mathf.Abs(dy) > 1.8f) distance += 36f;
-                // Most members of the cached 64 m cells are outside the
-                // 12 m room radius. Reject them before native object checks.
-                if (distance >= nearest || c.roomFloor == null ||
-                    IsCurrentlyActive(index) || !c.roomFloor.enabled) continue;
-                nearest = distance;
+                if (distance >= ActivationMetres * ActivationMetres) continue;
+                bool sameFloor = Mathf.Abs(dy) <= 1.8f;
+                if (!sameFloor && foundFloor) continue;
+                bool here = sameFloor && InPlayerRoom(index, position);
+                if (!here && (distance >= 12f * 12f ||
+                    (sameFloor == foundFloor && distance >= nearest))) continue;
+                if (IsCurrentlyActive(index) || !c.roomFloor || !c.roomFloor.enabled) continue;
                 best = j;
+                if (here) break;
+                nearest = distance;
+                foundFloor = sameFloor;
             }
             if (best < 0) return -1;
             int selected = nearbyCandidateIndices[best];
