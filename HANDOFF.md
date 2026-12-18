@@ -1,3 +1,11 @@
+## Merged PR 311 and verified b598423a on the selected checkout
+
+Forest camera pacing, flight recovery and match loot improvements are merged into main at b598423a876aa13648f9ea3e425204a7f7197468. The existing detached checkout was fast-forwarded from 9292f938. Its clean status, revision, tree 95993ce5d963ea93d6a5414997b1491262fbbec5 and all 11 tested files match canonical main. Reclaimed only the disposable validation copies and isolated Python packages.
+
+Eight applicable PR workflows passed. The branch-specific gunplay gate was skipped by its own condition. All 128 selected source suites passed. The 256-seed island test passed 192,000 placements, including 175 saved residential rooms, five landmark approaches and 36 expansion rooms. The final three-match tactical session passed 396 checks and confirmed both rerolls at all 180 saved addresses. The 30 and 60 Hz camera sweeps showed zero discontinuities. The airborne and ground query checks also passed.
+
+The four-minute 100-rival headless run recorded 14,400 measured frames, p99 16.739 ms and maximum 21.224 ms. Separate warmup reached 56.651 ms. Software GLCore comparison details and limits are in Docs/ANDROID_MATCH_PACING.md. No APK was built. Handset GPU time, draw calls and actual device FPS are unmeasured. No merge or sync step remains.
+
 ## Ready PR 311 for forest pacing, descent and room loot
 
 Ready PR #311 targets main at 9292f938be05f687f8d5ced8c25a316bbba764be with head 75c17ea367d24152a598fb957cf0c9c7c347b1ef. The published 11-file change matches the tested Git tree 95993ce5d963ea93d6a5414997b1491262fbbec5. All 95 selected regression suites and a managed Android-symbol compilation passed. Unity passed 192,000 placement checks and 396 tactical cases in three Play Mode matches. Both restarts changed primary and positions at all 180 saved packs. Up to 36 additional rooms are covered. The five non-traversal landmarks use their checked exterior approaches. The constrained software GL controls are in the pacing document. Awaiting the combat run, remaining QA, current-head checks, merge and same-machine fast-forward. No physical device measurements or APK build.
