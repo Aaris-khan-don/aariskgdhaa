@@ -1,3 +1,7 @@
+## 18 December 2026 | Room separation and forest profiling in progress
+
+Base 6ba9857983d55b78dbb4237981de731f92924cdb remains clean. Branch perf/aris-streaming-room-pickups at d4f58b0233398509f1feda8cd073802a4f379046 adds the seven-pose GLCore comparison and changes gun and Gloo position rolls on offline restarts. The original 30 Hz Editor route landed near ValleySettlement with 343 canopy steps and recorded 111 tree-side hits and zero camera jumps. The first project import reported an exception requiring classification. Rendering comparisons, new placement checks, gameplay, Android simulations and PR verification remain pending. No APK requested or started.
+
 ## 18 December 2026 | PR #309 merged and synchronized
 
 Main 6ba9857983d55b78dbb4237981de731f92924cdb is the squash of b94e72fa08f5141ccdaf381cd5ad0d797897feda on b192c8a3f701d7b41ce11999e644798b52806831. Its tree matches 819bfc8ef1128b23d07a46827b8ac0362a01e80d. Eight PR checks passed and two were skipped. All eleven post-merge workflows succeeded. The existing checkout was fast-forwarded to match origin/main and stayed clean. All 17 changes matched their reviewed blob IDs. All 2,020 Git LFS payloads matched their SHA-256 hashes, covering 4,503,726,352 bytes. The temporary test project was removed.
