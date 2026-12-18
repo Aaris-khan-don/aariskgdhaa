@@ -1598,7 +1598,9 @@ namespace Aaris.MapReview
                 {
                     circleUp /= normalSpan;
                     float centerGap = Vector3.Dot(elbowCenter - supportPoint, supportNormal);
-                    float requiredUp = Mathf.Clamp((0.066f - centerGap) /
+                    // Include the cuff and a small margin for a ridge
+                    // between the animation sample and the solved elbow.
+                    float requiredUp = Mathf.Clamp((0.076f - centerGap) /
                         (perpendicular * normalSpan), -1f, 1f);
                     float currentUp = Mathf.Clamp(Vector3.Dot(pole, circleUp), -1f, 1f);
                     if (requiredUp > currentUp)
