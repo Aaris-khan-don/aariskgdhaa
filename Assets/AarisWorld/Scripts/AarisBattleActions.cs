@@ -555,23 +555,24 @@ namespace Aaris.MapReview
                 punchContactTime = -1f;
                 Punch();
             }
+            if (fireHeld && !IsArmed && Time.time >= nextAttack) QueuePunch();
+        }
+
+        // The initial press still fires immediately. Schedule subsequent shots
+        // after this frame's drag and collision-adjusted camera placement.
+        internal void FireAfterCamera()
+        {
+            if ((!fireHeld && !semiShotQueued) || !AcceptsCombatInput || !IsArmed) return;
             // A quick semi-auto press can start and end between Updates.
             // Only carry a release across a short cooldown, never indefinitely.
             bool bufferedSemi = IsArmed && !equippedGun.Automatic &&
                 semiShotQueued && Time.time <= fireBufferUntil;
             if ((!fireHeld && !bufferedSemi) || Time.time < nextAttack) return;
-            if (IsArmed)
-            {
-                if (!equippedGun.Automatic && !bufferedSemi) return;
+            if (!equippedGun.Automatic && !bufferedSemi) return;
+            ShootEquippedWeapon();
+            // Keep catch-up bounded after a long hitch.
+            if (IsArmed && equippedGun.Automatic && fireHeld && Time.time >= nextAttack)
                 ShootEquippedWeapon();
-                // At very low FPS a second deadline can fall in this frame.
-                // Keep the physics/VFX cost bounded after a long hitch.
-                if (equippedGun.Automatic && fireHeld && Time.time >= nextAttack)
-                    ShootEquippedWeapon();
-                return;
-            }
-
-            if (fireHeld) QueuePunch();
         }
 
         private void QueuePunch()

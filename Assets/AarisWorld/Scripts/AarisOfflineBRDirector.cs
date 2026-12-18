@@ -4335,6 +4335,9 @@ namespace Aaris.MapReview
             rivalLastStanceShapeAt = Time.time;
             health = self;
             deathHandled = false;
+            strikeVelocity = dodgeDirection = Vector3.zero;
+            strikeUntil = strikeRemaining = dodgeUntil = nextDodgeCheck = 0f;
+            observedDriver = null;
             target = null;
             targetHealth = null;
             cachedVirtualDamageTarget = null;
@@ -5588,7 +5591,15 @@ namespace Aaris.MapReview
                 (!searching || now >= reactionAt && !inspecting && distance > 2f))
                 RecoverBlockedTravel(now, selfPosition, ref desired);
             if (now < escapeUntil) followingArchitecture = false;
-            UpdateRivalCombatStance(now, dt, aimingHold && now < rivalCrouchUntil &&
+            bool struck = strikeRemaining > 0f && now < strikeUntil + .15f;
+            bool dodging = !struck && !followingArchitecture && !healing &&
+                EvadeVehicle(now, selfPosition, playerDistanceSqr);
+            if (dodging)
+            {
+                moveSpeed = owner.RivalJogSpeed;
+                desired = dodgeDirection * moveSpeed;
+            }
+            UpdateRivalCombatStance(now, dt, !struck && !dodging && aimingHold && now < rivalCrouchUntil &&
                 !healing && !seekingCover && canSee);
             Vector3 displacement = healing ? Vector3.zero : ApplyLocomotion(desired, selfPosition,
                 Mathf.Abs(moveSpeed), now, dt);
@@ -5596,8 +5607,13 @@ namespace Aaris.MapReview
                 displacement = desired.normalized * Mathf.Min(displacement.magnitude, routeRemaining);
             else if (peeking && seekingCover && displacement.sqrMagnitude > coverHeading.sqrMagnitude)
                 displacement = Vector3.ClampMagnitude(displacement, coverHeading.magnitude);
+            if (struck)
+            {
+                displacement = StrikeTravel(dt);
+                horizontalVelocity = Vector3.zero;
+            }
             bool groundedBeforeMove = capsule.isGrounded;
-            if (groundedBeforeMove && !followingArchitecture &&
+            if (!struck && groundedBeforeMove && !followingArchitecture &&
                 wallContact.TryNormal(displacement, out Vector3 wallNormal))
             {
                 Vector3 slide = Vector3.ProjectOnPlane(displacement, wallNormal);
@@ -5629,7 +5645,7 @@ namespace Aaris.MapReview
                     * displacement;
                 Vector3 second = Quaternion.Euler(0f, -avoidanceHandedness * 80f, 0f)
                     * displacement;
-                if (inspecting)
+                if (struck || inspecting)
                 {
                     contactSearch.BlockStep();
                     displacement = Vector3.zero;

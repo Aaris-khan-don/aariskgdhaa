@@ -605,12 +605,12 @@ namespace Aaris.MapReview
 
         private void ApplyLookDrag(Vector2 pixels)
         {
-            float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), 0.75f, 1.5f);
-            float delta = pixels.x * 0.18f * scale;
+            Vector2 turn = AarisThirdPersonPlayer.SwipeDegrees(pixels, Screen.height);
+            float delta = turn.x;
             float oldPitch = pitch;
             yaw += delta;
             dragYaw += delta;
-            pitch = Mathf.Clamp(pitch + pixels.y * 0.15f * scale, -55f, 70f);
+            pitch = Mathf.Clamp(pitch + turn.y, -55f, 70f);
             float vertical = pitch - oldPitch;
             dragPitch += vertical;
 #if UNITY_ANDROID && !UNITY_EDITOR

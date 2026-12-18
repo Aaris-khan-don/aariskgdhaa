@@ -92,13 +92,16 @@ namespace Aaris.MapReview.Editor
                     "exit-slope-35", "exit-slope-45", "route-low-wall", "route-beam",
                     "receiver-controller-contact", "receiver-controller-stationary",
                     "receiver-controller-grazing", "receiver-controller-approaching",
-                    "receiver-controller-restored" };
+                    "receiver-controller-restored", "bot-front", "bot-reverse", "bot-graze",
+                    "bot-away", "bot-lethal", "bot-parked", "bot-miss", "swipe-density" };
                 int failed = 0;
                 foreach (string kind in cases)
                 {
                     try
                     {
-                        if (kind.StartsWith("controller-", StringComparison.Ordinal) ||
+                        if (kind.StartsWith("bot-", StringComparison.Ordinal)) CheckBotStrike(kind);
+                        else if (kind == "swipe-density") CheckSwipe();
+                        else if (kind.StartsWith("controller-", StringComparison.Ordinal) ||
                             kind.StartsWith("receiver-", StringComparison.Ordinal) || kind == "rigidbody-contact")
                             CheckPlayContact(kind);
                         else Check(kind);
@@ -123,6 +126,77 @@ namespace Aaris.MapReview.Editor
                 SessionState.SetString(PlayKey, "stopping");
                 if (EditorApplication.isPlayingOrWillChangePlaymode) EditorApplication.ExitPlaymode();
             }
+        }
+
+        private static void CheckSwipe()
+        {
+            foreach (int height in new[] { 540, 720, 1080, 1440, 2160 })
+            foreach (int frames in new[] { 1, 2, 15, 30, 60, 120 })
+            {
+                Vector2 step = new Vector2(.25f, -.15f) * height / frames;
+                Vector2 total = Vector2.zero;
+                for (int i = 0; i < frames; i++)
+                    total += AarisThirdPersonPlayer.SwipeDegrees(step, height);
+                Require(Vector2.Distance(total, new Vector2(21.6f, -10.8f)) < .001f,
+                    "SWIPE_DENSITY_OR_RATE");
+            }
+        }
+
+        private static void CheckBotStrike(string kind)
+        {
+            var root = new GameObject("Rival bumper QA");
+            try
+            {
+                var vehicle = new GameObject("Bumper");
+                vehicle.transform.SetParent(root.transform);
+                vehicle.transform.position = Origin + Vector3.up * .71f;
+                var motor = vehicle.AddComponent<AarisVehicleMotor>();
+                motor.Configure("QA", 25f, 1250f);
+                var body = vehicle.GetComponent<Rigidbody>();
+                body.useGravity = false;
+                var driver = new GameObject("Driver");
+                driver.transform.SetParent(vehicle.transform);
+                var session = driver.AddComponent<AarisVehicleSession>();
+                Set(motor, "driver", session);
+                var health = Victim(root.transform, "Offline rival");
+                float sign = kind == "bot-reverse" ? -1f : 1f;
+                health.transform.position = Origin + new Vector3(0f, .08f,
+                    sign * (kind == "bot-miss" ? 2.7f : 2.23f));
+                var capsule = health.gameObject.AddComponent<CharacterController>();
+                capsule.height = 1.8f; capsule.center = Vector3.up * .9f;
+                capsule.radius = .32f; capsule.skinWidth = .02f;
+                var rival = health.gameObject.AddComponent(typeof(AarisOfflineHealth).Assembly
+                    .GetType("Aaris.MapReview.AarisOfflineRival", true));
+                Set(rival, "health", health);
+                Set(rival, "capsule", capsule);
+                int events = 0;
+                health.Damaged += (_, __, attacker) =>
+                {
+                    Require(attacker == driver, "STRIKE_CREDIT");
+                    events++;
+                };
+                Physics.SyncTransforms();
+                body.linearVelocity = kind == "bot-parked" ? Vector3.zero :
+                    kind == "bot-graze" ? Vector3.right * 15f :
+                    kind == "bot-away" ? Vector3.back * 15f :
+                    Vector3.forward * sign * (kind == "bot-lethal" ? 15f : 10f);
+                Call(motor, "FixedUpdate");
+                Call(motor, "FixedUpdate");
+                bool strike = kind == "bot-lethal" || kind == "bot-front" || kind == "bot-reverse";
+                Require(events == (strike ? 1 : 0), "STRIKE_COUNT_" + events);
+                Require(health.IsDead == (kind == "bot-lethal"), "STRIKE_FATALITY");
+                if (health.IsDead) Require(health.KillingAttacker == driver, "STRIKE_KILL_CREDIT");
+                if (strike && !health.IsDead)
+                {
+                    Vector3 start = capsule.transform.position;
+                    for (int i = 0; i < 24; i++)
+                        capsule.Move((Vector3)Call(rival, "StrikeTravel", .02f));
+                    float distance = (capsule.transform.position.z - start.z) * sign;
+                    PlayNote("STRIKE " + kind + " hp=" + health.CurrentHealth + " distance=" + distance);
+                    Require(distance > 1.9f && distance < 2.2f, "STRIKE_TRAVEL");
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
         }
 
         private static void CheckPlayContact(string kind)

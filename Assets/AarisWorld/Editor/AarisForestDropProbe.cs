@@ -105,9 +105,9 @@ namespace Aaris.MapReview.Editor
                     throw new InvalidOperationException("Airborne look lagged a vertical reversal");
             }
             if (tick == 2) return;
-            float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), .75f, 1.5f);
+            Vector2 gain = AarisThirdPersonPlayer.SwipeDegrees(Vector2.one, Screen.height);
             typeof(AarisOfflineDrop).GetMethod("ApplyLookDrag", Hidden).Invoke(flight,
-                new object[] { new Vector2(0f, (tick == 0 ? 40f : -40f) / (.15f * scale)) });
+                new object[] { new Vector2(0f, (tick == 0 ? 40f : -40f) / gain.y) });
         }
 
         static void Advance()
@@ -165,9 +165,9 @@ namespace Aaris.MapReview.Editor
                 // the actual camera to the moving aircraft after each drag.
                 if (elapsed == 5 || elapsed == 6)
                 {
-                    float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), .75f, 1.5f);
+                    Vector2 gain = AarisThirdPersonPlayer.SwipeDegrees(Vector2.one, Screen.height);
                     typeof(AarisOfflineDrop).GetMethod("ApplyLookDrag", Hidden).Invoke(flight,
-                        new object[] { new Vector2((elapsed == 5 ? 1000f : -1000f) / scale, 0f) });
+                        new object[] { new Vector2((elapsed == 5 ? 180f : -180f) / gain.x, 0f) });
                 }
                 if (elapsed == 6 || elapsed == 7)
                 {

@@ -788,6 +788,26 @@ namespace Aaris.MapReview
         private bool rivalDeathFalling, rivalDeathPoseVisible, rivalDeathPoseSettled;
         private AarisRivalCorpsePresentation rivalCorpsePresentation;
         private float rivalDeathAt;
+        private Vector3 vehicleFallOffset;
+
+        // The actor and loot stay at the confirmed kill. Only the falling rig
+        // carries momentum. Stop short of walls and unsupported ledges.
+        private Vector3 VehicleFallOffset()
+        {
+            if (strikeUntil <= Time.time || strikeVelocity.sqrMagnitude < .01f) return Vector3.zero;
+            Vector3 direction = strikeVelocity.normalized;
+            float distance = Mathf.Min(2.4f, strikeVelocity.magnitude * strikeRemaining * .5f);
+            Vector3 origin = rivalDeathGround + Vector3.up * .55f;
+            if (Physics.SphereCast(origin, .28f, direction, out RaycastHit obstacle,
+                distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                distance = Mathf.Max(0f, obstacle.distance - .18f);
+            Vector3 destination = origin + direction * distance;
+            if (!Physics.Raycast(destination, Vector3.down, out RaycastHit floor, 1f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                floor.normal.y < .8f || Mathf.Abs(floor.point.y - RivalDeathFloorY(destination)) > .09f)
+                return Vector3.zero;
+            return direction * distance;
+        }
         private Vector3 rivalDeathPivot, rivalDeathPivotInVisual, rivalDeathGround;
         private Quaternion rivalDeathVisualRotation, rivalDeathWeaponRotation;
         private Vector3 rivalDeathWeaponOffset;
@@ -1527,6 +1547,7 @@ namespace Aaris.MapReview
                 rivalDeathPivot = rivalHips.position; rivalDeathGround = transform.position;
                 if (rivalSupportValid && rivalSupportNormal.y >= .65f)
                     rivalDeathGround.y -= Vector3.Dot(rivalDeathGround - rivalSupportPoint, rivalSupportNormal) / rivalSupportNormal.y;
+                vehicleFallOffset = VehicleFallOffset();
                 rivalDeathPivotInVisual = visualRoot.transform.InverseTransformPoint(rivalDeathPivot);
                 rivalDeathVisualRotation = visualRoot.transform.rotation;
                 CacheRivalDeathBounds();
@@ -1559,9 +1580,16 @@ namespace Aaris.MapReview
                 // upper side of the body instead of rotating its barrel through
                 // the floor during a rigid forward tumble.
                 Quaternion tumble = Quaternion.AngleAxis(87f * fall, transform.forward);
-                Vector3 restPivot = rivalDeathGround - transform.right * .35f;
+                Vector3 restPivot = rivalDeathGround + (vehicleFallOffset.sqrMagnitude > .01f
+                    ? vehicleFallOffset : -transform.right * .35f);
                 restPivot.y = RivalDeathFloorY(restPivot) + .25f;
                 Vector3 pivot = Vector3.Lerp(rivalDeathPivot, restPivot, fall);
+                if (vehicleFallOffset.sqrMagnitude > .01f)
+                {
+                    float flight = Mathf.Clamp01(elapsed / .72f);
+                    pivot += vehicleFallOffset * (2f * flight - flight * flight - fall);
+                    pivot.y += 1.25f * flight * (1f - flight);
+                }
                 visualRoot.transform.rotation = tumble * rivalDeathVisualRotation;
                 visualRoot.transform.position = pivot - visualRoot.transform.TransformVector(rivalDeathPivotInVisual);
                 // The final locomotion frame may have a knee raised or both

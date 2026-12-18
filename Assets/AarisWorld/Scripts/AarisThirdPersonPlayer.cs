@@ -72,6 +72,8 @@ namespace Aaris.MapReview
         internal AarisOfflineDrop Flight { get; set; }
         private Vector2 moveInput, lastLookPosition;
         private float pendingOrbitYaw;
+        private int fireDragFrame = -1;
+        private Vector2 pendingFireDrag;
         private bool backingUp;
 #if UNITY_EDITOR
         // An Editor-only override drives the REAL CharacterController for
@@ -539,15 +541,23 @@ namespace Aaris.MapReview
                 (sample.deltaPosition.sqrMagnitude == 0f || Vector2.Dot(delta, sample.deltaPosition) > 0f);
         }
 
+        // Displacement, not velocity. Identical fractions of a landscape screen
+        // produce identical turns regardless of frame rate or render density.
+        public static Vector2 SwipeDegrees(Vector2 pixels, int screenHeight)
+        {
+            float fraction = 1f / Mathf.Max(360, screenHeight);
+            return new Vector2(pixels.x * (86.4f * fraction), pixels.y * (72f * fraction));
+        }
+
         private void Look(Vector2 delta)
         {
             // Match the airborne camera's device-independent drag response.
             // Keep the serialized sensitivity as a user-tunable multiplier.
             // Upward touch movement looks up in both gameplay phases.
-            float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), 0.75f, 1.5f);
-            float sensitivity = lookSensitivity / 0.12f * AimLookScale;
-            float yawStep = delta.x * 0.18f * scale * sensitivity;
-            float pitchStep = delta.y * 0.15f * scale * sensitivity;
+            Vector2 turn = SwipeDegrees(delta, Screen.height) *
+                (lookSensitivity / 0.12f * AimLookScale);
+            float yawStep = turn.x;
+            float pitchStep = turn.y;
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (yawStep * yawStep + pitchStep * pitchStep >= 36f)
                 AarisMobileStreamingFrameGate.ProtectInteraction(
@@ -561,24 +571,22 @@ namespace Aaris.MapReview
             pitch = Mathf.Clamp(pitch - pitchStep,
                 minLookPitch, maxLookPitch);
         }
-        // Battle HUD's Fire/Jump drag uses the SAME camera authority as the
-        // free-look touch finger. The HUD previously called this method but
-        // the motor never defined it, breaking Unity C# compilation.
-        // Ignore drags while another system owns the camera (flight/vehicle).
+        // EventSystem runs before this motor. If a separate look thumb is
+        // resting, use the fire drag after reconciling this frame's touches.
         public void ForwardLookDelta(Vector2 pixels)
         {
             if (!isActiveAndEnabled || pixels.sqrMagnitude < 0.0001f ||
                 AarisTacticalAwareness.BlocksPlayerInput(transform)) return;
-            // One camera owner at a time: with an independent right-thumb
-            // look active, Fire/Jump hold drags must not ALSO rotate the
-            // camera and double the swipe response in multi-touch play.
-            // Fire-button-only drag remains a valid way to aim.
+            if (fireDragFrame == Time.frameCount) return;
+            fireDragFrame = Time.frameCount;
+            pendingFireDrag = lookFinger >= 0 ? pixels : Vector2.zero;
             if (lookFinger >= 0) return;
             Look(pixels);
         }
         private void ReadInput()
         {
             Layout();
+            bool freeLookMoved = false;
             if (AarisTacticalAwareness.BlocksPlayerInput(transform))
             {
                 lastMouse = Input.mousePosition;
@@ -600,7 +608,10 @@ namespace Aaris.MapReview
                     Touch finger = Input.GetTouch(i);
                     if (lookFinger >= 0 && finger.fingerId == lookFinger &&
                         TryFinishLook(finger, lastLookPosition, out Vector2 finalDelta))
+                    {
                         Look(finalDelta);
+                        freeLookMoved = true;
+                    }
                     // A new contact reusing a lost finger ID must pass HUD
                     // capture again instead of inheriting the old gesture.
                     if (finger.phase == TouchPhase.Began || finger.phase == TouchPhase.Ended ||
@@ -652,6 +663,7 @@ namespace Aaris.MapReview
                 {
                     lastLookPosition = t.position;
                     Look(t.deltaPosition);
+                    freeLookMoved |= t.deltaPosition.sqrMagnitude > 0f;
                 }
             }
             if (touchCount == 0)
@@ -669,6 +681,9 @@ namespace Aaris.MapReview
                 if (Input.GetMouseButton(1)) Look(mouse - lastMouse);
                 lastMouse = mouse;
             }
+            if (!freeLookMoved && fireDragFrame == Time.frameCount &&
+                pendingFireDrag.sqrMagnitude > 0f)
+                Look(pendingFireDrag);
             if (Input.GetKeyDown(KeyCode.Space)) RequestJump();
             // TrySetStance alone cancels auto-run after a successful low-stance change.
             // Rejected transitions (e.g. prone while airborne) preserve sprint intent.
@@ -1501,7 +1516,11 @@ namespace Aaris.MapReview
                 rotation = Quaternion.Slerp(followCamera.transform.rotation, rotation, 1f - Mathf.Exp(-17f * recoilDt));
             followCamera.transform.SetPositionAndRotation(next, rotation);
         }
-        private void LateUpdate() { PlaceCamera(false); }
+        private void LateUpdate()
+        {
+            PlaceCamera(false);
+            if (battle != null) battle.FireAfterCamera();
+        }
 
         /// <summary>
         /// Restore sole on-foot movement authority after a real aerial touchdown.

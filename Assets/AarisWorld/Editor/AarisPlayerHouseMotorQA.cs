@@ -527,8 +527,7 @@ namespace Aaris.MapReview.Editor
         {
             if (direction.sqrMagnitude < .00001f) return;
             float desired = Mathf.Atan2(direction.x,direction.z)*Mathf.Rad2Deg;
-            float scale = Mathf.Clamp(720f/Mathf.Max(360f,Screen.height),.75f,1.5f);
-            float gain = .18f*scale*((float)sensitivityField.GetValue(motor)/.12f)*(float)aimScaleProperty.GetValue(motor);
+            float gain = AarisThirdPersonPlayer.SwipeDegrees(Vector2.right, Screen.height).x *((float)sensitivityField.GetValue(motor)/.12f)*(float)aimScaleProperty.GetValue(motor);
             Require(gain > 0 && !float.IsNaN(gain),"INVALID_SAVED_LOOK_GAIN");
             look(new Vector2(Mathf.DeltaAngle((float)yawField.GetValue(motor),desired)/gain,0));
         }
