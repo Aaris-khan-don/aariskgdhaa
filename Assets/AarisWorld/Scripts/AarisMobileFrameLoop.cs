@@ -55,13 +55,14 @@ namespace Aaris.MapReview
             float minimum = Mathf.Max(20f, Screen.height * 0.032f);
             float threshold = minimum * minimum;
             float lookSide = Screen.width * 0.40f;
-            // The motor owns each gesture until release, even after a thumb
-            // crosses the screen. Unclaimed drags (HUD, flight or vehicles)
-            // still use the screen split. Read the existing owner once.
+            // The foot and flight controllers own a look gesture until
+            // release, even if a long sweep crosses the screen split.
             var player = AarisBattleHUD.InputPlayer;
             bool onFoot = player != null && player.isActiveAndEnabled;
             int move = onFoot ? player.MoveFingerId : -1;
             int look = onFoot ? player.LookFingerId : -1;
+            if (!onFoot && player != null && player.Flight != null)
+                look = player.Flight.LookFingerId;
             for (int i = 0; i < count; i++)
             {
                 Touch touch = Input.GetTouch(i);

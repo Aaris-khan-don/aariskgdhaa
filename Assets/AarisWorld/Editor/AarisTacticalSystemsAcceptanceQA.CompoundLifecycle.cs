@@ -29,6 +29,7 @@ namespace Aaris.MapReview.Editor
             compoundExpansion = Object.FindFirstObjectByType<AarisSettlementExpansion>();
             compoundWorld = Object.FindFirstObjectByType<AarisWeaponLootWorld>();
             Require(compoundExpansion != null && compoundWorld != null, "NEW_SCENE_COMPOUND_OWNERS_MISSING");
+            VerifyRoomRematch(compoundWorld);
             int generation = motor.gameObject.scene.handle;
             Check(compoundExpansion.RuntimeLootGeneration == generation && compoundWorld.RuntimeCompoundGeneration == generation,
                 "Scene-owned compound receipts use the current native scene generation", "match=" + report.matchesObserved);

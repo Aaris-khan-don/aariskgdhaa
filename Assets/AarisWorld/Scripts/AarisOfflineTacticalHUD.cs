@@ -67,6 +67,11 @@ namespace Aaris.MapReview
         private int indexedRoofs;
         private const int RoofCapacity = 32;
         private int medicalSpawnCursor = -1, medicalCandidateCount;
+        private int roomSearchCursor, firstCanisterOrdinal;
+        private float closestCanisterSquared;
+        private int replacementFrame = -1, farthestCase;
+        private float farthestCaseSquared;
+        private Vector3 replacementOrigin;
         private AarisChunkSpatialIndex medicalSiteIndex;
         private Vector2 medicalScanOrigin;
         private float nextMedicalPickup, nextSupplyCue;
@@ -1119,6 +1124,9 @@ namespace Aaris.MapReview
         private void RefreshMedicalCandidates(Vector3 playerPosition)
         {
             medicalSpawnCursor = 0;
+            roomSearchCursor = 0;
+            firstCanisterOrdinal = -1;
+            closestCanisterSquared = SupplyCueRange * SupplyCueRange;
             Vector2 position = new Vector2(playerPosition.x, playerPosition.z);
             if (medicalCandidatesCached && (position - medicalScanOrigin).sqrMagnitude <=
                 MedicalScanMovementMetres * MedicalScanMovementMetres) return;
@@ -1126,6 +1134,35 @@ namespace Aaris.MapReview
             medicalCandidateCount = medicalSiteIndex.Query(playerPosition.x, playerPosition.z,
                 MedicalActivationMetres + MedicalScanMovementMetres, preserveSourceOrder: true);
             medicalCandidatesCached = true;
+        }
+
+        // Promote one nearby canister on the player's floor. Keep the
+        // spatial index immutable: retries and a cached query still use
+        // source ordinals, including a late expansion home's last item.
+        private void PrioritizeRoomCanister(Vector3 playerPosition, float now,
+            int scanCount, int limit, ref int visited)
+        {
+            while (roomSearchCursor < scanCount && visited < limit)
+            {
+                int ordinal = roomSearchCursor++;
+                visited++;
+                var site = medicalSites[medicalCandidateCount >= 0 ?
+                    medicalSiteIndex.CandidateAt(ordinal) : ordinal];
+                if (site.kind != AarisSupplyKind.GlooCanister || site.compoundCandidate < 0 ||
+                    site.taken || now < site.retry || site.visual != null) continue;
+                Vector3 delta = site.position - playerPosition;
+                if (Mathf.Abs(delta.y) > 1.8f) continue;
+                float distance = delta.sqrMagnitude;
+                if (distance >= closestCanisterSquared) continue;
+                firstCanisterOrdinal = ordinal;
+                closestCanisterSquared = distance;
+            }
+        }
+
+        private int SupplyOrdinal(int cursor)
+        {
+            if (firstCanisterOrdinal <= 0 || cursor > firstCanisterOrdinal) return cursor;
+            return cursor == 0 ? firstCanisterOrdinal : cursor - 1;
         }
 
         private void AppendRoofSupplies()
@@ -1274,6 +1311,15 @@ namespace Aaris.MapReview
             int probes = 0;
             int candidateChecks = 0;
             bool budgetCandidateChecks = Application.platform == RuntimePlatform.Android;
+            // Charge the ranking pass to the same 48 visits. A dense cell
+            // resumes here without either a second query or a lost slot.
+            if (roomSearchCursor < scanCount)
+            {
+                PrioritizeRoomCanister(playerPosition, now, scanCount,
+                    budgetCandidateChecks ? MaxMobileMedicalCandidateChecksPerFrame : int.MaxValue,
+                    ref candidateChecks);
+                if (roomSearchCursor < scanCount) return;
+            }
             while (medicalSpawnCursor < scanCount)
             {
                 // Check BEFORE advancing the cursor: no authored site is lost.
@@ -1283,6 +1329,7 @@ namespace Aaris.MapReview
                     candidateChecks >= MaxMobileMedicalCandidateChecksPerFrame)
                     return;
                 int ordinal = medicalSpawnCursor++;
+                ordinal = SupplyOrdinal(ordinal);
                 int siteIndex = medicalCandidateCount >= 0
                     ? medicalSiteIndex.CandidateAt(ordinal) : ordinal;
                 var site = medicalSites[siteIndex];
@@ -1343,17 +1390,26 @@ namespace Aaris.MapReview
 
         private int FindMedicalReplacement(Vector3 playerPosition, float candidateDistanceSquared)
         {
-            float furthestSquared = AarisMedicalSupplyAdmission.ReplacementThresholdSquared(candidateDistanceSquared);
-            int replacement = -1;
-            for (int i = 0; i < activeMedicalSites.Count; i++)
+            // The farthest live case is independent of the proposed site.
+            // Read up to eight transforms once per unchanged pool, instead
+            // of doing so again for every rejected candidate in a town.
+            if (replacementFrame != Time.frameCount || replacementOrigin != playerPosition)
             {
-                MedicalSite retained = activeMedicalSites[i];
-                if (retained.visual == null) continue;
-                Vector3 delta = retained.visual.transform.position - playerPosition;
-                float squared = delta.x * delta.x + delta.z * delta.z + FloorPenalty(delta.y);
-                AarisMedicalSupplyAdmission.ConsiderFarthest(squared, i, ref furthestSquared, ref replacement);
+                replacementFrame = Time.frameCount;
+                replacementOrigin = playerPosition;
+                farthestCaseSquared = 0f;
+                farthestCase = -1;
+                for (int i = 0; i < activeMedicalSites.Count; i++)
+                {
+                    MedicalSite retained = activeMedicalSites[i];
+                    if (retained.visual == null) continue;
+                    Vector3 delta = retained.visual.transform.position - playerPosition;
+                    float squared = delta.x * delta.x + delta.z * delta.z + FloorPenalty(delta.y);
+                    AarisMedicalSupplyAdmission.ConsiderFarthest(squared, i, ref farthestCaseSquared, ref farthestCase);
+                }
             }
-            return replacement;
+            return farthestCaseSquared > AarisMedicalSupplyAdmission.ReplacementThresholdSquared(candidateDistanceSquared)
+                ? farthestCase : -1;
         }
 
         private MedicalSite SuspendMedicalReplacement(int index)
@@ -1375,6 +1431,7 @@ namespace Aaris.MapReview
 
         private void RecycleMedicalCase(MedicalSite site)
         {
+            replacementFrame = -1;
             GameObject visual = site.visual;
             site.visual = null;
             if (visual == null) return;
@@ -1564,6 +1621,7 @@ namespace Aaris.MapReview
                 if (idle.root == null) continue;
                 MedicalSite retained = SuspendMedicalReplacement(replacementIndex);
                 idle.root.transform.SetPositionAndRotation(spot, rotation);
+                RegisterSupplyContact(idle.root);
                 idle.root.SetActive(true);
                 site.visual = idle.root;
                 if (retained != null) RecycleMedicalCase(retained);
@@ -1608,12 +1666,18 @@ namespace Aaris.MapReview
             Quaternion rotation, MedicalSite displaced)
         {
             root.transform.SetPositionAndRotation(spot, rotation);
-            Vector3 meshSize = root.GetComponent<MeshFilter>().sharedMesh.bounds.size;
-            AarisSubjectContacts.Register(root.transform, new Vector2(meshSize.x + .09f, meshSize.z + .09f),
-                .14f, 22f);
+            RegisterSupplyContact(root);
             site.visual = root;
             if (!root.activeSelf) root.SetActive(true);
             if (displaced != null) RecycleMedicalCase(displaced);
+        }
+
+        private void RegisterSupplyContact(GameObject root)
+        {
+            replacementFrame = -1;
+            Vector3 meshSize = root.GetComponent<MeshFilter>().sharedMesh.bounds.size;
+            AarisSubjectContacts.Register(root.transform, new Vector2(meshSize.x + .09f, meshSize.z + .09f),
+                .14f, 22f);
         }
 
         private static GameObject CreateMedicalVisual(bool helmet) =>

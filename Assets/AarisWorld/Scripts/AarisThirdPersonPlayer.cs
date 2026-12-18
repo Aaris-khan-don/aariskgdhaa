@@ -69,6 +69,7 @@ namespace Aaris.MapReview
         private int moveFinger = -1, lookFinger = -1;
         internal int MoveFingerId => moveFinger;
         internal int LookFingerId => lookFinger;
+        internal AarisOfflineDrop Flight { get; set; }
         private Vector2 moveInput, lastLookPosition;
 #if UNITY_EDITOR
         // An Editor-only override drives the REAL CharacterController for
