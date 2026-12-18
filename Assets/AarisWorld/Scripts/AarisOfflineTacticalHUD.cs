@@ -1307,7 +1307,12 @@ namespace Aaris.MapReview
 
             // On a constrained phone, let a dense pile retire one case per
             // frame. Keep scanning for manual prompts and far retirements.
-            bool collectedThisFrame = false;
+            // The weapon world runs earlier. Do not retire a second pickup
+            // hierarchy on its equip frame. Retry on the next frame, not at
+            // the next 80 ms poll. Owner-locked manual prompts stay live.
+            bool collectedThisFrame = AarisMobileStreamingFrameGate.PaceOptionalWork &&
+                compoundLootWorld != null && compoundLootWorld.PlayerPickedUpThisFrame;
+            if (collectedThisFrame && checkPickup) nextMedicalPickup = now;
             // Pickup follows nearby live cases only. At sprint speed a player
             // can cross several metres between the slower streaming scans.
             if (refresh || checkPickup)

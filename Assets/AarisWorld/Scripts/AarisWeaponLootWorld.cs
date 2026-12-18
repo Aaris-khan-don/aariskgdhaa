@@ -240,6 +240,8 @@ namespace Aaris.MapReview
         private AarisWeaponPickup manualPickup;
         private float starterUnarmedSince = -1f;
         private int streamFramesRemaining;
+        private int playerPickupFrame = -1;
+        internal bool PlayerPickedUpThisFrame => playerPickupFrame == Time.frameCount;
 #if UNITY_ANDROID && !UNITY_EDITOR
         // GPU/RAM classification is checked once during match initialization;
         // never allocate device-name strings from the streaming hot path.
@@ -1663,9 +1665,10 @@ namespace Aaris.MapReview
             AarisMobileStreamingFrameGate.ProtectInteraction(
                 AarisMobileStreamingFrameGate.FrameActivity.Loot, tailFrames: 0);
             AarisWeaponState exchanged = null;
-            bool installed = automatic
-                ? inventory.TryAutoPickup(pickup.State)
-                : inventory.TryPickup(pickup.State, out exchanged);
+            bool installed = pickup.HasFloorModel
+                ? inventory.TryEquipFloorWeapon(pickup, automatic, out exchanged)
+                : automatic ? inventory.TryAutoPickup(pickup.State)
+                            : inventory.TryPickup(pickup.State, out exchanged);
             if (!installed)
             {
                 UndoDrop(replacement);
@@ -1683,6 +1686,7 @@ namespace Aaris.MapReview
             else
                 DeleteDrop(id);
             pickup.CommitConsumed();
+            playerPickupFrame = Time.frameCount;
 #if UNITY_ANDROID && !UNITY_EDITOR
             lastPickupFrame = Time.frameCount;
 #endif

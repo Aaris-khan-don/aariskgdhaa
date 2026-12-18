@@ -301,14 +301,29 @@ namespace Aaris.MapReview.Editor
                     .Invoke(world, new object[] { origin, Time.unscaledTime, false });
 
                 var automatic = AddAuthoredPickup(0);
+                var floorMesh = (Transform)ReadPrivate(automatic, "model");
+                var floorParts = floorMesh.GetComponentsInChildren<Renderer>(true);
+                var floorFinish = floorParts.Select(part => part.sharedMaterial).ToArray();
+                var droppedMesh = (Transform)ReadPrivate(droppedPickup, "model");
                 Physics.SyncTransforms();
                 Check(Refresh() && automatic.IsConsumed && !droppedPickup.IsConsumed,
                     "Initial auto-pickup selects reachable authored loot past a nearer manual drop");
+                Check(floorMesh && floorMesh == inventory.Current.transform.GetChild(0) &&
+                    ReadPrivate(automatic, "model") == null &&
+                    floorParts.All(r => r.gameObject.layer == player.gameObject.layer) &&
+                    floorFinish.SequenceEqual(floorParts.Select(r => r.sharedMaterial)) &&
+                    (int)ReadPrivate(world, "playerPickupFrame") == Time.frameCount &&
+                    SameWeaponState(authored, inventory.Current.CaptureState()),
+                    "Automatic pickup hands the actual floor mesh and finish to the player once");
                 Check(candidateVisuals[0] == null, "Picking a floor weapon releases its indexed visual");
                 var otherAuthored = AddAuthoredPickup(1);
                 world.RequestPickup();
                 Check(Refresh() && droppedPickup.IsConsumed && !otherAuthored.IsConsumed && inventory.HasStowedGun,
                     "Explicit PICK takes the nearer dropped weapon and stows the first gun");
+                Check(droppedMesh && droppedMesh == inventory.Current.transform.GetChild(0) &&
+                    floorMesh == ((AarisEquippedGun)ReadPrivate(inventory, "stowed")).transform.GetChild(0) &&
+                    SameWeaponState(drop, inventory.Current.CaptureState()),
+                    "Manual pickup transfers the dropped model and keeps the previous model on the back");
                 VerifyMatchingEquippedReuse(inventory, world, fixture.transform,
                     origin + direction * 1.8f, state => AddAuthoredPickup(2, state));
                 VerifyConsumedPickupRebind(fixture.transform, drop.Spec, authored.Spec);

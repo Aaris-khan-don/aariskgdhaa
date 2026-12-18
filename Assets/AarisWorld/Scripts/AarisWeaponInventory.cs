@@ -783,7 +783,34 @@ namespace Aaris.MapReview
             AcceptsPlayerWeaponInput && !RequiresExchangeDrop &&
             TryInstallPickup(incoming, true, out _);
 
-        private bool TryInstallPickup(AarisWeaponState incoming, bool fillSpare, out AarisWeaponState dropped)
+        internal bool TryEquipFloorWeapon(AarisWeaponPickup pickup, bool automatic, out AarisWeaponState dropped)
+        {
+            dropped = null;
+            if (pickup == null || !AcceptsPlayerWeaponInput || (automatic && RequiresExchangeDrop)) return false;
+            return TryInstallPickup(pickup.State, automatic, out dropped, pickup);
+        }
+
+        private bool TryFitCatalogModel(AarisWeaponState incoming, GameObject root, GameObject prefab,
+            AarisEquippedGun prepared,
+            out Transform mesh, out Bounds combinedBounds, out Bounds visualBounds)
+        {
+            var visible = Instantiate(prefab, root.transform);
+            mesh = visible.transform;
+            if (prepared != null) visible.transform.SetAsFirstSibling();
+            SetHierarchyLayer(root, gameObject.layer);
+            var renderers = visible.GetComponentsInChildren<Renderer>(true);
+            AarisWeaponPickup.DisableImportedColliders(visible);
+            ApplyTextureAwareWeaponFinish(incoming.Spec, renderers);
+            mesh.localPosition = Vector3.zero;
+            mesh.localRotation = ImportedModelRotation(incoming.Spec);
+            // World-space Renderer.bounds can be stale immediately after
+            // scaling. Measure the same root-local mesh corners on both paths.
+            return AarisWeaponMeshBounds.TryMeasure(root.transform,
+                renderers, out combinedBounds, out visualBounds);
+        }
+
+        private bool TryInstallPickup(AarisWeaponState incoming, bool fillSpare, out AarisWeaponState dropped,
+            AarisWeaponPickup floor = null)
         {
             dropped = null;
             if (incoming == null || incoming.Spec == null || !incoming.Spec.Valid)
@@ -806,8 +833,14 @@ namespace Aaris.MapReview
                         " (replaced hand gun dropped)");
                 return true;
             }
-            GameObject prefab = AarisWeaponCatalog.ModelFor(incoming.Spec);
-            if (prefab == null) return false;
+            // A visible floor pickup already owns a fitted and finished FBX.
+            // Keep that hierarchy on the floor until configuration succeeds.
+            // The immediate starter, crates and invalidated models still use
+            // the catalog path. Ammo always comes from the immutable record.
+            Bounds combinedBounds = default, visualBounds = default;
+            bool transfer = floor != null && floor.TryMeasureForHand(incoming, out combinedBounds, out visualBounds);
+            GameObject prefab = transfer ? null : AarisWeaponCatalog.ModelFor(incoming.Spec);
+            if (!transfer && prefab == null) return false;
 
             // A flight may end before any or all preparation steps run.
             // Configure completes missing effects synchronously. Never make a
@@ -816,37 +849,12 @@ namespace Aaris.MapReview
             preparedEffects = null;
             var root = prepared != null ? prepared.gameObject : new GameObject();
             root.name = "Aaris Equipped " + incoming.Spec.id;
+            root.layer = gameObject.layer;
             root.transform.SetParent(transform, false);
             if (prepared != null) root.SetActive(true);
-            var visible = Instantiate(prefab, root.transform);
-            if (prepared != null) visible.transform.SetAsFirstSibling();
-            // Held/back-stowed weapons are visual children of this player.
-            // Keep their render layer with the owner so player-only cameras
-            // (portrait QA, scoped player passes) cannot silently cull the gun.
-            // Imported weapon colliders are disabled immediately below, so
-            // this does not make the visual participate in player collision.
-            SetHierarchyLayer(root, gameObject.layer);
-            // A multi-mesh FBX needs the bounds of ALL rendered parts.
-            // Get the renderers once; this runs only when a weapon is picked up.
-            var renderers = visible.GetComponentsInChildren<Renderer>(true);
-            if (renderers.Length == 0)
-            {
-                Destroy(root);
-                Debug.LogError("Aaris: gun has no visible mesh: " + incoming.Spec.id);
-                return false;
-            }
-            AarisWeaponPickup.DisableImportedColliders(visible);
-            ApplyTextureAwareWeaponFinish(incoming.Spec, renderers);
-            var mesh = visible.transform;
-            mesh.localPosition = Vector3.zero;
-            mesh.localRotation = ImportedModelRotation(incoming.Spec);
-            // Renderer.bounds is an asynchronously updated world-space AABB.
-            // Reading it again immediately after scaling the FBX caused
-            // 5-9 metre guns in a real Unity Play Mode audit on the Android
-            // character. Measure the source MESH corners instead and scale
-            // those root-local bounds mathematically (one-off equip only).
-            if (!AarisWeaponMeshBounds.TryMeasure(root.transform,
-                renderers, out Bounds combinedBounds, out Bounds visualBounds))
+            Transform mesh = null;
+            if (!transfer && !TryFitCatalogModel(incoming, root, prefab, prepared,
+                    out mesh, out combinedBounds, out visualBounds))
             {
                 Destroy(root);
                 Debug.LogError("Aaris: weapon has invalid mesh geometry: " +
@@ -858,13 +866,17 @@ namespace Aaris.MapReview
             float scale = Mathf.Clamp(
                 incoming.Spec.presentationLengthMetres / longest,
                 0.0000001f, 10f) * incoming.Spec.handScale;
-            mesh.localScale *= scale;
             // Keep the entire gun body centered a short distance forward
             // from the animated right wrist, regardless of imported FBX pivot.
             // Keep the receiver/trigger near the grip for all five real-size FBXs.
             Vector3 bodyCenter = new Vector3(0f, -0.025f,
                 incoming.Spec.presentationLengthMetres * 0.22f);
-            mesh.localPosition = bodyCenter - combinedBounds.center * scale;
+            Vector3 offset = bodyCenter - combinedBounds.center * scale;
+            if (!transfer)
+            {
+                mesh.localScale *= scale;
+                mesh.localPosition = offset;
+            }
 
             var next = prepared != null ? prepared : root.AddComponent<AarisEquippedGun>();
             next.Configure(incoming);
@@ -873,7 +885,11 @@ namespace Aaris.MapReview
                 Destroy(root);
                 return false;
             }
-
+            if (transfer)
+            {
+                mesh = floor.TransferModelTo(root.transform, scale, offset);
+                SetHierarchyLayer(root, gameObject.layer);
+            }
             // Scale and translate the measured envelopes together. Optics
             // only enlarge the visual sling envelope and keep the stock anchor.
             var bodyBounds = new Bounds(bodyCenter, combinedBounds.size * scale);

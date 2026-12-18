@@ -77,6 +77,9 @@ namespace Aaris.MapReview
         private int candidateIndex;
         private Transform model;
         private Renderer[] modelRenderers;
+        private Vector3 importedScale;
+        private AarisWeaponSpec fittedSpec;
+        private UnityEngine.Rendering.ShadowCastingMode[] importedShadows;
         private LineRenderer beacon;
         private AarisLootBeaconBatch beaconBatch;
         private bool inBatch;
@@ -142,6 +145,8 @@ namespace Aaris.MapReview
                 return false;
             }
             model = visible.transform;
+            importedScale = model.localScale;
+            fittedSpec = state.Spec;
             model.name = "Local " + state.Spec.displayName + " Model";
             // Loot never interferes with player or map physics. Reuse one
             // complete Collider list instead of allocating a new array.
@@ -152,9 +157,18 @@ namespace Aaris.MapReview
             // Suppress tiny shadow casters on the floor instance only. Keep
             // the original prefab, shared finish and held model untouched.
             if (AarisMobileStreamingFrameGate.IsConstrainedDevice())
-                foreach (Renderer part in modelRenderers)
+            {
+                importedShadows = new UnityEngine.Rendering.ShadowCastingMode[modelRenderers.Length];
+                for (int i = 0; i < modelRenderers.Length; i++)
+                {
+                    Renderer part = modelRenderers[i];
                     if (part != null)
+                    {
+                        importedShadows[i] = part.shadowCastingMode;
                         part.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    }
+                }
+            }
 
             // Measure actual mesh geometry in the pickup root's local space.
             // Unity Renderer.bounds can lag a transform/scale change until a
@@ -167,8 +181,7 @@ namespace Aaris.MapReview
             model.localRotation =
                 Quaternion.Euler(0f, 0f, -86f) *
                 AarisWeaponInventory.ImportedModelRotation(state.Spec);
-            if (!AarisWeaponMeshBounds.TryMeasure(transform,
-                modelRenderers, out Bounds modelBounds, out Bounds visualBounds))
+            if (!MeasureModel(out Bounds modelBounds, out Bounds visualBounds))
             {
                 Debug.LogError("Aaris: invalid local floor weapon mesh bounds: " +
                     state.Spec.id);
@@ -229,6 +242,56 @@ namespace Aaris.MapReview
                 Mathf.Max(.28f, visualBounds.size.z * scale + .16f));
             AarisSubjectContacts.Register(transform, contactSize, .14f, 22f);
             return true;
+        }
+
+        private bool MeasureModel(out Bounds body, out Bounds visual) =>
+            AarisWeaponMeshBounds.TryMeasure(transform, modelRenderers, out body, out visual);
+
+        // Measure in hand orientation while the reservation still owns the
+        // hierarchy. A rejected equip must leave an intact pickup at its
+        // original pose. Never transfer a pooled look-alike by ID alone.
+        internal bool TryMeasureForHand(AarisWeaponState incoming, out Bounds body, out Bounds visual)
+        {
+            body = visual = default;
+            if (!reserved || consumed || incoming == null || !ReferenceEquals(state, incoming) ||
+                !ReferenceEquals(fittedSpec, incoming.Spec) || model == null ||
+                model.parent != transform || !model.gameObject.activeInHierarchy ||
+                modelRenderers == null || modelRenderers.Length == 0) return false;
+            foreach (var part in modelRenderers)
+                if (part == null || !part.transform.IsChildOf(model)) return false;
+
+            Vector3 scale = model.localScale;
+            model.GetLocalPositionAndRotation(out var position, out var rotation);
+            try
+            {
+                model.localScale = importedScale;
+                model.SetLocalPositionAndRotation(Vector3.zero, AarisWeaponInventory.ImportedModelRotation(fittedSpec));
+                return MeasureModel(out body, out visual);
+            }
+            finally
+            {
+                model.localScale = scale;
+                model.SetLocalPositionAndRotation(position, rotation);
+            }
+        }
+
+        // Called synchronously after measurement and weapon configuration.
+        // Only the model moves. Beacon, contact, floor ID and reservation
+        // remain on the pickup for the world's normal transaction commit.
+        internal Transform TransferModelTo(Transform owner, float scale, Vector3 offset)
+        {
+            Transform held = model;
+            held.SetParent(owner, false);
+            held.SetAsFirstSibling();
+            held.localScale = importedScale * scale;
+            held.SetLocalPositionAndRotation(offset, AarisWeaponInventory.ImportedModelRotation(fittedSpec));
+            if (importedShadows != null)
+                for (int i = 0; i < modelRenderers.Length; i++)
+                    modelRenderers[i].shadowCastingMode = importedShadows[i];
+            model = null;
+            modelRenderers = null;
+            importedShadows = null;
+            return held;
         }
 
         // Called only for an inactive, previously validated *identical gun*
