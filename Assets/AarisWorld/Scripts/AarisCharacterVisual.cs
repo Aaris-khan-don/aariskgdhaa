@@ -178,6 +178,7 @@ namespace Aaris.MapReview
         private bool groundedRigCalibrated;
         private float standingShoeOffset;
         private float smoothedProneSupportDrop;
+        private AarisContactTile bootTile;
         private RaycastHit[] ankleSupportHits = new RaycastHit[12];
         // Stance-foot world locks remove visible contact-foot skating while
         // preserving authored swing motion and CharacterController authority.
@@ -1904,6 +1905,7 @@ namespace Aaris.MapReview
                 ref ankleSupportHits, 128, out RaycastHit[] hits);
             float closest = float.PositiveInfinity;
             float floor = float.NaN;
+            Collider support = null;
             // Plant only on surfaces the authoritative CharacterController can
             // actually stand/walk on. The old fixed normal.y >= 0.55 gate
             // accepted ~57-degree faces even though the saved player capsule
@@ -1922,7 +1924,9 @@ namespace Aaris.MapReview
                 closest = hit.distance;
                 floor = hit.point.y + clearance;
                 supportNormal = hit.normal;
+                support = hit.collider;
             }
+            if (clearance == 0f) bootTile.Bind(support);
             return floor;
         }
 
@@ -2444,14 +2448,17 @@ namespace Aaris.MapReview
         // A low reaching hand should not jack up the entire pelvis. Keep
         // the authored stroke except during transfer of body weight.
         // Armed hands belong to the weapon pass and are never driven here.
-        private static void SupportFreeArm(Transform arm, Transform elbow, Transform hand,
+        private void SupportFreeArm(Transform arm, Transform elbow, Transform hand,
             Transform middle, Vector3 point, Vector3 normal, float flat, float brace)
         {
             if (arm == null || elbow == null || hand == null) return;
+            float floorRise = Mathf.Max(actions.ProneSurfaceRise(hand.position),
+                actions.ProneSurfaceRise(elbow.position));
+            point += normal * floorRise;
             float wrist = Vector3.Dot(hand.position - point, normal);
             float forearm = Vector3.Dot(elbow.position - point, normal);
             if (wrist >= .058f && forearm >= .068f && brace <= .001f) return;
-            Vector3 target = hand.position + normal * (Mathf.Max(0f, .058f - wrist) * flat);
+            Vector3 target = hand.position + normal * (Mathf.Max(0f, .064f - wrist) * flat);
             if (brace > .001f)
             {
                 // Catch the descent and push up just below the shoulder.
@@ -2463,6 +2470,8 @@ namespace Aaris.MapReview
                     normal * (.066f - height);
                 target = Vector3.Lerp(target, palm, brace);
             }
+            float gap = Vector3.Dot(target - point, normal);
+            if (gap < .062f) target += normal * (.062f - gap);
             float minimum = elbow.position.y + (.068f - forearm) / normal.y;
             Vector3 pole = Vector3.ProjectOnPlane(elbow.position - arm.position, normal);
             PlantLegToTarget(arm, elbow, hand, target, pole, 1f, minimum, .65f * brace,
@@ -2568,6 +2577,10 @@ namespace Aaris.MapReview
             float seam = .201f * down + .091f * vertical;
             float toe = Mathf.Max(.194f * down + .052f * vertical, .168f * down + .015f * vertical);
             ankle = Mathf.Max(ankle, ground + (Mathf.Max(seam, toe) + .004f) / up.y);
+            Vector3 tip = probe + delta * foot.TransformVector(sole.centre + sole.lengthAxis);
+            Vector3 heel = probe + delta * foot.TransformVector(sole.centre - sole.lengthAxis);
+            float rise = Mathf.Max(bootTile.Rise(tip, probe, up), bootTile.Rise(heel, probe, up));
+            ankle += rise / up.y;
             float swing = Mathf.Sin(Mathf.PI * recovery);
             float lift = .068f * swing * swing * step * (1f - extension);
             probe.y = goal.y = ankle + lift;

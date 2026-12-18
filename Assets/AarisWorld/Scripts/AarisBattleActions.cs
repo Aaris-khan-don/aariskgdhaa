@@ -3,6 +3,46 @@ using UnityEngine;
 
 namespace Aaris.MapReview
 {
+    // A player probe can hit a single triangle while the rest of a boot,
+    // sleeve or coat panel spans its edge. Reuse only the confirmed tile.
+    // Mesh floors, outside points and holes retain the physics plane.
+    internal struct AarisContactTile
+    {
+        private TerrainCollider tile;
+        private TerrainData data;
+        private Vector3 origin;
+        private float inverseX, inverseZ;
+        private int cells;
+
+        internal void Bind(Collider hit)
+        {
+            var terrain = hit as TerrainCollider;
+            if (terrain == null) { this = default; return; }
+            if (tile == terrain && data != null) return;
+            tile = terrain;
+            data = terrain.terrainData;
+            if (data == null) return;
+            origin = terrain.transform.position;
+            Vector3 size = data.size;
+            inverseX = 1f / size.x;
+            inverseZ = 1f / size.z;
+            cells = data.holesResolution;
+        }
+
+        internal float Rise(Vector3 p, Vector3 reference, Vector3 normal)
+        {
+            if (data == null) return 0f;
+            float u = (p.x - origin.x) * inverseX;
+            float v = (p.z - origin.z) * inverseZ;
+            if (u < 0f || v < 0f || u >= 1f || v >= 1f) return 0f;
+            float y = data.GetInterpolatedHeight(u, v) + origin.y;
+            float rise = Vector3.Dot(new Vector3(p.x, y, p.z) - reference, normal);
+            if (rise <= 0f) return 0f;
+            if (data.IsHole((int)(u * cells), (int)(v * cells))) return 0f;
+            return Mathf.Min(.085f, rise);
+        }
+    }
+
     /// <summary>
     /// Player intent/state; DOES NOT move the CharacterController.
     /// AarisThirdPersonPlayer remains the sole physics/terrain authority.
@@ -46,6 +86,9 @@ namespace Aaris.MapReview
         private readonly RaycastHit[] proneSupportHits = new RaycastHit[32];
         private Vector3 proneGroundNormal = Vector3.up, proneSupportPosition, proneGroundPoint;
         private bool proneSupportValid, visualSupportValid;
+        private AarisContactTile proneTile;
+        internal float ProneSurfaceRise(Vector3 p) => visualSupportValid
+            ? proneTile.Rise(p, proneGroundPoint, proneGroundNormal) : 0f;
         private float nextProneSupportSample;
         private bool fireHeld;
         private bool semiShotQueued;
@@ -338,6 +381,7 @@ namespace Aaris.MapReview
             // Fail closed without allocating or claiming a fictitious plane.
             if (count >= proneSupportHits.Length) return false;
             float nearest = float.PositiveInfinity;
+            Collider support = null;
             for (int i = 0; i < count; i++)
             {
                 RaycastHit hit = proneSupportHits[i];
@@ -346,7 +390,9 @@ namespace Aaris.MapReview
                 nearest = hit.distance;
                 proneGroundNormal = hit.normal;
                 proneGroundPoint = hit.point;
+                support = hit.collider;
             }
+            proneTile.Bind(support);
             // A horizontal human body cannot safely lie along a cliff face.
             float maxSlope = Mathf.Min(28f, capsule.slopeLimit);
             proneSupportValid = nearest < float.PositiveInfinity &&

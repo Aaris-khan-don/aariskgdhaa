@@ -1689,7 +1689,8 @@ namespace Aaris.MapReview
                 new Vector3(-0.045f, -0.035f, foregrip));
             float lowestGrip = Mathf.Min(Vector3.Dot(trigger - floor, normal),
                 Vector3.Dot(support - floor, normal));
-            float lift = Mathf.Clamp(0.065f - lowestGrip, 0f, 0.18f);
+            float rise = Mathf.Max(combat.ProneSurfaceRise(trigger), combat.ProneSurfaceRise(support));
+            float lift = Mathf.Clamp(.065f + rise - lowestGrip, 0f, .18f);
             if (lift <= 0.0001f) return;
             // The support translation must fit inside BOTH actual arm reach
             // spheres. Their existing analytic IK remains the final authority;
@@ -1950,6 +1951,8 @@ namespace Aaris.MapReview
                 combat.MovementStance == AarisBattleActions.PlayerStance.Prone &&
                 combat.TryGetProneSupportPlane(out supportPoint, out supportNormal);
             if (!supportedProne) supportNormal = Vector3.zero;
+            else supportPoint += supportNormal * Mathf.Max(combat.ProneSurfaceRise(rightForearm.position),
+                combat.ProneSurfaceRise(leftForearm.position));
             ReachArm(rightUpperArm, rightForearm, hand,
                 weaponRoot.TransformPoint(new Vector3(0.015f, -0.045f, -0.045f)),
                 transform.right, supportPoint, supportNormal);

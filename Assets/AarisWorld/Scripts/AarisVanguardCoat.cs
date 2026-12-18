@@ -891,9 +891,11 @@ namespace Aaris.MapReview
                             SeamSample seam=frontSeams[i*3+row];
                             Vector3 p=Vector3.Lerp(tailRoots[i].TransformPoint(seam.root),
                                 tip.TransformPoint(seam.tip),seam.tipWeight);
-                            lift=Mathf.Max(lift,(.008f-Vector3.Dot(p-point,normal))/seam.tipWeight);
+                            float gap=Vector3.Dot(p-point,normal);
+                            if(gap<.10f)
+                                lift=Mathf.Max(lift,(.012f+actions.ProneSurfaceRise(p)-gap)/seam.tipWeight);
                         }
-                        if(lift>0f) tip.position+=normal*Mathf.Min(.09f,lift);
+                        if(lift>0f) tip.position+=normal*Mathf.Min(.125f,lift);
                     }
                 }
             }
