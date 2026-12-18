@@ -1,3 +1,13 @@
+## 18 December 2026 | PR #309 merged and synchronized
+
+Main 6ba9857983d55b78dbb4237981de731f92924cdb is the squash of b94e72fa08f5141ccdaf381cd5ad0d797897feda on b192c8a3f701d7b41ce11999e644798b52806831. Its tree matches 819bfc8ef1128b23d07a46827b8ac0362a01e80d. Eight PR checks passed and two were skipped. All eleven post-merge workflows succeeded. The existing checkout was fast-forwarded to match origin/main and stayed clean. All 17 changes matched their reviewed blob IDs. All 2,020 Git LFS payloads matched their SHA-256 hashes, covering 4,503,726,352 bytes. The temporary test project was removed.
+
+Unity 6000.3.26f1 passed the fixed ejection, landing and tree-turn route at 30 and 60 simulation steps per second with 111 and 223 terrain-side contacts and zero camera jumps over the route bound. The original 30 Hz route was also within bounds. The ValleySettlement detail scene took 0.43 to 0.53 ms for integration in the Editor. Its longer asynchronous load duration must not be counted as one frame. All 149 core gameplay and 396 tactical cases passed. Three matches covered two restarts. All 175 original rooms changed gun and both positions on each restart. Registration covered 211 gun and canister pairs, including 36 expansion rooms. The production selector and generator also passed a 32,768-rematch seven-home fixture.
+
+A full 100-rival compact HUD run passed for 180 seconds with 10,800 measured frames, 180 accepted shots and 46 real incoming damage events. Loaded frame p99 was 16.736 ms and max was 17.131 ms in the Linux headless Editor. The short rig lifecycle companion passed. Android-symbol Roslyn compilation passed with no errors or warnings. All 53 selected validation suites passed, including 305 Python tests. The warm index microbenchmark, tree variant compilation and gesture replay are detailed below.
+
+Physical-device checks remain open for GPU frame time, lighting during close foliage turns, mobile memory pressure, thermals and actual frame delivery on descent. The Editor cannot certify phone FPS. No APK was requested or built.
+
 ## 18 December 2026 | PR #309 in verification
 
 PR #309 reviews b94e72fa08f5141ccdaf381cd5ad0d797897feda from b192c8a3f701d7b41ce11999e644798b52806831. The 17 intended files match the reviewed tree 819bfc8ef1128b23d07a46827b8ac0362a01e80d. Eight GitHub checks passed and two were skipped. Android simulation passed 28,860 streaming admission assertions and the Editor and desktop variants passed 606 each. The fixture now drives production gesture handling, wind deferral and flight teardown through crossed screen positions and a sustained turn. The Android symbol build of 113 runtime files reported no warnings or errors.
