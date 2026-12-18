@@ -116,6 +116,36 @@ The flight cap now releases at 115 m of clearance and resumes above 130 m. Lost 
 
 For a device comparison, open the performance overlay in the plane, select **60s now**, follow the forest approach and turn both ways at the same point. Compare the hitch rows by phase, world position, heading, terrain contact, frame activity and streaming work. A single turn without a camera jump can still contain a long render interval.
 
+### Detail patches during a turn
+
+The forest probe can hold the eye at X −513.9745, Y 17.1, Z −136.9503 and turn between two headings. Use the same isolated project and direct GLCore flags as above. Set `AARIS_RENDER_PROBE_GRASS=1` with a fresh output directory. Each case has a warmup render. The table shows millions of fragment shader invocations at 640 × 360 in Unity 6000.3.26f1 with software GLCore. It holds tree distance at 240 m, the billboard transition at 55 m, the terrain tree LOD multiplier at 1 and shadows off.
+
+| Yaw | 28 m before | 24 m | 20 m | 16 m | 12 m | 28 m repeat |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| −60° | 19.72 | 18.23 | 17.83 | 15.45 | 15.45 | 19.72 |
+| +60° | 12.78 | 9.14 | 9.14 | 9.14 | 9.14 | 12.78 |
+
+At 16 m the two views used 21.6% and 28.5% fewer fragment shader invocations than at 28 m. The change in vertex invocations was 26.2% and 35.8% respectively. These are two views in a software renderer. They do not predict the frame rate of a phone. For controls across seven poses use `AARIS_RENDER_PROBE_FOLIAGE=1` in a separate run. That mode also tests zero grass, zero trees and half tree distance. The zero ranges are confined to the probe.
+
+On Android the wide camera caps terrain details at 16 m under repeated pressure and at 12 m in the critical tier. The regular mobile 48 m cap, scope ranges, collision data and authored trees are unchanged. Recovery grows at most one terrain tile on an eligible frame. A new overload can immediately shrink partially restored tiles.
+
+Use `AARIS_RENDER_PROBE_GRASS=mobile` to replay both pressure tiers with the constrained limit of 50 fully detailed trees. Each sequence renders the old radius, the new radius and the old radius again. The critical tier also uses the existing shorter billboard distance, terrain settings and tree LOD multiplier. Compare columns within a tier.
+
+| View | Busy 28 m | Busy 16 m | Repeat 28 m | Critical 20 m | Critical 12 m | Repeat 20 m |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Forest slope | 15.30 | 15.29 | 15.29 | 16.63 | 16.67 | 16.70 |
+| Open view | 8.58 | 8.58 | 8.54 | 8.44 | 8.45 | 7.65 |
+| Tree at −60° | 21.00 | 16.69 | 20.92 | 20.64 | 18.28 | 18.88 |
+| Tree at +60° | 13.12 | 9.32 | 12.92 | 9.19 | 9.20 | 8.29 |
+
+The clearest repeatable reduction was in the busy tier at the two tree headings. The slope and open view changed little there. Variability between the critical controls limits what can be inferred from a single comparison.
+
+### Flight and landing on larger phones
+
+A phone outside the startup profile previously skipped timing observations in flight. It now observes intervals from the plane while retaining normal quality through isolated stalls. Sustained slow windows or severe pressure can admit a temporary flight profile through the shared streaming gate. This path keeps the previous frame target. After landing grace the ground lens can take over the original distance snapshots even if pressure continues. Turning a scope on and off therefore cannot strand that camera at the aerial range.
+
+On this four-tile island the temporary profile releases tile changes first. Restoring render scale, re-enabling multisampling and restoring the global shadow and LOD settings have separate opportunities. Multisampling waits for the larger target to settle. A camera turn or a competing work reservation can defer recovery. The C# replay in `Tools/Validation/run_mobile_diagnostics_csharp.py` covers an isolated stall, sustained descent misses, changing lenses after touchdown and an interrupted return to full quality.
+
 ## Recovery within a match
 
 On the Adreno 610 profile, a 60 FPS request starts at a 30 FPS limit. The existing refresh-rate divisor still applies. A 90 Hz panel can present the faster target at 45 FPS. The first trial requires 12 seconds of stable ground play. Recent active CPU or GPU time at or above 90% of the faster frame budget vetoes an increase. The timers expire independently. Missing timers leave frame intervals, thermal status and memory pressure in control. Promotion also waits for the end of an interaction and an on-time frame.

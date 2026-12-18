@@ -15,11 +15,28 @@ namespace Aaris.MapReview
         }
 
         internal readonly Room[] rooms;
-        internal readonly MeshCollider floor;
+        internal readonly Collider floor;
         internal readonly uint weaponSeed;
         internal Vector3 ammo, medical, armor;
+        private Vector3 center, right, forward;
+        private float halfWidth, halfDepth, partition, rise;
 
-        private AarisRoomLoot(MeshCollider collider, int count, uint seed)
+        // Cached from the same slab and cross wall as the placement pass.
+        // No door, physics or Transform queries during a streaming scan.
+        internal bool ContainsPlayer(int gunIndex, Vector3 player)
+        {
+            Vector3 delta = player - center;
+            float z = Vector3.Dot(delta, forward);
+            if (Mathf.Abs(z) > halfDepth || Mathf.Abs(Vector3.Dot(delta, right)) > halfWidth)
+                return false;
+            bool upstairs = rise > 0f && delta.y > rise * .5f;
+            if (Mathf.Abs(delta.y - (upstairs ? rise : 0f)) > 1.8f) return false;
+            int room = upstairs ? rooms.Length / 2 : 0;
+            if (partition > 0f && z > partition) room++;
+            return rooms[room].gunIndex == gunIndex;
+        }
+
+        private AarisRoomLoot(Collider collider, int count, uint seed)
         {
             floor = collider;
             weaponSeed = seed ^ 0xBA5EBA11u;
@@ -49,8 +66,12 @@ namespace Aaris.MapReview
 
             float rise = traversal.UpperRoomRise(out bool insideStairs);
             int perFloor = partition > 0f ? 2 : 1;
-            var plan = new AarisRoomLoot(collider, perFloor * (rise > 0f ? 2 : 1), seed);
             Vector3 right = traversal.transform.right, forward = traversal.transform.forward;
+            var plan = new AarisRoomLoot(collider, perFloor * (rise > 0f ? 2 : 1), seed)
+            {
+                center = center, right = right, forward = forward,
+                halfWidth = width * .5f, halfDepth = depth * .5f, partition = partition, rise = rise
+            };
             for (int i = 0; i < plan.rooms.Length; i++)
             {
                 bool back = i % perFloor != 0;
@@ -67,53 +88,104 @@ namespace Aaris.MapReview
                 if (maxX - minX < 3.4f || maxZ - minZ < 1.2f) return null;
 
                 Vector3 basePoint = center + Vector3.up * (i >= perFloor ? rise : 0f);
-                // Rotate the layout inside the cleared rectangle, never the
-                // stair exclusion. A narrow room still has the full X strip.
-                bool alongDepth = maxZ - minZ >= 3.4f && AarisWeaponRandom.Next01(ref seed) < .5f;
-                if (alongDepth)
-                {
-                    (minX, minZ) = (minZ, minX);
-                    (maxX, maxZ) = (maxZ, maxX);
-                }
-                Vector3 along = alongDepth ? forward : right;
-                Vector3 across = alongDepth ? right : forward;
+                plan.PlacePair(i, basePoint, minX, maxX, minZ, maxZ, origin, ref seed, previous);
+            }
+            return plan;
+        }
+
+        // These five landmarks have no reliable walk-in route to the old
+        // anchor. Use their surveyed flat approaches. The support must be
+        // the selected terrain and the point must be open to the sky.
+        internal static AarisRoomLoot CreateLandmark(MeshCollider shell, Terrain terrain, string origin,
+            uint seed, AarisCompoundLootPlan.RoomHistory previous)
+        {
+            if (!shell || shell.isTrigger || !shell.sharedMesh || !terrain ||
+                !terrain.TryGetComponent(out TerrainCollider ground) || !ground.enabled) return null;
+            var frame = shell.transform;
+            if (frame.lossyScale != Vector3.one || frame.up != Vector3.up) return null;
+            bool gate = origin == "OldVillage_HanokVillage_01";
+            bool tower = origin == "SoutheastLighthouse_lighthouse_01";
+            bool dock = shell.sharedMesh.name == "warehouse_loading_dock" &&
+                origin.IndexOf("_warehouse_loading_dock_", System.StringComparison.Ordinal) >= 0;
+            if (!dock && !gate && !tower) return null;
+            float width = gate ? 4f : dock ? 6.5f : 4.5f;
+            float offset = gate ? -19f : dock ? -13.5f : -9.25f;
+            Vector3 middle = frame.TransformPoint(new Vector3(0f, 0f, offset));
+            middle.y = terrain.transform.position.y + terrain.SampleHeight(middle);
+            seed = HouseSeed(origin, seed);
+            var plan = new AarisRoomLoot(ground, 1, seed)
+            {
+                center = middle, right = frame.right, forward = frame.forward,
+                halfWidth = width + 1f, halfDepth = 2.5f
+            };
+            plan.PlacePair(0, middle, -width, width, -1.5f, 1.5f, origin, ref seed, previous);
+            return plan;
+        }
+
+        // Each roll fits the walkable rectangle without a physics retry.
+        // On a rematch try up to eight pairs to avoid reusing either old
+        // position, including simply placing the gun where the Gloo was.
+        private void PlacePair(int i, Vector3 basePoint, float left, float rightEdge,
+            float front, float back, string origin, ref uint seed, AarisCompoundLootPlan.RoomHistory previous)
+        {
+            Vector3 oldGun = default, oldGloo = default;
+            bool rematch = previous != null && previous.TryGetSpots(origin, i, out oldGun, out oldGloo);
+            const float clearanceSq = 1.2f * 1.2f;
+            float best = -1f;
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                bool depth = back - front >= 3.4f && AarisWeaponRandom.Next01(ref seed) < .5f;
+                Vector3 along = depth ? forward : right;
+                Vector3 across = depth ? right : forward;
+                float minX = depth ? front : left, maxX = depth ? back : rightEdge;
+                float minZ = depth ? left : front, maxZ = depth ? rightEdge : back;
                 float z = Mathf.Lerp(minZ, maxZ, AarisWeaponRandom.Next01(ref seed));
                 float z2 = Mathf.Lerp(minZ, maxZ, AarisWeaponRandom.Next01(ref seed));
                 float x = Mathf.Lerp(minX, maxX, AarisWeaponRandom.Next01(ref seed));
                 float other = Mathf.Lerp(minX, maxX, AarisWeaponRandom.Next01(ref seed));
-                // The entry pack needs space for ammo and medicine between
-                // the items. A diagonal is fine in a room with just two items.
+                // Keep space for ammunition and medicine between entry
+                // items. A diagonal also works in rooms with just two items.
                 float gap = i == 0 ? 3.4f : 2.5f;
                 float dz = i == 0 ? 0f : z - z2;
                 if ((x - other) * (x - other) + dz * dz < gap * gap)
                 {
-                    bool left = x < other;
+                    bool reverse = x > other;
                     float split = Mathf.Lerp(minX, maxX - gap, AarisWeaponRandom.Next01(ref seed));
                     x = Mathf.Lerp(minX, split, AarisWeaponRandom.Next01(ref seed));
                     other = Mathf.Lerp(split + gap, maxX, AarisWeaponRandom.Next01(ref seed));
-                    if (!left) (x, other) = (other, x);
+                    if (reverse) (x, other) = (other, x);
                 }
                 Vector3 gun = basePoint + along * x + across * z;
                 Vector3 gloo = basePoint + along * other + across * z2;
-                // Both pairs are at least 2.5 m apart. If one item rolled
-                // within 1.2 m of its old spot, swapping puts BOTH farther
-                // than 1.2 m from theirs. No retries or extra random draws.
-                if (previous != null && previous.RepeatsSpot(origin, i, gun, gloo))
+                if (rematch)
                 {
-                    (gun, gloo) = (gloo, gun);
-                    (x, other) = (other, x);
-                    z = z2;
+                    float same = Mathf.Min((gun - oldGun).sqrMagnitude, (gloo - oldGloo).sqrMagnitude);
+                    float cross = Mathf.Min((gun - oldGloo).sqrMagnitude, (gloo - oldGun).sqrMagnitude);
+                    float score = Mathf.Min(same, cross);
+                    if (score <= best) continue;
+                    best = score;
+                    // In a tight room the two pairs may share a corner.
+                    // With a 2.5 m gap a swap still guarantees both items
+                    // move at least 1.2 m from their own previous positions.
+                    if (same < clearanceSq)
+                    {
+                        (gun, gloo) = (gloo, gun);
+                        (x, other) = (other, x);
+                        (z, z2) = (z2, z);
+                    }
                 }
-                plan.rooms[i] = new Room { gun = gun, gloo = gloo };
+                rooms[i] = new Room { gun = gun, gloo = gloo };
                 if (i == 0)
                 {
                     Vector3 inward = along * (x < other ? 1.12f : -1.12f);
-                    plan.ammo = gun + inward;
-                    plan.medical = gloo - inward;
-                    plan.armor = gun + across * (z < (minZ + maxZ) * .5f ? 1.1f : -1.1f);
+                    // Stagger the two support items within the same strip.
+                    // The along-axis spacing remains at least 1.12 metres.
+                    ammo = gun + inward + across * ((z2 - z) * .18f);
+                    medical = gloo - inward + across * ((z - z2) * .18f);
+                    armor = gun + across * (z < (minZ + maxZ) * .5f ? 1.1f : -1.1f);
                 }
+                if (!rematch || best >= clearanceSq) break;
             }
-            return plan;
         }
     }
 }

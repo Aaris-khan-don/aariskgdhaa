@@ -26,6 +26,7 @@ public static class AarisIslandRenderProbe
     private static string output;
     private static string[] cases = { "critical", "limited" };
     private static bool forest, severe, compareSingles, singlesActive, compareTreeLod;
+    private static bool isolateFoliage, compareGrass, mobileDetails;
     private static AarisChunkFallbackVisibility[] singles;
     private static MethodInfo enableSingle, disableSingle;
     private static int warmedView = -1;
@@ -88,11 +89,18 @@ public static class AarisIslandRenderProbe
         if (!Application.isBatchMode || string.IsNullOrEmpty(output) || Directory.Exists(output) ||
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             throw new InvalidOperationException("Use an isolated graphical batch and a fresh output directory");
-        compareTreeLod = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_TREE_LOD") == "1";
+        string grass = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_GRASS");
+        compareGrass = grass == "1";
+        mobileDetails = grass == "mobile";
+        isolateFoliage = mobileDetails || compareGrass || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOLIAGE") == "1";
+        compareTreeLod = isolateFoliage || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_TREE_LOD") == "1";
         compareSingles = !compareTreeLod && Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SINGLES") == "1";
         severe = compareTreeLod || compareSingles || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SEVERE") == "1";
         forest = severe || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOREST") == "1";
-        if (compareTreeLod) cases = new[] { "base", "middle", "low", "baseAgain" };
+        if (mobileDetails) cases = new[] { "busyOld", "busy16", "busyRepeat", "criticalOld", "critical12", "criticalRepeat" };
+        else if (compareGrass) cases = new[] { "base", "grass24", "grass20", "grass16", "thinGrass", "baseAgain" };
+        else if (isolateFoliage) cases = new[] { "base", "noGrass", "noTrees", "nearTrees", "thinGrass", "baseAgain" };
+        else if (compareTreeLod) cases = new[] { "base", "middle", "low", "baseAgain" };
         else if (compareSingles) cases = new[] { "groups", "singles", "groupsAgain", "singlesAgain" };
         else if (severe) cases = new[] { "severe", "limited", "reference", "limitedAgain" };
         else if (forest) cases = new[] { "temporary", "wide", "critical", "lod", "grass", "terrain", "repeat" };
@@ -157,8 +165,8 @@ public static class AarisIslandRenderProbe
     {
         try
         {
-            int pose = sample / cases.Length;
-            if (pose == (compareTreeLod ? 7 : 3)) { Finish(0); return; }
+            int pose = sample / cases.Length + (compareGrass ? 3 : mobileDetails ? 1 : 0);
+            if (pose == (compareGrass || mobileDetails ? 5 : compareTreeLod ? 7 : 3)) { Finish(0); return; }
             string mode = cases[sample % cases.Length];
             if (pose == 0) view.transform.SetPositionAndRotation(start, rotation);
             else if (pose >= 3)
@@ -185,6 +193,22 @@ public static class AarisIslandRenderProbe
             foreach (var tile in tiles)
             {
                 tile.drawTreesAndFoliage = true;
+                if (mobileDetails)
+                {
+                    // Replay the constrained profile on the slope, above
+                    // town and at the two tree headings. Repeat the old
+                    // radius at each tier to bound time-dependent variation.
+                    bool critical = mode.StartsWith("critical", StringComparison.Ordinal);
+                    tile.treeLODBiasMultiplier = critical ? .75f : 1f;
+                    tile.treeDistance = 240f;
+                    tile.treeBillboardDistance = critical ? 40f : 55f;
+                    tile.treeMaximumFullLODCount = 50;
+                    tile.detailObjectDistance = critical ? (mode == "critical12" ? 12f : 20f)
+                        : mode == "busy16" ? 16f : 28f;
+                    tile.heightmapPixelError = critical ? 16f : 12f;
+                    tile.basemapDistance = critical ? 48f : 72f;
+                    continue;
+                }
                 if (severe)
                 {
                     // Hold the first overload tier constant. Only the group
@@ -196,6 +220,18 @@ public static class AarisIslandRenderProbe
                     tile.detailObjectDistance = pose == 5 ? 12f : 28f;
                     tile.heightmapPixelError = 12f;
                     tile.basemapDistance = 72f;
+                    if (isolateFoliage)
+                    {
+                        // Change one native terrain range at a time. Zero
+                        // ranges are controls, never gameplay settings.
+                        if (mode == "noGrass") tile.detailObjectDistance = 0f;
+                        if (mode == "noTrees") tile.treeDistance = 0f;
+                        if (mode == "nearTrees") tile.treeDistance = 120f;
+                        if (mode == "grass24") tile.detailObjectDistance = 24f;
+                        if (mode == "grass20") tile.detailObjectDistance = 20f;
+                        if (mode == "grass16") tile.detailObjectDistance = 16f;
+                        if (mode == "thinGrass") tile.detailObjectDistance = 12f;
+                    }
                     continue;
                 }
                 tile.treeLODBiasMultiplier = mode == "lod" ? .50f : .75f;
