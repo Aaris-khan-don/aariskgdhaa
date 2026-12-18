@@ -1,3 +1,7 @@
+## 2026-12-18 • Match pacing, motion and house loot in progress
+
+Work on `perf/steady-drop-rivals-and-supplies` through `edb826d0095cd05aedee3a3202e1b39c41c35808` is based on main `17268b273a6c29adbffcdf82e1049850ff5473c6`. The activation mask, rig readiness, reverse gait, airborne controls, staged glide safety checks, room and reachable roof supplies, pickup model reuse and observed-cue searches are under test. Existing roster and map remain intact. Unity Editor exercised match loading, 30/60 Hz flight input, weapon transfers, room placement and the gameplay acceptance suite on intermediate revisions. Island route and C# admission fixtures also ran. The native rival motion check needs to measure aggressive closing before it evaluates the slow strafe. Recheck that sequence and the integrated match, inspect late camera changes, run regression checks and CI, then merge and sync the existing checkout. No device frame rates established. No Android build requested.
+
 ## 2026-12-18 — PR #312 merged and selected Codespace synchronized
 
 [PR #312](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/312) was squash-merged into `main` at `17268b273a6c29adbffcdf82e1049850ff5473c6`. The selected Codespace was fast-forwarded from `b598423a` and verified against remote main. The checkout is clean, all 23 changed files matched the tested copy and all 2,020 LFS files are hydrated. The private test copy was removed.
