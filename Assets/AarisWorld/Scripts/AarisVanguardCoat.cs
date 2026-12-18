@@ -848,6 +848,10 @@ namespace Aaris.MapReview
             {
                 bool front=i<2,left=(i&1)==0;
                 Vector3 anchor=hips.TransformPoint(tailAnchors[i]);
+                // The upper seam is root-weighted. Moving just the flexible
+                // tip cannot protect it during a cross-slope crawl.
+                if (front && supported)
+                    anchor += normal * (.012f * laid * Mathf.InverseLerp(.995f, .94f, normal.y));
                 float gait = left ? leftGait : rightGait;
                 float tilt=(front?-7f:3f)+speedBlend*(front?5f:13f)+gait;
                 Vector3 leg=bones[left?LeftShin:RightShin].position-bones[left?LeftThigh:RightThigh].position;
