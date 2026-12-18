@@ -1,0 +1,162 @@
+#if UNITY_EDITOR
+using System;
+using System.Reflection;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace Aaris.MapReview.Editor
+{
+    // Dedicated batch Editor only. Measure world-space camera motion separately
+    // from frame delivery: fixed simulation steps are not a device FPS result.
+    public static class AarisForestDropProbe
+    {
+        const string Key = "Aaris.ForestDropProbe";
+        const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        static readonly FieldInfo Yaw = typeof(AarisThirdPersonPlayer).GetField("yaw", Hidden);
+        static readonly PropertyInfo HitFrame = typeof(AarisThirdPersonPlayer).GetProperty("TerrainSideHitFrame", Hidden);
+        static AarisThirdPersonPlayer motor;
+        static AarisOfflineDrop flight;
+        static Transform camera;
+        static int hz, stage, start, previousFrame, hits, jumps, samples;
+        static Vector3 previous, feet;
+        static float worst, worstLanding, worstTurn, lastYaw;
+
+        public static void Run()
+        {
+            if (!Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
+                throw new InvalidOperationException("Run in a dedicated idle batch Editor.");
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+                if (SceneManager.GetSceneAt(i).isDirty) throw new InvalidOperationException("Unsaved scene");
+            EditorSceneManager.OpenScene("Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity");
+            SessionState.SetBool(Key, true);
+            SessionState.SetFloat(Key + "End", (float)EditorApplication.timeSinceStartup + 180f);
+            Attach();
+            EditorApplication.isPlaying = true;
+        }
+
+        [InitializeOnLoadMethod]
+        static void Attach()
+        {
+            if (!Application.isBatchMode || !SessionState.GetBool(Key, false)) return;
+            EditorApplication.update -= Step;
+            EditorApplication.update += Step;
+        }
+
+        static void Write(object target, string name, object value) =>
+            target.GetType().GetField(name, Hidden).SetValue(target, value);
+
+        static void Step()
+        {
+            if (EditorApplication.timeSinceStartup > SessionState.GetFloat(Key + "End", 0f))
+            {
+                Debug.LogError("Forest drop timeout at stage " + stage);
+                EditorApplication.Exit(1);
+                return;
+            }
+            if (!EditorApplication.isPlaying || Time.frameCount < 5 || Time.frameCount == previousFrame) return;
+            previousFrame = Time.frameCount;
+            try { Advance(); }
+            catch (Exception error)
+            {
+                Debug.LogException(error);
+                EditorApplication.Exit(1);
+            }
+        }
+
+        static void Advance()
+        {
+            if (stage == 0)
+            {
+                motor = UnityEngine.Object.FindFirstObjectByType<AarisThirdPersonPlayer>();
+                if (motor == null) return;
+                flight = motor.GetComponent<AarisOfflineDrop>();
+                if (flight == null || !(bool)flight.GetType().GetField("planeReady", Hidden).GetValue(flight)) return;
+                camera = motor.AimCamera.transform;
+                hz = Environment.GetEnvironmentVariable("AARIS_FOREST_HZ") == "60" ? 60 : 30;
+                Time.captureFramerate = hz;
+                // Use a fixed line through the island while leaving the
+                // airborne controller and native landing surfaces in charge.
+                float y = motor.transform.position.y + 6f;
+                Write(flight, "pathStart", new Vector3(-920f, y, -170f));
+                Write(flight, "pathEnd", new Vector3(920f, y, -170f));
+                Write(flight, "planeFlightDirection", Vector3.right);
+                Write(flight, "planeHeadingRotation", Quaternion.LookRotation(Vector3.right));
+                Write(flight, "flightProgress", .10f);
+                Write(flight, "yaw", 90f);
+                start = Time.frameCount;
+                stage = 1;
+                return;
+            }
+            int elapsed = Time.frameCount - start;
+            if (stage == 1)
+            {
+                if (elapsed < 2 * hz) return;
+                flight.OnAction();
+                if (!flight.IsFreefall) throw new InvalidOperationException("Eject failed");
+                stage = 2;
+                return;
+            }
+            if (stage == 2)
+            {
+                if (!flight.HasLanded)
+                {
+                    if (flight.IsUnderCanopy) samples++;
+                    previous = camera.position;
+                    return;
+                }
+                if (!motor.enabled || samples < hz) throw new InvalidOperationException("Missing glide or touchdown");
+                Debug.Log("QA_ROUTE landed=" + motor.transform.position + " canopySteps=" + samples);
+                stage = 3;
+                start = Time.frameCount;
+                elapsed = 0;
+            }
+            if (stage == 3)
+            {
+                worstLanding = Mathf.Max(worstLanding, Vector3.Distance(camera.position, previous));
+                previous = camera.position;
+                if (elapsed < 2 * hz) return;
+                // Same native tree as the single-arm clearance fixture. Sweep
+                // both ways and repeat after the shoulder timer expires.
+                var body = motor.GetComponent<CharacterController>();
+                body.enabled = false;
+                motor.transform.SetPositionAndRotation(new Vector3(-513.9745f, 15.38f, -136.9503f),
+                    Quaternion.Euler(0f, -60f, 0f));
+                body.enabled = true;
+                motor.ResetCameraAfterVehicle();
+                Physics.SyncTransforms();
+                start = Time.frameCount;
+                stage = 4;
+                return;
+            }
+            if (elapsed <= hz)
+            {
+                feet = motor.transform.position;
+                previous = camera.position - feet;
+                lastYaw = camera.eulerAngles.y;
+                return;
+            }
+            float t = (elapsed - hz) / (float)hz;
+            Vector3 arm = camera.position - motor.transform.position;
+            float step = Vector3.Distance(arm, previous);
+            float turn = Mathf.Abs(Mathf.DeltaAngle(camera.eulerAngles.y, lastYaw));
+            if (float.IsNaN(step) || float.IsNaN(turn) || (motor.transform.position - feet).sqrMagnitude > 1f)
+                throw new InvalidOperationException("Invalid pose during the stationary sweep");
+            if ((int)HitFrame.GetValue(motor) == Time.frameCount) hits++;
+            if (step > 21f / hz + .01f) jumps++;
+            if (step > worst) worst = step;
+            worstTurn = Mathf.Max(worstTurn, turn);
+            previous = arm;
+            lastYaw = camera.eulerAngles.y;
+            Yaw.SetValue(motor, -60f + Mathf.PingPong(t * 120f, 120f));
+            if (t < 8f) return;
+            if (hits == 0) throw new InvalidOperationException("Route missed the terrain-side obstacle");
+            Debug.Log($"QA_ROUTE hz={hz} touches={hits} jumps={jumps} maxTreeStep={worst:F4} maxYawStep={worstTurn:F3} maxLandingStep={worstLanding:F4}");
+            SessionState.SetBool(Key, false);
+            EditorApplication.update -= Step;
+            EditorApplication.Exit(0);
+        }
+    }
+}
+#endif
