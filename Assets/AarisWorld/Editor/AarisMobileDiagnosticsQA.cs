@@ -67,6 +67,7 @@ namespace Aaris.MapReview.Editor
                 evidence.AppendLine("PREVIOUS_GC_ALLOC_MARKER_UNIT=" +
                     (oldMarker.Valid ? oldMarker.UnitType.ToString() : "unavailable"));
                 VerifyGripArc(evidence);
+                VerifyFrameGroups(evidence);
                 VerifyAdreno610Profile(evidence);
                 VerifyWorldBudget();
                 evidence.AppendLine("FLIGHT_TERRAIN_AND_SEVERE_RECOVERY=PASS");
@@ -93,6 +94,40 @@ namespace Aaris.MapReview.Editor
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
                 File.WriteAllText(output, evidence.ToString());
             }
+        }
+
+        private static void VerifyFrameGroups(StringBuilder evidence)
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic;
+            const BindingFlags instance = BindingFlags.Instance | hidden;
+            var runtime = typeof(AarisMobileRuntime);
+            Type historyType = runtime.GetNestedType("FrameInterval", hidden);
+            Type sampleType = runtime.GetNestedType("Sample", hidden);
+            object history = Activator.CreateInstance(historyType, true);
+            var presented = historyType.GetField("PresentedPhase", instance);
+            var add = historyType.GetMethod("Add", instance);
+            foreach (AarisOfflineDrop.DropPhase phase in Enum.GetValues(typeof(AarisOfflineDrop.DropPhase)))
+            {
+                presented.SetValue(history, phase);
+                add.Invoke(history, new object[] { phase == AarisOfflineDrop.DropPhase.Gliding ? .25f : .025f });
+            }
+            object interval = historyType.GetMethod("Finish", instance).Invoke(history, new object[] { 0 });
+            var sample = Activator.CreateInstance(sampleType, true);
+            var field = sampleType.GetField("interval");
+            field.SetValue(sample, interval);
+            string json = JsonUtility.ToJson(sample);
+            var decoded = field.GetValue(JsonUtility.FromJson(json, sampleType));
+            int Count(string group, string counter)
+            {
+                object value = decoded.GetType().GetField(group).GetValue(decoded);
+                return (int)value.GetType().GetField(counter).GetValue(value);
+            }
+            Require(Count("plane", "frames") == 1 && Count("freefall", "frames") == 1 &&
+                Count("canopy", "frames") == 3 && Count("ground", "frames") == 1 &&
+                Count("canopy", "atLeast100Ms") == 1 && Count("ground", "atLeast50Ms") == 0,
+                "flight timing groups survive the complete Unity JSON round trip");
+            Require(json.Length < 32 * 1024, "sample fits the diagnostic writer");
+            evidence.AppendLine($"FRAME_GROUPS phases=6 sampleChars={json.Length}");
         }
 
         private static void VerifyGripArc(StringBuilder evidence)

@@ -45,8 +45,29 @@ namespace Aaris.MapReview
             // co-occurrence with the longest such interval, not causation.
             public int slowActivityOnly, slowStreamingOnly, slowBoth, slowUnmarked;
             public int slowestActivityMask, slowestStreamingMask, slowestFrameInInterval;
+            // View buckets partition the samples. The activity buckets can
+            // overlap a view or each other, including a turn during pickup.
+            public FrameGroup loadingOrUnknown, plane, freefall, canopy, ground;
+            public FrameGroup turn, loot, botWake, shot;
             public double seconds;
             public float p50Ms, p95Ms, p99Ms, maxMs;
+        }
+
+        [Serializable]
+        private struct FrameGroup
+        {
+            public int frames, atLeast50Ms, atLeast100Ms, slowWithStreaming;
+            public float maxMs;
+
+            internal void Add(float seconds, float ms, int work)
+            {
+                frames++;
+                if (ms > maxMs) maxMs = ms;
+                if (seconds < .05f) return;
+                atLeast50Ms++;
+                if (seconds >= .1f) atLeast100Ms++;
+                if (work != 0) slowWithStreaming++;
+            }
         }
 
         private sealed class FrameInterval
@@ -54,27 +75,46 @@ namespace Aaris.MapReview
             private readonly int[] bins = new int[4001];
             private IntervalStats stats;
             private int startingCollections;
+            internal AarisOfflineDrop.DropPhase? PresentedPhase;
 
             internal void Reset(int collections)
             {
                 Array.Clear(bins, 0, bins.Length);
                 stats = default;
+                PresentedPhase = null;
                 startingCollections = collections;
             }
 
             internal void Add(float seconds)
             {
+                var phase = PresentedPhase;
+                PresentedPhase = null;
                 if (!(seconds > 0f) || float.IsInfinity(seconds)) return;
                 float ms = seconds * 1000f;
                 int bin = seconds >= 1f ? 4000 : (int)(ms * 4f);
                 bins[bin]++;
                 stats.frames++;
                 stats.seconds += seconds;
+                AarisMobileStreamingFrameGate.ReadCompletedFrame(out int activity, out int work);
+                switch (phase)
+                {
+                    case AarisOfflineDrop.DropPhase.InPlane: stats.plane.Add(seconds, ms, work); break;
+                    case AarisOfflineDrop.DropPhase.Freefall: stats.freefall.Add(seconds, ms, work); break;
+                    case AarisOfflineDrop.DropPhase.Opening:
+                    case AarisOfflineDrop.DropPhase.Gliding:
+                    case AarisOfflineDrop.DropPhase.Landing: stats.canopy.Add(seconds, ms, work); break;
+                    case AarisOfflineDrop.DropPhase.Landed: stats.ground.Add(seconds, ms, work); break;
+                    default: stats.loadingOrUnknown.Add(seconds, ms, work); break;
+                }
+                var flags = (AarisMobileStreamingFrameGate.FrameActivity)activity;
+                if ((flags & AarisMobileStreamingFrameGate.FrameActivity.Turn) != 0) stats.turn.Add(seconds, ms, work);
+                if ((flags & AarisMobileStreamingFrameGate.FrameActivity.Loot) != 0) stats.loot.Add(seconds, ms, work);
+                if ((flags & AarisMobileStreamingFrameGate.FrameActivity.BotWake) != 0) stats.botWake.Add(seconds, ms, work);
+                if ((flags & AarisMobileStreamingFrameGate.FrameActivity.Shot) != 0) stats.shot.Add(seconds, ms, work);
                 // Include an exact 50 ms present on a 60 Hz display, while
                 // retaining the original strict counters for older readers.
                 if (seconds >= .05f)
                 {
-                    AarisMobileStreamingFrameGate.ReadCompletedFrame(out int activity, out int work);
                     if (activity != 0 && work != 0) stats.slowBoth++;
                     else if (activity != 0) stats.slowActivityOnly++;
                     else if (work != 0) stats.slowStreamingOnly++;
@@ -1238,6 +1278,11 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
+            // Delta in the next Update belongs to the view submitted now.
+            // Wait for the flight controller and input events to finish Update.
+            // InPlane is also the initial enum value behind the boarding mask.
+            frameInterval.PresentedPhase = startupDrop != null && startupDrop.RouteReady
+                ? startupDrop.Phase : (AarisOfflineDrop.DropPhase?)null;
             UpdateGroundView();
             if (worldBudget == null || Time.timeScale <= 0f) return;
             bool busy = worldPressure.Heavy;
