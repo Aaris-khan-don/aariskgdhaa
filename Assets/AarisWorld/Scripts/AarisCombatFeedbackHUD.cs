@@ -160,6 +160,9 @@ namespace Aaris.MapReview
             if (instance == null || owner == null || instance.gameObject != owner) return;
             instance.shotBloom = 0f;
             instance.bloomGun = null;
+            // A recycled effects root can represent a different range and
+            // class even if two swaps complete before the next HUD tick.
+            instance.lastAimGun = null;
         }
 
         private void AdvanceBloom(float dt)

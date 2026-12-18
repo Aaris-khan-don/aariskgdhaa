@@ -264,8 +264,8 @@ namespace Aaris.MapReview.Editor
                 worldType.GetField("inventory", Private).SetValue(world, inventory);
                 worldType.GetField("player", Private).SetValue(world, player.transform);
                 inventory.BindLootWorld(world);
-                worldType.GetField("consumed", Private).SetValue(world, new bool[3]);
-                var candidateVisuals = new AarisWeaponPickup[3];
+                worldType.GetField("consumed", Private).SetValue(world, new bool[5]);
+                var candidateVisuals = new AarisWeaponPickup[5];
                 worldType.GetField("candidateVisuals", Private).SetValue(world, candidateVisuals);
                 var active = (List<AarisWeaponPickup>)worldType.GetField("active", Private).GetValue(world);
                 var drop = new AarisWeaponState(AarisWeaponCatalog.Get("SMG"), 1u);
@@ -316,16 +316,31 @@ namespace Aaris.MapReview.Editor
                     SameWeaponState(authored, inventory.Current.CaptureState()),
                     "Automatic pickup hands the actual floor mesh and finish to the player once");
                 Check(candidateVisuals[0] == null, "Picking a floor weapon releases its indexed visual");
+                CallPrivate(inventory, "PrepareGroundEffects");
+                Check(ReadPrivate(inventory, "preparedEffects") == null,
+                    "A first pickup cannot synchronously trigger speculative preparation of another weapon");
+                for (int step = 0; step < 3; step++)
+                {
+                    typeof(AarisWeaponInventory).GetField("nextEffectsStep", Private).SetValue(inventory, 0f);
+                    CallPrivate(inventory, "PrepareGroundEffects");
+                    Check((int)ReadPrivate(inventory, "preparedSteps") == step + 1,
+                        "Quiet ground frames integrate only one effects group at a time");
+                }
+                var ready = (AarisEquippedGun)ReadPrivate(inventory, "preparedEffects");
+                Check(!ready.Configured && !ready.gameObject.activeSelf && ready.transform.parent == world.transform &&
+                    ready.GetComponentsInChildren<Renderer>(true).Length == 14 && !inventory.HasStowedGun,
+                    "Ground preparation leaves an inert set of effects with no weapon or extra slot");
                 var otherAuthored = AddAuthoredPickup(1);
                 world.RequestPickup();
                 Check(Refresh() && droppedPickup.IsConsumed && !otherAuthored.IsConsumed && inventory.HasStowedGun,
                     "Explicit PICK takes the nearer dropped weapon and stows the first gun");
-                Check(droppedMesh && droppedMesh == inventory.Current.transform.GetChild(0) &&
+                Check(droppedMesh && inventory.Current == ready && droppedMesh == inventory.Current.transform.GetChild(0) &&
                     floorMesh == ((AarisEquippedGun)ReadPrivate(inventory, "stowed")).transform.GetChild(0) &&
                     SameWeaponState(drop, inventory.Current.CaptureState()),
                     "Manual pickup transfers the dropped model and keeps the previous model on the back");
                 VerifyMatchingEquippedReuse(inventory, world, fixture.transform,
-                    origin + direction * 1.8f, state => AddAuthoredPickup(2, state));
+                    origin + direction * 1.8f, AddAuthoredPickup);
+                VerifyDifferentModelExchange(inventory, world, AddAuthoredPickup);
                 VerifyConsumedPickupRebind(fixture.transform, drop.Spec, authored.Spec);
             }
             finally
@@ -412,7 +427,7 @@ namespace Aaris.MapReview.Editor
 
         static void VerifyMatchingEquippedReuse(AarisWeaponInventory inventory,
             AarisWeaponLootWorld world, Transform fixture, Vector3 point,
-            Func<AarisWeaponState, AarisWeaponPickup> addPickup)
+            Func<int, AarisWeaponState, AarisWeaponPickup> addPickup)
         {
             AarisEquippedGun held = inventory.Current;
             var spare = (AarisEquippedGun)ReadPrivate(inventory, "stowed");
@@ -450,7 +465,7 @@ namespace Aaris.MapReview.Editor
             int[] beforeRendererIds = beforeRenderers.Select(item => item.GetInstanceID()).ToArray();
             var incoming = new AarisWeaponState(held.Spec, 7, 19,
                 Time.time + 3f, Time.time + .4f, true, 0x78654u);
-            AarisWeaponPickup pickup = addPickup(incoming);
+            AarisWeaponPickup pickup = addPickup(2, incoming);
             var records = (System.Collections.IList)ReadPrivate(world, "dropped");
             int beforeDrops = records.Count;
             CallPrivate(world, "TakeDisplayedPickup", pickup, 2);
@@ -547,6 +562,60 @@ namespace Aaris.MapReview.Editor
                 crateNode.SetActive(false);
                 Object.Destroy(crateNode);
             }
+        }
+
+        static void VerifyDifferentModelExchange(AarisWeaponInventory inventory, AarisWeaponLootWorld world,
+            Func<int, AarisWeaponState, AarisWeaponPickup> addPickup)
+        {
+            var held = inventory.Current;
+            var spare = (AarisEquippedGun)ReadPrivate(inventory, "stowed");
+            var spareState = spare.CaptureState();
+            var outgoing = held.CaptureState();
+            var oldMesh = held.transform.GetChild(0);
+            Renderer[] effects = held.GetComponentsInChildren<Renderer>(true)
+                .Where(r => !r.transform.IsChildOf(oldMesh)).ToArray();
+            CallPrivate(held, "EjectCasingNow");
+            CallPrivate(held, "EjectCasingNow");
+            CallPrivate(held, "TriggerMuzzleFlash");
+            CallPrivate(held, "ScheduleCasingEjection");
+            Check(effects.Length == 14 && effects.Count(r => r.transform.parent == null && r.enabled) == 2,
+                "Two active ejected casings begin in world space");
+            var records = (System.Collections.IList)ReadPrivate(world, "dropped");
+            int before = records.Count;
+            var smg = new AarisWeaponState(AarisWeaponCatalog.Get("SMG"), 8, 28,
+                Time.time + 3f, Time.time + .24f, true, 121u);
+            var first = addPickup(3, smg);
+            CallPrivate(world, "TakeDisplayedPickup", first, 3);
+            var current = inventory.Current;
+            Check(first.IsConsumed && current != held && SameWeaponState(current.CaptureState(), smg) &&
+                records.Count == before + 1 && SameWeaponState(DroppedState(records[before]), outgoing) &&
+                (AarisEquippedGun)ReadPrivate(inventory, "preparedEffects") == held &&
+                !held.gameObject.activeSelf && !held.Configured && held.CaptureState() == null &&
+                held.Magazine == 0 && held.Reserve == 0 && !held.Reloading &&
+                (int)ReadPrivate(held, "pendingCasingEjections") == 0 &&
+                !oldMesh.gameObject.activeSelf && !oldMesh.IsChildOf(held.transform) &&
+                effects.All(r => !r.enabled && r.transform.parent == held.transform),
+                "Committed exchange retires only the old 14 effects including detached brass, no ammo or mesh");
+
+            var shotgun = new AarisWeaponState(AarisWeaponCatalog.Get("Shotgun"), 2, 9,
+                Time.time + 5f, Time.time + .71f, true, 122u);
+            var second = addPickup(4, shotgun);
+            var floorModel = (Transform)ReadPrivate(second, "model");
+            CallPrivate(world, "TakeDisplayedPickup", second, 4);
+            Check(second.IsConsumed && inventory.Current == held && held.transform.GetChild(0) == floorModel &&
+                (AarisEquippedGun)ReadPrivate(inventory, "preparedEffects") == current &&
+                (AarisEquippedGun)ReadPrivate(inventory, "stowed") == spare &&
+                (AarisEquippedGun)ReadPrivate(battle, "equippedGun") == held &&
+                SameWeaponState(held.CaptureState(), shotgun) && SameWeaponState(spare.CaptureState(), spareState) &&
+                records.Count == before + 2 && SameWeaponState(DroppedState(records[before + 1]), smg),
+                "Two same-frame model changes preserve independent drops, spare, weapon authority and deadlines");
+            Check(effects.All(r => r != null && !r.enabled && r.transform.parent == held.transform) &&
+                effects.Count(r => r.sharedMaterial.name == "Aaris Shared Shotgun Shell" &&
+                    Mathf.Abs(r.transform.localScale.y - .024f) < .00001f) == 10 &&
+                effects.OfType<LineRenderer>().Count(r => Mathf.Abs(r.widthMultiplier - .010f) < .00001f) == 3 &&
+                Mathf.Abs(((Transform)ReadPrivate(held, "muzzleFlashTransform")).localPosition.z -
+                    shotgun.Spec.presentationLengthMetres * .62f) < .00001f,
+                "All original effects receive the new barrel length, casing finish and shotgun tracer width");
         }
 
         static void VerifyConsumedPickupRebind(Transform fixture,
