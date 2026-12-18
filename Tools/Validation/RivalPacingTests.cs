@@ -234,6 +234,47 @@ internal sealed class RivalPacingTests
         Console.WriteLine("RIVAL_BLOCKED hz=" + fps + " scans=" + limit + " actors=100");
     }
 
+    void TestPrimaryBudget()
+    {
+        ResetSightTurns();
+        Time.smoothDeltaTime = .08f;
+        AarisMobileStreamingFrameGate.LateFrameBusy = true;
+        var seen = new int[RivalCount];
+        for (int f = 0; f < RivalCount * 2; ++f)
+        {
+            Time.frameCount++;
+            int scans = 0;
+            for (int i = 0; i < RivalCount; ++i)
+            {
+                int slot = (i + f * 17) % RivalCount;
+                if (!TryBeginSightSearch(slot)) continue;
+                seen[slot]++;
+                scans++;
+                RecordPrimaryCost(.8f);
+            }
+            Check(scans == 1, "Expensive primary search admitted another actor");
+            Check(TryBeginAlternativeSearch(f % RivalCount), "Primary spent the fallback budget");
+        }
+        foreach (int count in seen) Check(count == 2, "Crowded primary search starved a waiter");
+        AarisMobileStreamingFrameGate.LateFrameBusy = false;
+        Time.frameCount += 5;
+        for (int slot = 0; slot < 8; ++slot)
+        {
+            Check(TryBeginSightSearch(slot), "Stale cost prevented outdoor recovery");
+            RecordPrimaryCost(.06f);
+        }
+        Check(!TryBeginSightSearch(8), "Fast primary searches exceeded the count limit");
+        Time.frameCount++;
+        Check(TryBeginSightSearch(9), "Free turn denied");
+        RecordPrimaryCost(8f);
+        Check(TryBeginSightSearch(8) && !TryBeginSightSearch(10), "Lost a previously reserved turn");
+        ResetSightTurns();
+        Time.frameCount++;
+        for (int i = 0; i < 8; ++i) Check(TryBeginSightSearch(i), "Cost leaked across matches");
+        ResetSightTurns();
+        Console.WriteLine("MEASURED_PRIMARY_PASS actors=100 busy=1 quiet=8 frames=200");
+    }
+
     void TestMeasuredSearches()
     {
         ResetSightTurns();
@@ -670,8 +711,12 @@ internal sealed class RivalPacingTests
             Check(!step.AfterBurst(4f, .18f, 0, true), "Strafed between individual rounds");
             Check(step.Choose(10, 6, hand) == hand, "initial side");
             step.Blocked(10.1f);
+            step.Blocked(10.1f);
+            Check(!step.Pinned(10.2f), "Duplicate contacts stopped a legal reversal");
             Check(step.Choose(10.2f, 6, hand) == -hand, "continued into wall");
             step.Blocked(10.3f);
+            Check(step.Pinned(10.4f) && !step.AfterBurst(10.4f, .85f, 0, true) &&
+                !step.Pinned(10.8f), "Two blocked exits need a brief firing hold");
             Check(step.Choose(10.4f, 6, hand) == -hand, "reversed twice at corner");
             Check(step.Choose(12f, 6, hand) == hand, "side never released");
         }
@@ -781,6 +826,7 @@ internal sealed class RivalPacingTests
         TestContendedDormantTurns();
         TestSwipePressure();
         new RivalPacingTests(true).TestMeasuredSearches();
+        new RivalPacingTests(true).TestPrimaryBudget();
         TestPatrolProgress();
         TestPatrolGuidance();
         foreach (bool constrained in new[] { false, true })

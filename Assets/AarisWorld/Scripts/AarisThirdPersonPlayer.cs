@@ -71,6 +71,7 @@ namespace Aaris.MapReview
         internal int LookFingerId => lookFinger;
         internal AarisOfflineDrop Flight { get; set; }
         private Vector2 moveInput, lastLookPosition;
+        private float pendingOrbitYaw;
         private bool backingUp;
 #if UNITY_EDITOR
         // An Editor-only override drives the REAL CharacterController for
@@ -431,6 +432,7 @@ namespace Aaris.MapReview
         private void OnApplicationPause(bool paused) { if (paused) ClearInput(); }
         private void ClearInput()
         {
+            pendingOrbitYaw = 0f;
             backingUp = false;
             moveFinger = lookFinger = -1;
             moveInput = Vector2.zero;
@@ -555,6 +557,7 @@ namespace Aaris.MapReview
             if (yawStep * yawStep + pitchStep * pitchStep > .01f)
                 aerialCameraHandoffUntil = -10f;
             yaw += yawStep;
+            pendingOrbitYaw += yawStep;
             pitch = Mathf.Clamp(pitch - pitchStep,
                 minLookPitch, maxLookPitch);
         }
@@ -1345,6 +1348,8 @@ namespace Aaris.MapReview
         {
             Vector3 travel = cameraTravel;
             cameraTravel = Vector3.zero;
+            float swipe = pendingOrbitYaw;
+            pendingOrbitYaw = 0f;
             if (followCamera == null) return;
             float recoilDt = Mathf.Clamp(Time.deltaTime, 0f, 0.15f);
             // SmoothDamp with zero delta can poison its velocity with NaN.
@@ -1452,10 +1457,20 @@ namespace Aaris.MapReview
             // sight reference remains at the intended shoulder throughout.
             if (KeepCameraCentered(pivot, wanted, Time.unscaledTime))
                 wanted -= shoulderAxis * shoulderOffset;
-            // Follow only the planar distance actually resolved by Move.
-            // This keeps the shoulder steady when frame times alternate
-            // while the spring still blends turns, stairs, ADS and landing.
+            // Carry the arm and the spring through deliberate horizontal
+            // input. Damping across a half-turn would cut through the player.
+            // Keep the original arm for the blocked-tree retreat below.
             Vector3 carried = followCamera.transform.position + travel;
+            priorViewArm = carried - pivot;
+            Vector3 orbitTravel = Vector3.zero;
+            if (!instant && !landingHandoff && swipe != 0f)
+            {
+                Quaternion turn = Quaternion.Euler(0f, swipe, 0f);
+                Vector3 rotatedArm = turn * priorViewArm;
+                orbitTravel = rotatedArm - priorViewArm;
+                carried = pivot + rotatedArm;
+                cameraVelocity = turn * cameraVelocity;
+            }
             Vector3 next = instant ? wanted : Vector3.SmoothDamp(
                 carried, wanted, ref cameraVelocity,
                 landingHandoff ? .21f : 0.07f, Mathf.Infinity, recoilDt);
@@ -1467,7 +1482,6 @@ namespace Aaris.MapReview
             // Sweep the position this frame will actually render. A clear
             // orbit target can still leave the smoothed camera behind a wall
             // during a turn. A collision also stops the spring pushing into it.
-            priorViewArm = carried - pivot;
             treeStep = walkingView ? 14f * recoilDt : 0f;
             // Limit the rebound as the trunk leaves the orbit. Clamp before
             // the final sweep so a new obstacle always wins immediately.
@@ -1475,7 +1489,7 @@ namespace Aaris.MapReview
                 next = Vector3.MoveTowards(carried, next, treeStep);
             Vector3 preCollision = next;
             inwardCameraStep = walkingView
-                ? CameraClearanceStep(travel, next - pivot, shoulderAxis, recoilDt)
+                ? CameraClearanceStep(travel + orbitTravel, next - pivot, shoulderAxis, recoilDt)
                 : Vector3.zero;
             next = ObstructionSafe(pivot, next);
             treeStep = 0f;

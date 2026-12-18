@@ -5365,6 +5365,10 @@ namespace Aaris.MapReview
             bool decided = physicalThinkPending && owner.TryBeginSightSearch(spatialSlot);
             if (decided)
             {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                bool measurePrimary = AarisMobileStreamingFrameGate.PaceOptionalWork;
+                long primaryStarted = measurePrimary ? AarisMobileStreamingFrameGate.Timestamp() : 0L;
+#endif
                 physicalThinkPending = false;
                 if (owner.HasPriority(this, now))
                     nextThink = now + (approach == Approach.Cautious ? .29f : .16f);
@@ -5406,6 +5410,10 @@ namespace Aaris.MapReview
                 if (canSee && target == playerTarget) owner.RecordPlayerEncounter(now);
                 alternativePending = !canSee && target != null && target != playerTarget &&
                     (target.position - selfPosition).sqrMagnitude < SightRange * SightRange;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (measurePrimary)
+                    owner.RecordPrimaryCost(AarisMobileStreamingFrameGate.ElapsedMs(primaryStarted));
+#endif
             }
             // Retry only the expensive fallback. Never advance the hunt,
             // reload or attack clock. A new primary decision supersedes it.
@@ -5542,7 +5550,8 @@ namespace Aaris.MapReview
             // opponent sideways at sprint speed. The existing settled-fire
             // gate still requires a real stop before a ranged shot.
             bool strafing = !breakingContact && !healing && !holdingCover && !aimingHold &&
-                canSee && carriedGun != null && (holdingEngagementRange || shifting);
+                canSee && carriedGun != null && (holdingEngagementRange || shifting) &&
+                !combatStep.Pinned(now);
             if (strafing)
             {
                 moveSpeed = Mathf.Min(shifting ? 2.35f : 1.1f, owner.RivalCombatSpeed);
