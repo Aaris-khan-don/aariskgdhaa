@@ -388,7 +388,9 @@ namespace Aaris.MapReview
             pathEnd = center + direction * halfDistance;
             pathDuration = Vector3.Distance(pathStart, pathEnd) / Mathf.Max(1f, planeSpeed);
             yaw = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
-            pitch = 13f;
+            // Both starting views look down onto the island. This is the
+            // descent orbit. The taller aircraft mount has its own offset.
+            pitch = -18f;
         }
 
         private void Update()
@@ -610,7 +612,7 @@ namespace Aaris.MapReview
             float oldPitch = pitch;
             yaw += delta;
             dragYaw += delta;
-            pitch = Mathf.Clamp(pitch + turn.y, -55f, 70f);
+            pitch = Mathf.Clamp(pitch + turn.y, -55f, phase == DropPhase.InPlane ? 50f : 70f);
             float vertical = pitch - oldPitch;
             dragPitch += vertical;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -1136,7 +1138,10 @@ namespace Aaris.MapReview
         private void GetPlaneCameraPose(out Vector3 position,
             out Vector3 focus)
         {
-            Vector3 orbit = Quaternion.Euler(-pitch, yaw, 0f) * Vector3.back;
+            // Preserve a continuous touch offset across ejection without
+            // dragging the high aircraft mount into the skydiver view.
+            float aircraftPitch = pitch + 20f;
+            Vector3 orbit = Quaternion.Euler(-aircraftPitch, yaw, 0f) * Vector3.back;
             // Route-yaw shoulder offset gives the default rear view visible
             // wing/nacelle depth without changing the yaw used by ejection.
             Vector3 shoulder = Quaternion.Euler(0f, yaw, 0f) * Vector3.right;
@@ -1208,12 +1213,17 @@ namespace Aaris.MapReview
             else
             {
                 Vector3 behind = Quaternion.Euler(-pitch, yaw, 0f) * Vector3.back;
-                float radius = phase == DropPhase.Freefall ? 9.5f : 8.5f;
+                // Keep the diver near centre until the unfolding canopy
+                // needs headroom. Blend the arm and pivot together so the
+                // opening frame does not jump by a metre.
+                float spread = phase == DropPhase.Freefall ? 0f :
+                    phase == DropPhase.Opening ? Mathf.SmoothStep(0f, 1f, openingProgress) : 1f;
+                float radius = Mathf.Lerp(9.5f, 8.5f, spread);
                 if (dragPitch != 0f)
                     orbitChange = (behind - Quaternion.Euler(dragPitch - pitch, yaw, 0f) * Vector3.back) * radius;
                 pos = transform.position + behind * radius
-                    + Vector3.up * (phase == DropPhase.Freefall ? 3.2f : 4.6f);
-                focus = transform.position + Vector3.up * 2.8f;
+                    + Vector3.up * Mathf.Lerp(3.2f, 4.6f, spread);
+                focus = transform.position + Vector3.up * Mathf.Lerp(1.55f, 2.8f, spread);
             }
             // Speed reads through the lens; gameplay steering and the capsule
             // stay independent. The short canopy impulse is critically bounded

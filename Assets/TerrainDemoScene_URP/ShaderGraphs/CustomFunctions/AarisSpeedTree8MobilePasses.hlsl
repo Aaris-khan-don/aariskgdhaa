@@ -1003,9 +1003,9 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
         half leafDetail = input.interpolated.color.b - 0.5h;
         // These atlases are yellow-olive under the warm daylight sky.
         // Keep the same green palette on the close mesh and its distant LODs.
-        albedo *= half3(0.655h + leafDetail * 0.173h,
-                        1.06h + leafDetail * 0.095h,
-                        1.24h - leafDetail * 0.105h);
+        albedo *= half3(0.565h + leafDetail * 0.173h,
+                        1.115h + leafDetail * 0.095h,
+                        1.32h - leafDetail * 0.105h);
     #endif
 
     #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
