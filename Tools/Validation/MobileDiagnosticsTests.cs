@@ -146,9 +146,7 @@ static class MobileDiagnosticsTests
     private sealed class WorldFrameFixture
     {
         private readonly UniversalRenderPipelineAsset androidPipeline = new UniversalRenderPipelineAsset();
-        private readonly Terrain[] terrains = { new Terrain {
-            basemapDistance = 500f, heightmapPixelError = 3f,
-            treeDistance = 600f, detailObjectDistance = 100f, treeBillboardDistance = 100f } };
+        private readonly Terrain[] terrains;
         private AarisOfflineDrop startupDrop;
         private AarisThirdPersonPlayer scopedViewPlayer;
         private AarisMobileWorldBudget worldBudget, temporaryWorldBudget;
@@ -171,25 +169,29 @@ static class MobileDiagnosticsTests
         private void ApplyWorldBudget() { worldBudget = new AarisMobileWorldBudget(androidPipeline, terrains); }
         /* WORLD_FRAME */
 
-        private WorldFrameFixture(bool temporary = false, int samples = 1)
+        private WorldFrameFixture(bool temporary = false, int samples = 1, int tileCount = 1)
         {
+            terrains = new Terrain[tileCount];
+            for (int i = 0; i < tileCount; i++)
+                terrains[i] = new Terrain { basemapDistance = 500f, heightmapPixelError = 3f,
+                    treeDistance = 600f, detailObjectDistance = 100f, treeBillboardDistance = 100f };
             androidPipeline.msaaSampleCount = samples;
             QualitySettings.lodBias = 1f;
             Time.timeScale = 1f;
             if (temporary) temporaryWorldBudget = new AarisMobileWorldBudget(androidPipeline, terrains, true);
             else worldBudget = new AarisMobileWorldBudget(androidPipeline, terrains);
             mobileFoliageTiles = terrains;
-            originalTreeDistances = new[] { 600f };
-            appliedTreeDistances = new[] { AarisMobileWorldBudget.WideTrees };
-            originalDetailDistances = new[] { 100f };
-            appliedDetailDistances = new[] { AarisMobileWorldBudget.WideDetails };
-            originalBillboardDistances = new[] { 100f };
-            appliedBillboardDistances = new[] { 85f };
-            if (!temporary)
+            originalTreeDistances = Array.ConvertAll(terrains, t => 600f);
+            appliedTreeDistances = Array.ConvertAll(terrains, t => AarisMobileWorldBudget.WideTrees);
+            originalDetailDistances = Array.ConvertAll(terrains, t => 100f);
+            appliedDetailDistances = Array.ConvertAll(terrains, t => AarisMobileWorldBudget.WideDetails);
+            originalBillboardDistances = Array.ConvertAll(terrains, t => 100f);
+            appliedBillboardDistances = Array.ConvertAll(terrains, t => 85f);
+            for (int i = 0; !temporary && i < tileCount; i++)
             {
-                terrains[0].treeDistance = appliedTreeDistances[0];
-                terrains[0].detailObjectDistance = appliedDetailDistances[0];
-                terrains[0].treeBillboardDistance = appliedBillboardDistances[0];
+                terrains[i].treeDistance = appliedTreeDistances[i];
+                terrains[i].detailObjectDistance = appliedDetailDistances[i];
+                terrains[i].treeBillboardDistance = appliedBillboardDistances[i];
             }
             AarisMobileStreamingFrameGate.Requests = 0;
             AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress = false;
@@ -494,6 +496,57 @@ static class MobileDiagnosticsTests
             AarisMobileStreamingFrameGate.CameraTurning = false;
             f.Tick(46);
             Require(f.temporaryWorldBudget == null, "Stopped camera did not release temporary quality");
+        }
+
+        private static void TestIslandDescent()
+        {
+            var f = new WorldFrameFixture(tileCount: 4);
+            f.monitorFromFlight = true;
+            f.startupDrop = new AarisOfflineDrop { HighAltitudeView = true };
+            f.Tick(1);
+            foreach (var t in f.terrains)
+                Require(t.treeDistance == 280f && t.basemapDistance == 72f, "Missing aerial profile");
+            f.startupDrop.HighAltitudeView = false;
+            f.Tick(2);
+            Require(f.terrains[0].basemapDistance == 150f && f.terrains[1].basemapDistance == 72f &&
+                f.androidPipeline.shadowDistance == 0f, "First terrain change also restored shadows");
+            f.startupDrop.HighAltitudeView = true;
+            f.Tick(3, false);
+            Require(f.terrains[0].basemapDistance == 72f, "New overload did not reverse recovery");
+            f.startupDrop.HighAltitudeView = false;
+            f.startupDrop.HasLanded = true;
+            f.flightResolutionUntil = 0f;
+            for (int n = 0; n < 4; n++)
+            {
+                f.Tick(4 + n);
+                for (int i = 0; i < 4; i++)
+                    Require(f.terrains[i].basemapDistance == (i <= n ? 150f : 72f) &&
+                        f.terrains[i].treeDistance == 280f, "Multiple terrain expansions in one frame");
+                Require(f.androidPipeline.renderScale == .8f && f.androidPipeline.shadowDistance == 0f &&
+                    QualitySettings.lodBias == .5f, "World passes grew with a terrain tile");
+            }
+            AarisMobileStreamingFrameGate.CameraTurning = true;
+            f.Tick(8);
+            AarisMobileStreamingFrameGate.CameraTurning = false;
+            f.Tick(9, false);
+            Require(f.androidPipeline.shadowDistance == 0f, "Pass recovery ignored swipe or busy frame");
+            f.Tick(10);
+            Require(f.androidPipeline.shadowDistance == 48f && f.androidPipeline.renderScale == .8f &&
+                f.terrains[0].treeDistance == 280f, "Pass recovery grew the view or target");
+            f.Tick(11);
+            Require(f.androidPipeline.renderScale == 1f && f.terrains[0].treeDistance == 280f,
+                "Render target grew with foliage");
+            for (int n = 0; n < 4; n++)
+            {
+                f.Tick(12 + n);
+                for (int i = 0; i < 4; i++)
+                    Require(f.terrains[i].treeDistance == (i <= n ? 360f : 280f),
+                        "Foliage growth lost its own slot");
+            }
+            int requests = AarisMobileStreamingFrameGate.Requests;
+            f.Tick(16);
+            Require(requests == AarisMobileStreamingFrameGate.Requests, "Restored island kept reserving work");
+            f.worldBudget.Restore();
         }
 
         private static void TestTreeDetail()
@@ -832,6 +885,7 @@ static class MobileDiagnosticsTests
             TestTerrainProfile();
             TestTreeDetail();
             TestLandingAndForestRecovery();
+            TestIslandDescent();
             TestDeferredTiers();
             TestSparseGroundAdmission();
             TestTemporaryGroundBudget();

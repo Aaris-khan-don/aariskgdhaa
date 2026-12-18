@@ -373,6 +373,10 @@ namespace Aaris.MapReview
         private bool heavy, criticalTerrain, vegetationLimited;
         private bool ownsTemporaryGround, releasingVegetation, groundRangePending;
         internal bool TerrainRecoveryPending { get; private set; }
+        private int lastExpansionFrame = -1;
+        // A single island-wide camera sees several terrain tiles. A grant in
+        // Update is still held in LateUpdate, even on the last tile's frame.
+        internal bool ExpandedThisFrame => tiles.Length > 1 && lastExpansionFrame == Time.frameCount;
         internal bool TargetSettling => msaaSettleRemaining > 0f;
         internal int GroundRangeTier { get; private set; }
 
@@ -551,10 +555,9 @@ namespace Aaris.MapReview
             if (heavy == value && criticalTerrain == critical && !TerrainRecoveryPending) return;
             if (!allowRecovery && ((heavy && !value) || (criticalTerrain && !critical))) return;
             bool changePasses = heavy != value;
-            heavy = value;
             criticalTerrain = critical;
-            float baseLimit = critical ? 48f : heavy ? 72f : normalBaseDistance;
-            float errorFloor = critical ? 16f : heavy ? 12f : normalPixelError;
+            float baseLimit = critical ? 48f : value ? 72f : normalBaseDistance;
+            float errorFloor = critical ? 16f : value ? 12f : normalPixelError;
             TerrainRecoveryPending = false;
             // Tree LOD, the terrain basemap and patch density are native
             // changes too. Reduce all tiles immediately under load. Admit
@@ -586,7 +589,19 @@ namespace Aaris.MapReview
                 if (setError) tile.appliedError = terrain.heightmapPixelError = error;
                 grew |= growth;
             }
+            if (grew) lastExpansionFrame = Time.frameCount;
             if (!changePasses) return;
+            // When the canopy crosses the altitude threshold, restoring
+            // global LOD and shadow passes on the first tile used to affect
+            // all four tiles immediately. Keep the actual pass state until
+            // a separate grant. Returning pressure cancels the pending rise.
+            if (!value && ExpandedThisFrame)
+            {
+                TerrainRecoveryPending = true;
+                return;
+            }
+            heavy = value;
+            if (!heavy) lastExpansionFrame = Time.frameCount;
             if (Mathf.Approximately(QualitySettings.lodBias, appliedLod))
             {
                 appliedLod = Mathf.Min(savedLod, heavy ? .50f : .68f);
@@ -659,11 +674,19 @@ namespace Aaris.MapReview
                 else
                 {
                     msaaSettleRemaining = 0f;
-                    if (pipeline.msaaSampleCount == 1) pipeline.msaaSampleCount = savedMsaa;
+                    if (pipeline.msaaSampleCount == 1)
+                    {
+                        pipeline.msaaSampleCount = savedMsaa;
+                        lastExpansionFrame = Time.frameCount;
+                    }
                     reducedMsaa = false;
                 }
             }
-            if (resize) pipeline.renderScale = appliedScale = target;
+            if (resize)
+            {
+                if (target > appliedScale) lastExpansionFrame = Time.frameCount;
+                pipeline.renderScale = appliedScale = target;
+            }
         }
 
         private static bool RestoreGeometry(ref Tile tile, Terrain t)

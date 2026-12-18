@@ -898,7 +898,7 @@ namespace Aaris.MapReview
             // recovery of a different property is waiting for its frame.
             budget.SetPressureWithRecovery(pressure, allowRecovery, worldPressure.Critical);
             budget.SetResolutionPressureWithRecovery(worldPressure.Severe, limitedView,
-                allowRecovery && !budget.TerrainRecoveryPending, severeScale);
+                allowRecovery && !budget.TerrainRecoveryPending && !budget.ExpandedThisFrame, severeScale);
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.
@@ -1258,12 +1258,13 @@ namespace Aaris.MapReview
             // when the scope closes, the frustum widens or the phone heats up.
             // Finish a pressure transition before admitting a zoom expansion.
             if (changed && desired > scopedVegetationTier) desired = scopedVegetationTier;
+            if (desired > scopedVegetationTier && worldBudget.ExpandedThisFrame) return;
             if (desired > scopedVegetationTier &&
                 !TryClaimWorldBudgetWork(false)) return;
             bool recovering = vegetationRecoveryPending || (appliedBusyView && !busy) ||
                 (appliedHighView && !highView) || (appliedCriticalView && !critical);
             bool allowRecovery = !recovering ||
-                (!worldBudget.TerrainRecoveryPending && !worldPressure.RecoveryBlocked &&
+                (!worldBudget.TerrainRecoveryPending && !worldBudget.ExpandedThisFrame && !worldPressure.RecoveryBlocked &&
                     !AarisMobileStreamingFrameGate.CameraTurning && TryClaimWorldBudgetWork(true));
             if (!allowRecovery) worldPressure.DeferRecovery();
             scopedVegetationTier = desired;
