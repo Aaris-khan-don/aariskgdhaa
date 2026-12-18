@@ -74,6 +74,88 @@ test -n "$CLI" && timeout 30 "$CLI" license status --format json --non-interacti
   >"$BASE/private-license.log" 2>&1 || { echo APK_LICENSE_NOT_VERIFIED; exit 11; }
 echo APK_LICENSE_ACTIVE
 
+# A plain Linux Codespace can have Unity installed without a usable headless
+# display. Report exactly what is missing and install only in setup mode.
+check_host_tools() {
+  local allow_install="$1" tool pkg
+  local -a missing=() packages=()
+  local -A selected=()
+  for tool in xvfb-run Xvfb xauth glxinfo git-lfs unzip python3; do
+    if command -v "$tool" >/dev/null; then continue; fi
+    missing+=("$tool")
+    case "$tool" in
+      xvfb-run|Xvfb) pkg=xvfb ;;
+      glxinfo) pkg=mesa-utils ;;
+      *) pkg="$tool" ;;
+    esac
+    if [[ ! -v "selected[$pkg]" ]]; then
+      packages+=("$pkg")
+      selected[$pkg]=1
+    fi
+  done
+  if ((${#missing[@]})); then
+    printf 'APK_MISSING_HOST_TOOL=%s\n' "${missing[@]}"
+    [[ "$allow_install" == setup ]] || { echo APK_CODESPACE_BUILD_UTILITY_MISSING; return 15; }
+    local -a elevate=()
+    if ((EUID != 0)); then elevate=(sudo -n); fi
+    # Include the software GL driver on minimal images which lack a desktop.
+    packages+=(libgl1-mesa-dri libgl1)
+    if ! timeout 240 "${elevate[@]}" /usr/bin/apt-get -o Acquire::Retries=2 update -qq \
+        >"$BASE/private-apt-update.log" 2>&1; then
+      echo APK_HOST_PACKAGE_INDEX_FAILED; return 15
+    fi
+    if ! timeout 480 "${elevate[@]}" env DEBIAN_FRONTEND=noninteractive \
+        /usr/bin/apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=2 \
+        install -y --no-remove --no-install-recommends "${packages[@]}" \
+        >"$BASE/private-apt-install.log" 2>&1; then
+      echo APK_HOST_PACKAGE_INSTALL_FAILED; return 15
+    fi
+    hash -r
+    check_host_tools verify
+    return
+  fi
+  echo APK_HOST_TOOLS_PRESENT
+}
+
+check_display() {
+  if ! timeout 40 env LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a \
+      -s "-screen 0 1280x720x24 -nolisten tcp" glxinfo -B \
+      >"$BASE/private-glx.log" 2>&1 ||
+      ! grep -q 'OpenGL renderer string:' "$BASE/private-glx.log"; then
+    echo APK_HEADLESS_OPENGL_FAILED; return 15
+  fi
+  echo APK_HEADLESS_OPENGL_VERIFIED
+}
+
+# Harden only the owner-controlled Git directory in a non-shared checkout.
+# Never change keys, hooks, ACLs on unrelated paths, or a shared repository.
+prepare_signing_parent() {
+  [[ "$git_dir" == "$SOURCE/.git" && -O "$git_dir" && -d "$git_dir" && ! -L "$git_dir" ]] ||
+    { echo APK_SIGNING_DIRECTORY_UNEXPECTED; return 28; }
+  local shared
+  shared="$(git -C "$SOURCE" config --get core.sharedRepository || test "$?" = 1)"
+  case "$shared" in ""|false|0|umask) ;; *) echo APK_SIGNING_SHARED_REPOSITORY; return 28 ;; esac
+  python3 - "$git_dir" <<'PYSIGNDIR'
+import os, stat, sys
+path = sys.argv[1]
+if os.path.realpath(path) != path:
+    raise SystemExit("APK_SIGNING_GIT_DIRECTORY_REDIRECTED")
+fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    old = os.fstat(fd)
+    if old.st_uid != os.geteuid():
+        raise SystemExit("APK_SIGNING_GIT_OWNER_MISMATCH")
+    mode = stat.S_IMODE(old.st_mode)
+    if mode & 0o022:
+        os.fchmod(fd, mode & ~0o022)
+        print("APK_SIGNING_PARENT_WRITE_ACCESS_RESTRICTED")
+    if os.fstat(fd).st_mode & 0o022 or not os.path.samestat(old, os.lstat(path)):
+        raise SystemExit("APK_SIGNING_GIT_DIRECTORY_UNSAFE")
+finally:
+    os.close(fd)
+PYSIGNDIR
+}
+
 find_android_editor() {
   local candidate android
   for candidate in "$ROOT/managed-editors/$VERSION/Editor/Unity" \
@@ -139,18 +221,51 @@ java -version >"$BASE/private-java.log" 2>&1 &&
   }
 echo APK_OFFICIAL_ANDROID_MODULES_VERIFIED
 echo "apk_tmp_free_gb=$(df -BG "$BASE" | awk 'END {gsub(/G/,"",$4);print $4}')"
-echo APK_PREFLIGHT_RECORDED
-if test "$MODE" != build; then exit 0; fi
+echo "apk_available_processors=$(nproc)"
+if test -r /sys/fs/cgroup/memory.max; then echo "apk_cgroup_memory_limit=$(cat /sys/fs/cgroup/memory.max)"; fi
+if test -r /sys/fs/cgroup/cpu.max; then echo "apk_cgroup_cpu_quota=$(cat /sys/fs/cgroup/cpu.max)"; fi
 
 exec 9>"$ROOT/android-build.lock"
 flock -n 9 || { echo APK_BUILD_ALREADY_RUNNING; exit 14; }
 if pgrep -x Unity >/dev/null 2>&1; then echo APK_EXISTING_UNITY_EDITOR_ACTIVE; exit 14; fi
-for bin in xvfb-run xauth git-lfs unzip python3; do
-  command -v "$bin" >/dev/null || { echo APK_CODESPACE_BUILD_UTILITY_MISSING; exit 15; }
+check_host_tools "$MODE"
+check_display
+sdk="$AARIS_ANDROID_SDK_ROOT"
+platforms=()
+for api in 33 35; do
+  if ! test -s "$sdk/platforms/android-$api/android.jar"; then
+    platforms+=("platforms;android-$api")
+  fi
 done
+if (("${#platforms[@]}")); then
+  test "$MODE" = setup || { echo APK_REQUIRED_ANDROID_SDK_PLATFORMS_MISSING; exit 26; }
+  printf 'APK_MISSING_PLATFORM=%s\n' "${platforms[@]}"
+  manager="$(find "$sdk/cmdline-tools" -maxdepth 4 -type f -name sdkmanager | sort -V | tail -n1)"
+  test -x "$manager" || { echo APK_ANDROID_SDKMANAGER_MISSING; exit 26; }
+  echo APK_ANDROID_SDK_PLATFORMS_INSTALLING
+  # Capture the SDK manager exit code, even when yes receives SIGPIPE.
+  { yes || true; } | timeout 900 "$manager" --sdk_root="$sdk" "${platforms[@]}" \
+    >"$BASE/private-sdkmanager.log" 2>&1 || { echo APK_ANDROID_SDK_PLATFORM_INSTALL_FAILED; exit 26; }
+fi
+test -s "$sdk/platforms/android-33/android.jar" && test -s "$sdk/platforms/android-35/android.jar" || {
+  echo APK_REQUIRED_ANDROID_SDK_PLATFORMS_MISSING; exit 26;
+}
+tools="$sdk/build-tools/36.0.0"
+for tool in "$tools/aapt" "$tools/aapt2" "$tools/zipalign" "$tools/apksigner" \
+            "$sdk/platform-tools/adb" "$JAVA_HOME/bin/keytool" \
+            "$ANDROID/NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; do
+  test -x "$tool" || { echo "APK_ANDROID_TOOL_MISSING=${tool##*/}"; exit 26; }
+done
+if ! { "$tools/aapt2" version && "$tools/apksigner" version && "$sdk/platform-tools/adb" version &&
+       "$ANDROID/NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version &&
+       git lfs version; } >"$BASE/private-android-tools.log" 2>&1; then
+  echo APK_ANDROID_TOOL_EXEC_FAILED; exit 26
+fi
+echo APK_JDK17_NDK_R27C_SDK33_SDK35_BUILD_TOOLS36_VERIFIED
 test "$(df -PB1 "$BASE" | awk 'END {print $4}')" -ge $((25 * 1024**3)) || {
   echo APK_INSUFFICIENT_BUILD_DISK; exit 17;
 }
+if test "$MODE" = preflight; then echo APK_PREFLIGHT_RECORDED; exit 0; fi
 SHA="${AARIS_EXPECTED_BUILD_SHA:-}"
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo APK_EXPECTED_MAIN_SHA_REQUIRED; exit 18; }
 export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1
@@ -168,6 +283,7 @@ if test "$(git -C "$SOURCE" rev-parse HEAD)" != "$SHA"; then
 fi
 test "$(git -C "$SOURCE" rev-parse HEAD)" = "$SHA" || exit 22
 echo APK_CODESPACE_MAIN_SYNCED
+if [[ "$MODE" == setup && "$SIGNING_MODE" == isolated-test ]]; then prepare_signing_parent; fi
 
 # Resolve the signer before creating/importing a build snapshot. Existing app
 # identity never authorizes a replacement key. Isolated tests get their own
@@ -197,6 +313,9 @@ export AARIS_APK_PRODUCT_NAME="${signing[3]}"
 export AARIS_APK_KEYSTORE_PATH="${signing[4]}"
 expected_cert="$AARIS_APK_EXPECTED_SIGNER_SHA256"
 echo APK_TEST_SIGNING_CERTIFICATE_PINNED
+printf 'APK_SIGNER_SHA256=%s\n' "$expected_cert"
+echo APK_PREFLIGHT_RECORDED
+if test "$MODE" = setup; then exit 0; fi
 
 PROJECT="$BASE/source"
 test ! -e "$PROJECT" && test ! -L "$PROJECT" && test ! -e "$BASE/Build/AarisGame.apk" || {
@@ -228,24 +347,6 @@ fi
 grep -Ex 'AARIS_LFS_TRACKED_[1-9][0-9]*|AARIS_LFS_HYDRATED' "$BASE/private-lfs-proof.log"
 echo APK_SOURCE_LFS_SHA256_VERIFIED
 
-sdk="$AARIS_ANDROID_SDK_ROOT"
-platforms=()
-for api in 33 35; do
-  if ! test -s "$sdk/platforms/android-$api/android.jar"; then
-    platforms+=("platforms;android-$api")
-  fi
-done
-if (("${#platforms[@]}")); then
-  manager="$(find "$sdk/cmdline-tools" -maxdepth 4 -type f -name sdkmanager | sort -V | tail -n1)"
-  test -x "$manager" || { echo APK_ANDROID_SDKMANAGER_MISSING; exit 26; }
-  echo APK_ANDROID_SDK_PLATFORMS_INSTALLING
-  # Capture the SDK manager exit code, even when yes receives SIGPIPE.
-  { yes || true; } | timeout 900 "$manager" --sdk_root="$sdk" "${platforms[@]}" \
-    >"$BASE/private-sdkmanager.log" 2>&1 || { echo APK_ANDROID_SDK_PLATFORM_INSTALL_FAILED; exit 26; }
-fi
-test -s "$sdk/platforms/android-33/android.jar" && test -s "$sdk/platforms/android-35/android.jar" || {
-  echo APK_REQUIRED_ANDROID_SDK_PLATFORMS_MISSING; exit 26;
-}
 EXPECTED_VERSION_CODE="$(awk '$1 == "AndroidBundleVersionCode:" {print $2}' ProjectSettings/ProjectSettings.asset)"
 [[ "$EXPECTED_VERSION_CODE" =~ ^[1-9][0-9]*$ ]] || { echo APK_SOURCE_VERSION_CODE_INVALID; exit 27; }
 
@@ -376,6 +477,7 @@ try:
     ]
     assert all(pathlib.Path(path).is_file() for path in included)
     assert d["buildTarget"]=="Android" and d["sceneCount"]==len(included)
+    assert d["targetSdk"]==35
     assert d["applicationId"]==os.environ["AARIS_APK_APPLICATION_ID"]
     assert d["signingMode"]==os.environ["AARIS_APK_SIGNING_MODE"]
     assert d["certificateSha256"]==os.environ["AARIS_APK_EXPECTED_SIGNER_SHA256"]
@@ -457,7 +559,7 @@ grep -qxF "Signer #1 certificate SHA-256 digest: $expected_cert"   "$BASE/privat
     echo APK_SIGNING_CERTIFICATE_MISMATCH; exit 36;
   }
 grep -qxF apk_min_sdk=26 "$CHECK"
-grep -qxF apk_target_sdk=33 "$CHECK" || {
+grep -qxF apk_target_sdk=35 "$CHECK" || {
   echo APK_ANDROID_API_TARGET_UNEXPECTED; exit 37;
 }
 # Compare the built package to the exact selected identity, never a loose prefix.
@@ -495,7 +597,7 @@ grep -qE 'android:extractNativeLibs\([^)]*\)=\(type 0x12\)0x0+$' "$BASE/private-
   }
 python3 Tools/Codespaces/verify_android_packaging.py "$BASE/Build/AarisGame.apk" \
   2>"$BASE/private-apk-layout.log" || { echo APK_DIRECT_NATIVE_LOAD_INVALID; exit 43; }
-echo APK_INSTALLABILITY_SIGNATURE_MANIFEST_API33_VERIFIED
+echo APK_INSTALLABILITY_SIGNATURE_MANIFEST_API35_VERIFIED
 echo "apk_commit=$SHA"
 echo APK_UPLOAD_READY
 

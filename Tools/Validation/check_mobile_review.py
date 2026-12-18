@@ -133,7 +133,8 @@ def check(native=False):
     assert settings['AndroidBundleVersionCode'] == int(version_code[1]) > 20261112
     assert settings['productName']=='Aaris Game'
     assert settings['applicationIdentifier']['Android']=='com.aaris.game'
-    assert settings['AndroidMinSdkVersion']==26 and settings['AndroidTargetSdkVersion']==33
+    assert settings['AndroidMinSdkVersion']==26 and settings['AndroidTargetSdkVersion']==35
+    assert 'PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel35;' in android_builder
     assert settings['AndroidTargetArchitectures']==2
     assert settings['AndroidPreferredInstallLocation']==0
     # Unity stores this as a byte string; generic YAML interprets its 0b prefix as binary zero.

@@ -26,10 +26,15 @@ def lib(abi, align64, addr):
 
 
 class AndroidPackagingTests(unittest.TestCase):
-    def check(self, align64=16384, addr=0, omit=None, swap=False, compressed=False):
+    def check(self, align64=16384, addr=0, omit=None, swap=False, compressed=False, resources="stored"):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "candidate.apk"
             with zipfile.ZipFile(path, "w") as apk:
+                if resources == "unaligned":
+                    apk.writestr("x", b"wrong-offset")
+                if resources != "missing":
+                    compression = zipfile.ZIP_DEFLATED if resources == "compressed" else zipfile.ZIP_STORED
+                    apk.writestr("resources.arsc", b"table", compress_type=compression)
                 for abi in ("arm64-v8a", "armeabi-v7a"):
                     for name in ("libmain.so", "libunity.so", "libil2cpp.so", "libplugin.so"):
                         if (abi, name) == omit:
@@ -42,6 +47,11 @@ class AndroidPackagingTests(unittest.TestCase):
     def test_accepts_16k_arm64_and_4k_arm32(self):
         self.assertEqual(self.check(), 8)
         self.assertEqual(self.check(align64=65536, addr=65536), 8)
+
+    def test_resources_must_be_present_stored_and_aligned(self):
+        for mode in ("missing", "compressed", "unaligned"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "resources.arsc"):
+                self.check(resources=mode)
 
     def test_rejects_bad_segments(self):
         for options in (dict(align64=4096), dict(align64=24576), dict(addr=4096)):

@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Verify Android tools or build the latest main APK
+        description: Check prerequisites, set up the Android build host, or build the main APK
         type: choice
-        options: [preflight, build]
+        options: [preflight, setup, build]
         default: build
         required: true
       retry_install:
@@ -44,6 +44,7 @@ jobs:
         github.event.issue.user.id == 362433507 &&
         (github.event.issue.title == 'AARIS APK BUILD' ||
          github.event.issue.title == 'AARIS APK TEST BUILD' ||
+         github.event.issue.title == 'AARIS APK SETUP' ||
          github.event.issue.title == 'AARIS APK PREFLIGHT')))
     runs-on: ubuntu-latest
     timeout-minutes: 355
@@ -55,9 +56,9 @@ jobs:
       contents: write
       issues: write
     env:
-      OPERATION: ${{ inputs.operation || (github.event.issue.title == 'AARIS APK PREFLIGHT' && 'preflight' || 'build') }}
+      OPERATION: ${{ inputs.operation || (github.event.issue.title == 'AARIS APK PREFLIGHT' && 'preflight' || github.event.issue.title == 'AARIS APK SETUP' && 'setup' || 'build') }}
       RETRY_INSTALL: ${{ inputs.retry_install }}
-      SIGNING_MODE: ${{ inputs.signing_mode || (github.event.issue.title == 'AARIS APK TEST BUILD' && 'isolated-test' || 'existing') }}
+      SIGNING_MODE: ${{ inputs.signing_mode || ((github.event.issue.title == 'AARIS APK TEST BUILD' || github.event.issue.title == 'AARIS APK SETUP') && 'isolated-test' || 'existing') }}
       REQUESTED_SIGNER: ${{ inputs.expected_signer_sha256 }}
       EXISTING_SIGNER: ${{ vars.AARIS_ANDROID_EXPECTED_SIGNER_SHA256 }}
       SOURCE_SHA: ${{ github.sha }}
@@ -82,6 +83,8 @@ jobs:
           bash -n Tools/Codespaces/android_apk.sh
           bash -n Tools/Codespaces/android_apk_install_smoke.sh
           python3 Tools/Codespaces/test_android_signing.py
+          python3 Tools/Validation/test_android_apk_packaging.py
+          python3 Tools/Validation/test_android_apk_setup.py
           python3 Tools/Validation/test_android_native_chunk_build_manifest.py
           case "$SIGNING_MODE" in existing|isolated-test) ;; *) exit 28 ;; esac
           expected="$REQUESTED_SIGNER"
@@ -89,7 +92,7 @@ jobs:
           if test -n "$expected" && ! [[ "$expected" =~ ^[a-f0-9]{64}$ ]]; then
             echo APK_SIGNING_EXPECTED_CERT_INVALID; exit 28
           fi
-          if test "$OPERATION" = build && test "$SIGNING_MODE" = existing && test -z "$expected"; then
+          if test "$OPERATION" != preflight && test "$SIGNING_MODE" = existing && test -z "$expected"; then
             echo APK_SIGNING_EXPECTED_CERT_REQUIRED; exit 28
           fi
           printf 'EXPECTED_SIGNER=%s\n' "$expected" >>"$GITHUB_ENV"
@@ -173,13 +176,23 @@ jobs:
         run: |
           set -euo pipefail
           mode=preflight
-          if test "$OPERATION" = build; then mode=setup; fi
+          if test "$OPERATION" != preflight; then mode=setup; fi
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$BUILD_RUN" =~ ^[0-9]+-[0-9]+$ ]]
           timeout 3200 gh codespace ssh -c "$CODESPACE" -- \
             -o ConnectTimeout=20 -o ConnectionAttempts=3 \
             -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
-            "env AARIS_APK_RUN=$BUILD_RUN bash -s -- $mode" \
+            "env AARIS_EXPECTED_BUILD_SHA=$SOURCE_SHA AARIS_APK_RUN=$BUILD_RUN AARIS_APK_SIGNING_MODE=$SIGNING_MODE AARIS_APK_EXPECTED_SIGNER_SHA256=$EXPECTED_SIGNER bash -s -- $mode" \
             < Tools/Codespaces/android_apk.sh \
             2> "$RUNNER_TEMP/private-preflight-ssh.log" | tee apk-evidence/preflight.txt
+          grep -qxF APK_HOST_TOOLS_PRESENT apk-evidence/preflight.txt
+          grep -qxF APK_HEADLESS_OPENGL_VERIFIED apk-evidence/preflight.txt
+          grep -qxF APK_JDK17_NDK_R27C_SDK33_SDK35_BUILD_TOOLS36_VERIFIED apk-evidence/preflight.txt
+          if test "$mode" = setup; then
+            grep -qxF APK_TEST_SIGNING_CERTIFICATE_PINNED apk-evidence/preflight.txt
+            cert="$(sed -n 's/^APK_SIGNER_SHA256=//p' apk-evidence/preflight.txt)"
+            [[ "$cert" =~ ^[0-9a-f]{64}$ && ( -z "$EXPECTED_SIGNER" || "$EXPECTED_SIGNER" == "$cert" ) ]]
+            echo "EXPECTED_SIGNER=$cert" >> "$GITHUB_ENV"
+          fi
           grep -qxF APK_PREFLIGHT_RECORDED apk-evidence/preflight.txt
       - name: Build and verify the APK on the Codespace
         if: env.OPERATION == 'build' && env.RETRY_INSTALL == ''
@@ -196,7 +209,7 @@ jobs:
             < Tools/Codespaces/android_apk.sh \
             2> "$RUNNER_TEMP/private-build-ssh.log" | tee apk-evidence/build-status.txt
           grep -qxF APK_SOURCE_LFS_SHA256_VERIFIED apk-evidence/build-status.txt
-          grep -qxF 'APK_INSTALLABILITY_SIGNATURE_MANIFEST_API33_VERIFIED' apk-evidence/build-status.txt
+          grep -qxF 'APK_INSTALLABILITY_SIGNATURE_MANIFEST_API35_VERIFIED' apk-evidence/build-status.txt
           grep -qxF "apk_commit=$SOURCE_SHA" apk-evidence/build-status.txt
           grep -qxF APK_UPLOAD_READY apk-evidence/build-status.txt
       - name: Transfer and verify the APK SHA-256

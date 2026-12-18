@@ -165,11 +165,11 @@ namespace Aaris.MapReview.Editor
                 PlayerSettings.bundleVersion = ExpectedVersion;
                 PlayerSettings.Android.bundleVersionCode = ExpectedVersionCode;
                 PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
-                PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel33;
+                PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel35;
                 if (PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android) !=
                         expectedAppId ||
                     PlayerSettings.Android.bundleVersionCode != ExpectedVersionCode ||
-                    PlayerSettings.Android.targetSdkVersion != AndroidSdkVersions.AndroidApiLevel33)
+                    PlayerSettings.Android.targetSdkVersion != AndroidSdkVersions.AndroidApiLevel35)
                     throw new InvalidOperationException("ANDROID_RELEASE_SETTINGS_NOT_APPLIED");
                 PlayerSettings.Android.targetArchitectures = AarisExplorerBuild.AndroidArchitectures;
                 PlayerSettings.Android.buildApkPerCpuArchitecture = false;
@@ -189,7 +189,7 @@ namespace Aaris.MapReview.Editor
                 if (evidence.applicationId != expectedAppId ||
                     PlayerSettings.bundleVersion != ExpectedVersion ||
                     PlayerSettings.Android.bundleVersionCode != ExpectedVersionCode ||
-                    PlayerSettings.Android.targetSdkVersion != AndroidSdkVersions.AndroidApiLevel33)
+                    PlayerSettings.Android.targetSdkVersion != AndroidSdkVersions.AndroidApiLevel35)
                     throw new InvalidOperationException("ANDROID_GAME_IDENTITY_PREBUILD_MISMATCH");
 
 
@@ -218,7 +218,7 @@ namespace Aaris.MapReview.Editor
                 if (evidence.applicationId != expectedAppId ||
                     evidence.applicationVersion != ExpectedVersion ||
                     evidence.applicationVersionCode != ExpectedVersionCode ||
-                    PlayerSettings.Android.targetSdkVersion != AndroidSdkVersions.AndroidApiLevel33)
+                    PlayerSettings.Android.targetSdkVersion != AndroidSdkVersions.AndroidApiLevel35)
                     throw new InvalidOperationException("ANDROID_GAME_IDENTITY_POSTBUILD_MISMATCH");
                 AarisExplorerBuild.AssertAndroidBuildIdentity(identity);
                 if (PlayerSettings.Android.targetArchitectures != AarisExplorerBuild.AndroidArchitectures ||
@@ -250,8 +250,7 @@ namespace Aaris.MapReview.Editor
     }
 
 #if UNITY_ANDROID
-    // Android's compile SDK and manifest target SDK are independent. The
-    // isolated build can compile with the installed platform without changing the app target.
+    // Unity selects the installed Android 35 platform for this target.
     public sealed class AarisBundledCompileSdk : IPostGenerateGradleAndroidProject
     {
         public int callbackOrder => int.MaxValue;
@@ -260,21 +259,6 @@ namespace Aaris.MapReview.Editor
         {
             if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("AARIS_APK_BASE")))
                 ConfigureApkPackaging(path);
-            if (Environment.GetEnvironmentVariable("AARIS_ANDROID_COMPILE_SDK") != "34") return;
-            string launcher = Path.Combine(Path.GetDirectoryName(path), "launcher", "build.gradle");
-            string library = Path.Combine(path, "build.gradle");
-            foreach (string gradle in new[] { launcher, library })
-            {
-                string text = File.ReadAllText(gradle);
-                const string compile = @"(?m)^([ \t]*compileSdk[ \t]+)(?:33|34)([ \t]*\r?)$";
-                const string target = @"(?m)^[ \t]*targetSdk[ \t]+33[ \t]*\r?$";
-                if (Regex.Matches(text, compile).Count != 1 || !Regex.IsMatch(text, target))
-                    throw new BuildFailedException("AARIS_ANDROID_GENERATED_SDK_SETTINGS_UNEXPECTED");
-                string updated = Regex.Replace(text, compile, match =>
-                    match.Groups[1].Value + "34" + match.Groups[2].Value);
-                if (updated != text) File.WriteAllText(gradle, updated);
-            }
-            Debug.Log("AARIS_ANDROID_COMPILE_SDK_34_TARGET_SDK_33");
         }
 
         // Generated Gradle files can be reused by Unity. Require one known

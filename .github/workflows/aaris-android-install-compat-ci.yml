@@ -6,6 +6,9 @@ on:
       - 'Assets/AarisWorld/Editor/AarisExplorerBuild.cs'
       - 'Assets/AarisWorld/Editor/AarisCodespaceAndroidBuild.cs'
       - 'Tools/Codespaces/android_apk.sh'
+      - 'Tools/Codespaces/verify_android_packaging.py'
+      - 'Tools/Validation/test_android_apk_setup.py'
+      - 'Tools/Validation/test_android_apk_packaging.py'
       - 'Tools/Codespaces/android_signing.py'
       - 'Tools/Codespaces/test_android_signing.py'
       - 'Tools/Codespaces/android_apk_install_smoke.sh'
@@ -36,7 +39,7 @@ jobs:
               '  bundleVersion: '+current_version,
               '    Android: com.aaris.game',
               '  AndroidBundleVersionCode: '+current_code,
-              '  AndroidTargetSdkVersion: 33',
+              '  AndroidTargetSdkVersion: 35',
               '  AndroidMinSdkVersion: 26',
               '  AndroidTargetArchitectures: 2',
               '  AndroidPreferredInstallLocation: 0',
@@ -52,15 +55,15 @@ jobs:
               'apk_signature_v2=true',
               'apk_arm64_unity_lib=yes',
               'apk_min_sdk=26',
-              'apk_target_sdk=33',
-              'APK_INSTALLABILITY_SIGNATURE_MANIFEST_API33_VERIFIED',
+              'apk_target_sdk=35',
+              'APK_INSTALLABILITY_SIGNATURE_MANIFEST_API35_VERIFIED',
               'os.environ["AARIS_APK_APPLICATION_ID"],sys.argv[2]',
               'APK_TEST_SIGNING_CERTIFICATE_PINNED',
           ):
               assert check in script, check
           workflow=Path('.github/workflows/aaris-codespace-android-apk.yml').read_text()
           assert "gh codespace cp -e -c" in workflow
-          assert "grep -qxF 'APK_INSTALLABILITY_SIGNATURE_MANIFEST_API33_VERIFIED'" in workflow
+          assert "grep -qxF 'APK_INSTALLABILITY_SIGNATURE_MANIFEST_API35_VERIFIED'" in workflow
           assert "sha256sum -c AarisGame.sha256" in workflow
           assert 'AarisGame.apk' in workflow
           # Actual root cause: prebuild Unity callback reset modern APK
@@ -78,7 +81,7 @@ jobs:
               'ResolveAndroidBuildIdentity(true)',
               'PlayerSettings.Android.useCustomKeystore = true;',
               'ANDROID_PINNED_SIGNING_SETTINGS_CHANGED',
-              'PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel33;',
+              'PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel35;',
               'Builds/Android/AarisGame.apk',
           ):
               assert statement in explorer, statement
@@ -92,7 +95,7 @@ jobs:
               'AarisExplorerBuild.ResolveAndroidBuildIdentity(true)',
               'AarisExplorerBuild.AssertAndroidBuildIdentity(identity)',
               'ExpectedVersionCode = AarisExplorerBuild.AndroidVersionCode',
-              'AndroidSdkVersions.AndroidApiLevel33',
+              'AndroidSdkVersions.AndroidApiLevel35',
           ):
               assert marker in builder, marker
           print('APK_ANDROID_INSTALL_COMPAT_STATIC_PASSED')
@@ -101,5 +104,7 @@ jobs:
           bash -n Tools/Codespaces/apk_install_diagnostic.sh
           bash -n Tools/Codespaces/android_apk_install_smoke.sh
           python3 Tools/Codespaces/test_android_signing.py
+          python3 Tools/Validation/test_android_apk_setup.py
+          python3 Tools/Validation/test_android_apk_packaging.py
           echo APK_ANDROID_INSTALL_BASH_VALID
 
