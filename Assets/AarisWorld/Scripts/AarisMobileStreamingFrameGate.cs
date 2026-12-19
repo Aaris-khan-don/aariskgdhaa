@@ -648,13 +648,26 @@ namespace Aaris.MapReview
                 // we release completed handles without delaying healthy frames.
                 if (unpacedSceneOperations.Count != 0)
                 {
-                    if (RemoveCompletedScenes(unpacedSceneOperations) && (pace || temporaryPacing))
+                    if (RemoveCompletedOperations(unpacedSceneOperations) && (pace || temporaryPacing))
                     {
                         additiveIntegrationFrame = Time.frameCount;
                         pace = true;
                     }
                     if (pace && unpacedSceneOperations.Count != 0)
                         pendingSceneFrame = Time.frameCount;
+                }
+                // A larger phone can start several optional imports before
+                // pressure is detected. Keep them parallel on healthy frames,
+                // but reserve their integration even on the recovery boundary.
+                if (unpacedImports.Count != 0)
+                {
+                    if (RemoveCompletedOperations(unpacedImports) && (pace || temporaryPacing))
+                    {
+                        importIntegrationFrame = Time.frameCount;
+                        pace = true;
+                    }
+                    if (pace && unpacedImports.Count != 0)
+                        pendingModelFrame = Time.frameCount;
                 }
                 if (!pace && temporaryPacing)
                 {
@@ -750,6 +763,8 @@ namespace Aaris.MapReview
         // One shared native import slot across optional model prewarmers.
         // Completed requests release the slot even when a coroutine stops.
         private static ResourceRequest optionalLoadInFlight;
+        private static readonly System.Collections.Generic.List<AsyncOperation> unpacedImports =
+            new System.Collections.Generic.List<AsyncOperation>(4);
         // Cache only a refusal. A pending operation already excludes this
         // entire frame, even if it finishes between two Update callbacks.
         // Fresh requests and subsystem registration invalidate their stamp.
@@ -870,7 +885,7 @@ namespace Aaris.MapReview
             int frame = Time.frameCount;
             if (pendingSceneFrame == frame) return true;
             if (additiveSceneOperations.Count == 0) return additiveIntegrationFrame == frame;
-            if (RemoveCompletedScenes(additiveSceneOperations))
+            if (RemoveCompletedOperations(additiveSceneOperations))
             {
                 additiveIntegrationFrame = Time.frameCount;
                 MarkActivity(FrameActivity.SceneIntegration);
@@ -879,7 +894,7 @@ namespace Aaris.MapReview
             return pendingSceneFrame == frame || additiveIntegrationFrame == frame;
         }
 
-        private static bool RemoveCompletedScenes(System.Collections.Generic.List<AsyncOperation> operations)
+        private static bool RemoveCompletedOperations(System.Collections.Generic.List<AsyncOperation> operations)
         {
             int before = operations.Count;
             for (int i = before - 1; i >= 0; i--)
@@ -903,7 +918,7 @@ namespace Aaris.MapReview
                     importIntegrationFrame = frame;
                 }
             }
-            if (optionalLoadInFlight != null)
+            if (optionalLoadInFlight != null || pendingModelFrame == frame)
             {
                 ImportDeferredAttempts++;
                 return true;
@@ -1216,6 +1231,7 @@ namespace Aaris.MapReview
             EssentialJsonParseDeferredAttempts = 0;
             additiveSceneOperations.Clear();
             unpacedSceneOperations.Clear();
+            unpacedImports.Clear();
             additiveIntegrationFrame = -1;
             AdditiveSceneDeferredAttempts = 0;
             retiredAdditiveScenes = 0;
@@ -1669,6 +1685,7 @@ namespace Aaris.MapReview
                 optionalLoadInFlight = request;
                 pendingModelFrame = -1;
             }
+            else unpacedImports.Add(request);
 #endif
             return request;
         }
