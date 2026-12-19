@@ -363,6 +363,7 @@ namespace Aaris.MapReview.Editor
                 var hud = input.AddComponent<AarisOfflineTacticalHUD>();
                 AarisOfflineGlooWall gloo = grenade ? null : input.AddComponent<AarisOfflineGlooWall>();
                 Camera aimCamera = null;
+                Vector3 unobstructedAim = default;
                 if (!grenade)
                 {
                     var floor = new GameObject("Native support floor", typeof(BoxCollider));
@@ -380,6 +381,18 @@ namespace Aaris.MapReview.Editor
                         aimCamera = cameraNode.GetComponent<Camera>(); aimCamera.enabled = false;
                         var motor = input.GetComponent<AarisThirdPersonPlayer>();
                         SetField(motor, "followCamera", aimCamera); SetField(gloo, "motor", motor);
+                        Physics.SyncTransforms();
+                        // The ray meets the floor 5 m ahead, but this steep
+                        // camera pitch caps normal reach at about 2.39 m.
+                        // A stale head would shorten it to the 2.30 m minimum.
+                        Ray sight = new Ray(cameraNode.transform.position, cameraNode.transform.forward);
+                        Require(floor.GetComponent<BoxCollider>().Raycast(sight, out RaycastHit floorHit, 18f) &&
+                            Mathf.Abs(floorHit.point.z - Origin.z - 5f) < .03f, "RETICLE_FLOOR_CONTROL_WRONG");
+                        Call(gloo, "UpdatePlacement");
+                        unobstructedAim = gloo.PlacementPoint;
+                        Require(Mathf.Abs(unobstructedAim.z - Origin.z - 2.39f) < .01f,
+                            "RETICLE_SHOULDER_REACH_CONTROL_WRONG");
+                        SetField(gloo, "previewPoseCached", false);
                     }
                 }
 
@@ -469,7 +482,7 @@ namespace Aaris.MapReview.Editor
                     bool valid = (bool)gloo.GetType().GetField("placementValid", Methods).GetValue(gloo);
                     Vector3 point = (Vector3)gloo.GetType().GetField("proposedPoint", Methods).GetValue(gloo);
                     Require(valid == stale, "GLOO_RETICLE_VALIDITY_WRONG_AUTHORITY");
-                    if (stale) Require(Mathf.Abs(point.z - Origin.z - 5f) < .03f,
+                    if (stale) Require((point - unobstructedAim).sqrMagnitude < .002f * .002f,
                         "OLD_NATIVE_HEAD_BIASED_RETICLE_PLACEMENT_DISTANCE");
                 }
                 else

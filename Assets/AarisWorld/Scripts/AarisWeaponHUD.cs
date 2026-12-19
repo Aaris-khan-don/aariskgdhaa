@@ -197,12 +197,12 @@ namespace Aaris.MapReview
             hitMarker.sizeDelta = new Vector2(26f, 26f);
             for (int i = 0; i < 2; i++)
             {
-                var stroke = new GameObject("Hit stroke", typeof(RectTransform), typeof(Image));
+                var stroke = new GameObject("Hit stroke", typeof(RectTransform), typeof(AarisHitStroke));
                 stroke.transform.SetParent(hitMarker, false);
                 var rect = stroke.GetComponent<RectTransform>();
                 rect.anchorMin = rect.anchorMax = new Vector2(.5f, .5f);
                 rect.anchoredPosition = Vector2.zero;
-                rect.sizeDelta = new Vector2(19f, 3f);
+                rect.sizeDelta = new Vector2(32f, 3f);
                 rect.localRotation = Quaternion.Euler(0f, 0f, i == 0 ? 45f : -45f);
                 var graphic = stroke.GetComponent<Image>();
                 graphic.color = NormalHitTint;
@@ -395,6 +395,35 @@ namespace Aaris.MapReview
             if (hitMarker != null) hitMarker.gameObject.SetActive(false);
             hitMarkerUntil = criticalHitMarkerUntil = 0f;
             if (instance == this) instance = null;
+        }
+    }
+
+    // Two diagonals with an open centre. Both use the same white UI texture
+    // and a one-pixel dark keyline so a hit stays legible over sky or foliage.
+    internal sealed class AarisHitStroke : Image
+    {
+        protected override void OnPopulateMesh(VertexHelper vertices)
+        {
+            vertices.Clear();
+            float radius = rectTransform.rect.width * .5f;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float left = side < 0 ? -radius : 7f;
+                float right = side < 0 ? -7f : radius;
+                Strip(vertices, left - 1f, right + 1f, 2.25f, new Color32(11, 16, 21, 226));
+                Strip(vertices, left, right, 1.25f, color);
+            }
+        }
+
+        private static void Strip(VertexHelper mesh, float left, float right, float half, Color32 tint)
+        {
+            int v = mesh.currentVertCount;
+            mesh.AddVert(new Vector3(left, -half), tint, Vector2.zero);
+            mesh.AddVert(new Vector3(left, half), tint, Vector2.zero);
+            mesh.AddVert(new Vector3(right, half), tint, Vector2.zero);
+            mesh.AddVert(new Vector3(right, -half), tint, Vector2.zero);
+            mesh.AddTriangle(v, v + 1, v + 2);
+            mesh.AddTriangle(v, v + 2, v + 3);
         }
     }
 }

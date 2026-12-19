@@ -666,8 +666,7 @@ namespace Aaris.MapReview
                     {
                         if (t.phase == TouchPhase.Moved)
                         {
-                            lastLookPosition = t.position;
-                            ApplyLookDrag(t.deltaPosition);
+                            ApplyLookDrag(AarisThirdPersonPlayer.MoveLook(t, ref lastLookPosition));
                         }
                     }
                     else if (lookFinger < 0 && t.phase == TouchPhase.Began &&

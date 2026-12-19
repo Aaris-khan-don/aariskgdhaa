@@ -497,6 +497,7 @@ namespace Aaris.MapReview
         }
 
         private Quaternion lastRivalWakeRotation;
+        private Vector3 lastRivalWakeEye;
         private Matrix4x4 lastRivalWakeProjection;
         private float lastRivalWakeTime;
         private AarisOfflineHealth playerHealth;
@@ -1229,9 +1230,18 @@ namespace Aaris.MapReview
         // off screen. Use the projection already fetched for this frame.
         internal static float WakeRotationDot(float verticalScale)
         {
-            if (verticalScale >= 6f) return .9998477f; // two degrees
-            if (verticalScale >= 3f) return .9993908f; // four degrees
+            if (verticalScale >= 9f) return .9999756f; // 0.8 degrees on a 6x
+            if (verticalScale >= 6f) return .9999356f; // 1.3 degrees on a 4x
+            if (verticalScale >= 3f) return .9996573f; // three degrees
             return .997564f;
+        }
+
+        internal static bool ScopedEyeMoved(float verticalScale, Vector3 eye, Vector3 previous)
+        {
+            // A sidestep or shoulder retraction can expose a target without
+            // changing either orientation or lens. Stay inside the existing
+            // 1.2 m frustum padding while ignoring breathing and tiny jitter.
+            return verticalScale >= 3f && (eye - previous).sqrMagnitude >= 1f;
         }
 
         // Coalesce small lens changes for 50 ms after a scan. A turn, a camera
@@ -1253,16 +1263,20 @@ namespace Aaris.MapReview
             if (activeRivals == 0) return;
             Camera camera = RivalCameraForFrame();
             bool hasCamera = !ReferenceEquals(camera, null);
-            Quaternion rotation = hasCamera ? camera.transform.rotation : Quaternion.identity;
+            Quaternion rotation = Quaternion.identity;
+            Vector3 eye = default;
+            if (hasCamera) camera.transform.GetPositionAndRotation(out eye, out rotation);
             Matrix4x4 projection = hasCamera ? camera.projectionMatrix : default;
             bool sameView = ReferenceEquals(camera, lastRivalWakeCamera) &&
                 (!hasCamera || (SameWakeProjection(projection, lastRivalWakeProjection, now - lastRivalWakeTime) &&
+                 !ScopedEyeMoved(projection.m11, eye, lastRivalWakeEye) &&
                  Mathf.Abs(Quaternion.Dot(rotation, lastRivalWakeRotation)) >= WakeRotationDot(projection.m11)));
             if (sameView) return;
 
             // Compare with the last scan so small lens changes and pans accumulate.
             lastRivalWakeTime = now;
             lastRivalWakeCamera = camera;
+            lastRivalWakeEye = eye;
             lastRivalWakeRotation = rotation;
             lastRivalWakeProjection = projection;
             if (hasCamera)

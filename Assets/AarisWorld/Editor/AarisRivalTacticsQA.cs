@@ -374,6 +374,9 @@ namespace Aaris.MapReview.Editor
                 Color32[] fogBody = CapturePng(baselineCamera, "rival-distant-world-fog.png");
                 Check(ChangedPixels(fogControl, fogBody) > 100,
                     "Production far mesh remains genuinely rendered with world fog");
+                RenderSettings.fog = false;
+                ground.SetActive(false);
+                VerifyOpticalRange(baselineCamera, distant, groundMaterial);
                 Report.AppendLine("INFO Controlled isolated scene; real imported soldier and production shared LOD/contact APIs. No asset saved.");
                 Report.AppendLine("RESULT=PASS checks=" + checks);
             }
@@ -442,6 +445,55 @@ namespace Aaris.MapReview.Editor
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color(.49f,.59f,.68f);
             return camera;
+        }
+
+        private static void VerifyOpticalRange(Camera camera, GameObject target, Material coverMaterial)
+        {
+            var blocker = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            blocker.transform.position = new Vector3(0f, 1f, 3f);
+            blocker.transform.localScale = new Vector3(5f, 4f, .5f);
+            blocker.GetComponent<MeshRenderer>().sharedMaterial = coverMaterial;
+            camera.farClipPlane = 600f;
+            camera.backgroundColor = new Color(.32f, .43f, .26f);
+            try
+            {
+                for (int tier = 2; tier <= 6; tier += 2)
+                {
+                    float range = tier == 2 ? 240f : tier == 4 ? 360f : 480f;
+                    string stem = "rival-" + tier + "x-" + range.ToString("F0");
+                    camera.fieldOfView = 2f * Mathf.Rad2Deg *
+                        Mathf.Atan(Mathf.Tan(30f * Mathf.Deg2Rad) / tier);
+                    camera.transform.SetPositionAndRotation(new Vector3(0f, .9f, range),
+                        Quaternion.Euler(0f, 180f, 0f));
+                    blocker.SetActive(false);
+                    target.SetActive(false);
+                    Color32[] empty = CapturePng(camera, stem + "-empty.png", false);
+                    target.SetActive(true);
+                    Color32[] visible = CapturePng(camera, stem + "-visible.png", false);
+                    int covered = ChangedPixels(empty, visible);
+                    int difference = 0, peak = 0;
+                    for (int i = 0; i < visible.Length; i++)
+                    {
+                        int contrast = Math.Abs(empty[i].r - visible[i].r) + Math.Abs(empty[i].g - visible[i].g) +
+                            Math.Abs(empty[i].b - visible[i].b);
+                        if (contrast < 8) continue;
+                        difference += contrast;
+                        peak = Math.Max(peak, contrast);
+                    }
+                    Check(covered >= 4 && peak >= 30, stem + " pixels=" + covered +
+                        " mean-rgb-delta=" + difference / Math.Max(1, covered) + " peak=" + peak);
+                    blocker.SetActive(true);
+                    Color32[] hidden = CapturePng(camera, stem + "-behind-cover.png", false);
+                    target.SetActive(false);
+                    Color32[] solid = CapturePng(camera, stem + "-solid.png", false);
+                    Check(ChangedPixels(hidden, solid) == 0, stem + " actual pixels fully occluded by solid cover");
+                }
+            }
+            finally
+            {
+                target.SetActive(true);
+                Object.DestroyImmediate(blocker);
+            }
         }
 
         private static int ChangedPixels(Color32[] first, Color32[] second)

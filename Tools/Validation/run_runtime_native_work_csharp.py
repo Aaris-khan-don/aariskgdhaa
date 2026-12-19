@@ -53,6 +53,7 @@ def fixture_source():
     heap = 'internal struct CoverOption {' + braced(buffers, 'internal struct CoverOption') + '}'
     hunt = [focus, styles, heap]
     for signature in ('internal static float WakeRotationDot(float verticalScale)',
+                      'internal static bool ScopedEyeMoved(float verticalScale, Vector3 eye, Vector3 previous)',
                       'internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled, float elapsed)',
                       'public bool TryGetBounty(out Vector3 position, out int number)',
                       'internal bool TryGetEngagedRival(int slot, out Vector3 position)',
@@ -86,6 +87,7 @@ def fixture_source():
     for signature in (
         'internal static Vector2 FloatingStick(Vector2 point, ref Vector2 origin)',
         'internal static Vector2 StickIntent(Vector2 raw)',
+        'internal static Vector2 MoveLook(Touch sample, ref Vector2 previous)',
         'internal static bool TryFinishLook(Touch sample, Vector2 previous, out Vector2 delta)',
         'internal static float UpwardOrbitDistance(float distance, float forwardY)',
         'private Vector3 IntegratePlanarStep(Vector3 desiredVelocity, bool airborneIntent, float dt)',

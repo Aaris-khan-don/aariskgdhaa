@@ -48,6 +48,120 @@ namespace Aaris.MapReview.Editor
         public static void RunDesktop() => Verify(true, false);
         public static void RunAndroid() => Verify(false, true);
 
+        // Isolated native colour and movement controls. Never changes the
+        // saved terrain, source materials or assets. All readbacks are QA-only.
+        public static void CaptureCanopy()
+        {
+            if (!Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("BATCH_IDLE_EDITOR_REQUIRED");
+            string folder = Path.Combine(Path.GetTempPath(), "aaris-canopy-qa");
+            Directory.CreateDirectory(folder);
+            var report = new StringBuilder();
+            int status = 1;
+            Vector4 clock = Shader.GetGlobalVector("_AarisLandscapeWindClock");
+            Vector4 direction = Shader.GetGlobalVector("_WindDir");
+            try
+            {
+                if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                    throw new InvalidOperationException("GRAPHICS_REQUIRED");
+                UnityEditor.SceneManagement.EditorSceneManager.NewScene(
+                    UnityEditor.SceneManagement.NewSceneSetup.EmptyScene);
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+                RenderSettings.ambientLight = new Color(.48f, .52f, .56f);
+                RenderSettings.fog = false;
+                var sun = new GameObject("Controlled daylight").AddComponent<Light>();
+                sun.type = LightType.Directional;
+                sun.intensity = 1.5f;
+                sun.color = new Color(1f, .965f, .88f);
+                sun.transform.rotation = Quaternion.Euler(42f, 27f, 0f);
+                RenderSettings.sun = sun;
+                var camera = new GameObject("Canopy camera").AddComponent<Camera>();
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = new Color(.45f, .69f, .96f);
+                camera.allowHDR = camera.allowMSAA = false;
+                camera.fieldOfView = 58f;
+                camera.aspect = 1f;
+                Shader.SetGlobalVector("_WindDir", new Vector4(.8f, 0f, .6f, 0f));
+                foreach (string path in new[] { "Conifer/Conifer", "Cypress/Cypress_Forest_Desktop",
+                    "Pines/Pine_A/Pine_A", "Pines/Pine_B/Pine_B", "Pines/Pine_C/Pine_C", "Pines/Pine_D/Pine_D" })
+                {
+                    var tree = UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                        "Assets/TerrainDemoScene_URP/Prefabs/Trees/" + path + ".prefab"));
+                    tree.transform.position = Vector3.zero;
+                    var group = tree.GetComponentInChildren<LODGroup>();
+                    LOD[] levels = group.GetLODs();
+                    Bounds bounds = levels[0].renderers[0].bounds;
+                    foreach (Renderer renderer in levels[0].renderers) bounds.Encapsulate(renderer.bounds);
+                    camera.transform.SetPositionAndRotation(bounds.center - Vector3.forward *
+                        Mathf.Max(bounds.size.x, bounds.size.y) * 1.08f, Quaternion.identity);
+                    string id = Path.GetFileName(path);
+                    foreach (int level in new[] { 0, 2, levels.Length - 1 })
+                    {
+                        group.ForceLOD(level);
+                        Shader.SetGlobalVector("_AarisLandscapeWindClock", new Vector4(.07f, .08f, 1f, 1f));
+                        string key = id + "-lod" + level;
+                        Color32[] first = ReadCanopy(camera, Path.Combine(folder, key + ".png"));
+                        int count = 0, red = 0, green = 0, blue = 0, magenta = 0, motion = 0;
+                        Color32 background = first[0];
+                        foreach (Color32 c in first)
+                        {
+                            if (c.r > 220 && c.b > 220 && c.g < 60) magenta++;
+                            if (Math.Abs(c.b - background.b) < 12 || c.b > c.g) continue;
+                            count++; red += c.r; green += c.g; blue += c.b;
+                        }
+                        if (level == 0)
+                        {
+                            Shader.SetGlobalVector("_AarisLandscapeWindClock", new Vector4(.46f, .63f, 1f, 1f));
+                            Color32[] second = ReadCanopy(camera, Path.Combine(folder, key + "-gust.png"));
+                            for (int i = 0; i < first.Length; i++)
+                                if (Math.Abs(first[i].g - second[i].g) > 12) motion++;
+                        }
+                        report.AppendLine(key + " foreground=" + count + " rgb=" +
+                            red / Math.Max(1, count) + "/" + green / Math.Max(1, count) + "/" +
+                            blue / Math.Max(1, count) + " magenta=" + magenta + " near-motion=" + motion);
+                        if (count < 100 || magenta > 8 || (level == 0 && motion < 10))
+                            throw new InvalidOperationException("CANOPY_RENDER_FAILED_" + key);
+                    }
+                    UnityEngine.Object.DestroyImmediate(tree);
+                }
+                status = 0;
+            }
+            catch (Exception ex) { report.AppendLine("FAIL " + ex); }
+            finally
+            {
+                Shader.SetGlobalVector("_AarisLandscapeWindClock", clock);
+                Shader.SetGlobalVector("_WindDir", direction);
+                report.AppendLine(status == 0 ? "RESULT=PASS" : "RESULT=FAIL");
+                File.WriteAllText(Path.Combine(folder, "report.txt"), report.ToString());
+                EditorApplication.Exit(status);
+            }
+        }
+
+        private static Color32[] ReadCanopy(Camera camera, string path)
+        {
+            const int side = 384;
+            var target = RenderTexture.GetTemporary(side, side, 24, RenderTextureFormat.ARGB32);
+            var image = new Texture2D(side, side, TextureFormat.RGB24, false);
+            var previous = RenderTexture.active;
+            try
+            {
+                camera.targetTexture = target;
+                camera.Render();
+                RenderTexture.active = target;
+                image.ReadPixels(new Rect(0f, 0f, side, side), 0, 0, false);
+                image.Apply(false);
+                File.WriteAllBytes(path, image.EncodeToPNG());
+                return image.GetPixels32();
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                RenderTexture.active = previous;
+                UnityEngine.Object.DestroyImmediate(image);
+                RenderTexture.ReleaseTemporary(target);
+            }
+        }
+
         private static void Verify(bool desktop, bool android)
         {
             var report = new StringBuilder("UNITY=" + Application.unityVersion + "\n");

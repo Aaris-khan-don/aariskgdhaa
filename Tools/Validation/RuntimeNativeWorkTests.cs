@@ -625,6 +625,15 @@ internal static class RuntimeNativeWorkTests
         {
             Vector2 step = full * (1f/count);
             Vector2 moved = step * (count - 1);
+            Vector2 previous = start, consumed = Vector2.zero;
+            for (int i = 1; i <= count; i++)
+            {
+                var move = new Touch { position = start + step * i, deltaPosition = Vector2.zero, phase = TouchPhase.Moved };
+                consumed += PlayerStepFixture.MoveLook(move, ref previous);
+                move.deltaPosition = step;
+                Check(PlayerStepFixture.MoveLook(move, ref previous).sqrMagnitude == 0f, "Duplicate moved packet doubled aim");
+            }
+            Check((consumed - full).sqrMagnitude < .00001f, "Coalesced move lost absolute travel");
             var sample = new Touch { position = start + full, deltaPosition = step, phase = TouchPhase.Ended };
             Check(PlayerStepFixture.TryFinishLook(sample, start + moved, out Vector2 tail) &&
                 (moved + tail - full).sqrMagnitude < .00001f, "Release dropped the final camera step");
@@ -814,6 +823,11 @@ internal static class RuntimeNativeWorkTests
         Check(HuntFixture.WakeRotationDot(1.73f) < Math.Cos(3*Math.PI/180), "Wide view over-sensitive");
         Check(HuntFixture.WakeRotationDot(3.46f) > Math.Cos(3*Math.PI/180), "2x missed six-degree pan");
         Check(HuntFixture.WakeRotationDot(10.39f) > Math.Cos(1.5*Math.PI/180), "6x missed three-degree pan");
+        Check(HuntFixture.WakeRotationDot(10.39f) > Math.Cos(.5*Math.PI/180), "6x missed one-degree pan");
+        Check(HuntFixture.WakeRotationDot(10.39f) < Math.Cos(.1*Math.PI/180), "Breathing woke ranged targets");
+        Check(HuntFixture.ScopedEyeMoved(6.9f, new Vector3(1.05f,0,0), default(Vector3)), "Missed 4x sidestep");
+        Check(!HuntFixture.ScopedEyeMoved(10.39f, new Vector3(.15f,0,0), default(Vector3)), "Tiny eye jitter woke all bots");
+        Check(!HuntFixture.ScopedEyeMoved(1.73f, new Vector3(1.1f,0,0), default(Vector3)), "Changed unscoped cadence");
         foreach (int hz in new[] { 30, 60, 120 })
         {
             int scans=0, baseline=0;

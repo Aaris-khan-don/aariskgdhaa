@@ -27,6 +27,7 @@ namespace Aaris.MapReview.Editor
         private static int warnings;
         private delegate void Spring(ref float value, ref float velocity, float recovery, float dt);
         private delegate float Fov(float baseline, AarisWeaponSpec spec);
+        private delegate float Lens(float current, float target, bool aiming, float dt, ref float velocity);
         private delegate float Gap(float baseline, float stance, float speed, float ceiling, bool air, float bloom);
         private delegate bool Deal(Collider collider, float amount, GameObject attacker, Vector3? point, float multiplier);
         private delegate float NumberScale(float age, bool headshot);
@@ -102,6 +103,7 @@ namespace Aaris.MapReview.Editor
             // production methods without reflection boxing in their hot loop.
             var spring = (Spring)Delegate.CreateDelegate(typeof(Spring), math.GetMethod("StepSpring", Static));
             var fov = (Fov)Delegate.CreateDelegate(typeof(Fov), math.GetMethod("AimFov", Static));
+            var lens = (Lens)Delegate.CreateDelegate(typeof(Lens), math.GetMethod("AdvanceLens", Static));
             var gap = (Gap)Delegate.CreateDelegate(typeof(Gap), math.GetMethod("HipGap", Static));
             MethodInfo resolve = math.GetMethod("Resolve", Static);
             MethodInfo kick = math.GetMethod("RecoilKick", Static);
@@ -178,6 +180,40 @@ namespace Aaris.MapReview.Editor
                         (power < 2 ? Mathf.Approximately(actual, Mathf.Min(47f, baseline)) :
                             Mathf.Abs(magnification - power) < .0001f),
                         "Optical geometry baseline=" + baseline + " tier=" + power);
+                }
+            }
+            foreach (int power in new[] { 2, 4, 6 })
+            {
+                float target = fov(60f, new AarisWeaponSpec { scopePower = power });
+                float reference = 0f;
+                foreach (int hz in new[] { 10, 20, 30, 60, 90, 120 })
+                {
+                    float view = 60f, velocity = 0f;
+                    bool monotone = true;
+                    for (int step = 1; step <= hz; step++)
+                    {
+                        float next = lens(view, target, true, 1f / hz, ref velocity);
+                        monotone &= Finite(next) && next <= view + .0001f && next >= target - .0001f;
+                        view = next;
+                        if (step == hz / 10)
+                        {
+                            if (hz == 10) reference = view;
+                            float pausedVelocity = velocity;
+                            monotone &= Mathf.Abs(view - reference) < .002f &&
+                                lens(view, target, true, 0f, ref velocity) == view && pausedVelocity == velocity;
+                            float reversal = lens(view, 60f, false, 1f / hz, ref pausedVelocity);
+                            monotone &= reversal > view && reversal <= 60f;
+                        }
+                    }
+                    monotone &= Mathf.Abs(view - target) < .0001f;
+                    for (int step = 1; step <= hz; step++)
+                    {
+                        float next = lens(view, 60f, false, 1f / hz, ref velocity);
+                        monotone &= Finite(next) && next >= view - .0001f && next <= 60.0001f;
+                        view = next;
+                    }
+                    Check(monotone && Mathf.Abs(view - 60f) < .0001f,
+                        "Monotone calibrated zoom, pause and reversal " + power + "x at " + hz + " Hz");
                 }
             }
             float standing = gap(21f, 1f, 0f, 4.2f, false, 0f);
@@ -329,12 +365,35 @@ namespace Aaris.MapReview.Editor
             var strokes = (Image[])Read(hud, "crosshair");
             var ring = (Image)Read(hud, "opticalRing");
             var label = (Text)Read(hud, "scopeText");
+            bool detailed = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR")) &&
+                Environment.GetEnvironmentVariable("AARIS_COMPACT_HUD_QA") != "1";
             Check(inventory.Aiming && Mathf.Abs(magnification - 6f) < .0001f &&
-                label.text == "6X ADS" && ring.gameObject.activeSelf && !readySight.gameObject.activeSelf &&
+                label.text == (detailed ? "6X ADS" : "") && label.gameObject.activeSelf == detailed &&
+                ring.gameObject.activeSelf && !readySight.gameObject.activeSelf &&
                 strokes[0].rectTransform.sizeDelta.y <= 1.5f &&
                 (camera.cullingMask & (1 << 8)) == 0 &&
                 Camera.allCamerasCount == cameras && camera.targetTexture == null,
                 "Six-power ADS uses the sole camera, thin reticle and clear local-player layer");
+            var contactDot = (Image)Read(hud, "lockDot");
+            Check(contactDot.rectTransform.localScale.x * contactDot.rectTransform.rect.width <= 2f &&
+                strokes[0].rectTransform.anchoredPosition.magnitude >= 7f,
+                "Long-range contact dot and crosshair leave the target readable");
+            float hipFov = camera.fieldOfView;
+            camera.fieldOfView = targetFov;
+            float initialYaw = (float)Read(motor, "yaw"), initialPitch = (float)Read(motor, "pitch");
+            Vector2 pixels = new Vector2(.2f, -.15f) * Mathf.Max(Screen.height, 360);
+            Vector2 expectedTurn = AarisThirdPersonPlayer.SwipeDegrees(pixels, Screen.height) / 6f;
+            Call(motor, "Look", pixels);
+            Check(Mathf.Abs((float)Read(motor, "pendingOrbitYaw") - expectedTurn.x) < .001f &&
+                Mathf.Abs((float)Read(motor, "pendingOrbitPitch") + expectedTurn.y) < .001f,
+                "Six-power horizontal and vertical drag scale together and carry the camera arm");
+            Call(motor, "PlaceCamera", false);
+            Check((float)Read(motor, "pendingOrbitYaw") == 0f && (float)Read(motor, "pendingOrbitPitch") == 0f,
+                "Late camera pose consumes the complete swipe once");
+            Set(motor, "yaw", initialYaw);
+            Set(motor, "pitch", initialPitch);
+            camera.fieldOfView = hipFov;
+            Call(motor, "PlaceCamera", true);
             inventory.ToggleAim();
             Check(camera.cullingMask == originalMask && !inventory.Aiming &&
                 (float)Read(motor, "sniperBreathBlend") == 0f,
@@ -392,6 +451,21 @@ namespace Aaris.MapReview.Editor
             button.OnCancel(pointer);
             button.OnPointerUp(pointer);
             Check(!wall.Aiming && wall.Count == count, "Cancel followed by release spends nothing");
+            // uGUI Up runs before the motor places its camera. Releasing
+            // during a drag must not deploy against the previous frame.
+            Call(motor, "PlaceCamera", true);
+            Set(motor, "fireDragFrame", -1);
+            button.OnPointerDown(pointer);
+            pointer.position += pointer.delta;
+            button.OnDrag(pointer);
+            button.OnPointerUp(pointer);
+            Check(wall.Aiming && (bool)Read(wall, "releaseAfterLook") && wall.Count == count,
+                "Dragging release reserves the current frame's final camera pose");
+            wall.CancelAim();
+            Call(wall, "LateUpdate");
+            Check(wall.Count == count && !(bool)Read(wall, "releaseAfterLook"),
+                "Cancellation safely drops an in-flight placement");
+            Call(motor, "PlaceCamera", true);
             for (int pitch = -24; pitch <= 60; pitch++)
             {
                 view.rotation = Quaternion.Euler(pitch, 180f, 0f);
@@ -426,6 +500,34 @@ namespace Aaris.MapReview.Editor
                 cover.GetComponent<BoxCollider>().size.y >= 2.29f,
                 "Cover is visible and solid at the preview location on its first frame");
             cover.transform.SetParent(root.transform, true);
+            cover.gameObject.SetActive(false);
+
+            // A separate throw, with a real swipe and the production order
+            // pointer up -> motor LateUpdate -> cover LateUpdate.
+            wall.AddWalls(1);
+            Set(wall, "nextDeployment", -1f);
+            Set(motor, "fireDragFrame", -1);
+            Set(motor, "yaw", 245f);
+            Set(motor, "pitch", 12f);
+            Call(motor, "PlaceCamera", true);
+            Physics.SyncTransforms();
+            button.OnPointerDown(pointer);
+            Vector3 beforeDrag = wall.PlacementPoint;
+            pointer.delta = Vector2.right * (.42f * Mathf.Max(360, Screen.height));
+            pointer.position += pointer.delta;
+            button.OnDrag(pointer);
+            button.OnPointerUp(pointer);
+            int frame = Time.frameCount;
+            Call(motor, "LateUpdate");
+            Call(wall, "LateUpdate");
+            var turnedCover = Object.FindFirstObjectByType<AarisGlooWallHealth>();
+            Vector3 right = Vector3.Cross(Vector3.up, view.forward).normalized;
+            float shoulder = Mathf.Clamp(Vector3.Dot(view.position - motor.transform.position, right), -.8f, .8f);
+            Check(turnedCover != null && Time.frameCount == frame && !wall.Aiming && wall.Count == count - 1 &&
+                (turnedCover.transform.position - beforeDrag).sqrMagnitude > .09f &&
+                Mathf.Abs(Vector3.Dot(turnedCover.transform.position - motor.transform.position, right) - shoulder) < .01f,
+                "Swipe release deploys once on the final camera ray before the same frame renders");
+            turnedCover.transform.SetParent(root.transform, true);
         }
 
         private static void VerifyConfirmedDamageNumbers(AarisCombatFeedbackHUD hud,

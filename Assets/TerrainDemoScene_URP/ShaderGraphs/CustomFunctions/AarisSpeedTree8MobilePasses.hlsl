@@ -239,7 +239,7 @@ void AarisBendLeafSpray(inout SpeedTreeVertexInput input, inout float3 positionO
     // Keep the branch response on both 3D wind tiers. Smaller trees can
     // already be on Fastest when the player is only 20 m away.
     const float endSpraySq = 44.0 * 44.0;
-    UNITY_BRANCH if (distanceSq >= endSpraySq)
+    UNITY_BRANCH if (distanceSq >= endSpraySq || input.texcoord3.x <= 0.0 || gust <= 0.0)
         return;
 
     float3 anchorOS = float3(input.texcoord1.zw, input.texcoord2.w);
@@ -268,9 +268,11 @@ void AarisBendLeafSpray(inout SpeedTreeVertexInput input, inout float3 positionO
     float3 rotation = float3(windOS.z, 0.0, -windOS.x) * angle;
     rotation += windOS * twist;
 
-    // Small-angle hinge rotation: pin the anchor, and move the lighting
-    // basis with the leaf. The bounded bend plus tiny torsion limits stretch.
-    positionOS += cross(rotation, positionOS - anchorOS);
+    // The linear tangent alone lengthened a tip by 1.6% on a strong
+    // gust. Retain the second rotation term on close sprays. No sin/cos,
+    // texture read or per-tree state; the anchor stays exactly fixed.
+    float3 tilt = cross(rotation, positionOS - anchorOS);
+    positionOS += tilt + 0.5 * cross(rotation, tilt);
     input.normal += cross(rotation, input.normal);
     #if defined(EFFECT_BUMP)
         input.tangent.xyz += cross(rotation, input.tangent.xyz);
@@ -845,7 +847,8 @@ half3 AarisLeafSun(half3 normalWS, half3 viewDirectionWS, Light light, half occl
         }
     #endif
     half visibility = saturate(light.distanceAttenuation) * light.shadowAttenuation;
-    half3 warmSunTint = half3(1.015h, 1.0h, 0.93h);
+    // The directional light and the atlas already carry the warm component.
+    half3 warmSunTint = half3(.925h, 1.02h, .985h);
     // Reuse authored canopy AO as thickness: dark inner clusters transmit
     // less than exposed tips. Keep the same exposed-leaf peak and a bounded
     // floor so coarse LODs cannot collapse to black silhouettes.
@@ -1001,11 +1004,21 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
 
     #if defined(EFFECT_SUBSURFACE)
         half leafDetail = input.interpolated.color.b - 0.5h;
-        // These atlases are yellow-olive under the warm daylight sky.
-        // Keep the same green palette on the close mesh and its distant LODs.
-        albedo *= half3(0.565h + leafDetail * 0.173h,
-                        1.115h + leafDetail * 0.095h,
-                        1.32h - leafDetail * 0.105h);
+        // Olive atlases, especially pine needles, have almost no blue.
+        // Retain local light/dark detail and add a little of the green
+        // reflectance to blue so sunlit needles do not turn chartreuse.
+        half3 canopy = albedo * half3(.422h + leafDetail * 0.173h,
+                                      1.365h + leafDetail * .120h,
+                                      1.27h - leafDetail * .105h);
+        canopy.b += .084h * canopy.g;
+        #if defined(EFFECT_BILLBOARD)
+            // Only the atlas contains both crown and trunk. Leave brown
+            // stem texels alone using the colour we already fetched.
+            half foliage = saturate(.90h + 12.0h * (albedo.g - .94h * albedo.r));
+            albedo = lerp(albedo, canopy, foliage);
+        #else
+            albedo = canopy;
+        #endif
     #endif
 
     #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)

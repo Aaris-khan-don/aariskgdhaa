@@ -71,7 +71,9 @@ namespace Aaris.MapReview
         internal int LookFingerId => lookFinger;
         internal AarisOfflineDrop Flight { get; set; }
         private Vector2 moveInput, lastLookPosition;
-        private float pendingOrbitYaw;
+        private float pendingOrbitYaw, pendingOrbitPitch;
+        internal bool HasPendingLook => pendingOrbitYaw != 0f || pendingOrbitPitch != 0f ||
+            (fireDragFrame == Time.frameCount && pendingFireDrag.sqrMagnitude > 0f);
         private int fireDragFrame = -1;
         private Vector2 pendingFireDrag;
         private bool backingUp;
@@ -113,7 +115,7 @@ namespace Aaris.MapReview
         private int originalPlayerVisualMask;
         private bool playerVisualsHiddenForCamera;
         private float weaponAimFov = -1f;
-        private float weaponCameraBlend;
+        private float weaponCameraBlend, lensVelocity;
         // At 30 cm the raised hand covers a centred rival around 25 m.
         // Leave the reticle clear while retaining the same wall sweep.
         private const float HipShoulderOffset = 0.55f;
@@ -217,6 +219,7 @@ namespace Aaris.MapReview
         public float LastLandingImpactSpeed => lastLandingImpactSpeed;
         public float LastJumpStartedTime => lastJumpStarted;
         public Camera AimCamera => followCamera;
+        internal float AimPresentation => weaponCameraBlend;
         internal AarisNearbyColliders CombatCover => nearbyColliders;
         internal float AimLookScale
         {
@@ -434,7 +437,7 @@ namespace Aaris.MapReview
         private void OnApplicationPause(bool paused) { if (paused) ClearInput(); }
         private void ClearInput()
         {
-            pendingOrbitYaw = 0f;
+            pendingOrbitYaw = pendingOrbitPitch = lensVelocity = 0f;
             pendingFireDrag = Vector2.zero;
             fireDragFrame = -1;
             backingUp = false;
@@ -531,6 +534,17 @@ namespace Aaris.MapReview
             return raw * ((radius - dead) * inner / ((inner - dead) * radius));
         }
 
+        // Android can coalesce moves or repeat the last native delta. The
+        // last position belongs to this finger only, so consume each pixel
+        // once even if the packet reports zero displacement.
+        internal static Vector2 MoveLook(Touch sample, ref Vector2 previous)
+        {
+            if (sample.phase != TouchPhase.Moved) return Vector2.zero;
+            Vector2 travel = sample.position - previous;
+            previous = sample.position;
+            return travel;
+        }
+
         // A short swipe may go straight from Began to Ended on a slow frame.
         // Only the previous owner may consume its final displacement. Some
         // devices repeat the last delta on lift at an unchanged position.
@@ -569,9 +583,12 @@ namespace Aaris.MapReview
             if (yawStep * yawStep + pitchStep * pitchStep > .01f)
                 aerialCameraHandoffUntil = -10f;
             yaw += yawStep;
+            if (Mathf.Abs(yaw) > 720f) yaw %= 360f;
             pendingOrbitYaw += yawStep;
+            float previousPitch = pitch;
             pitch = Mathf.Clamp(pitch - pitchStep,
                 minLookPitch, maxLookPitch);
+            pendingOrbitPitch += pitch - previousPitch;
         }
         // EventSystem runs before this motor. If a separate look thumb is
         // resting, use the fire drag after reconciling this frame's touches.
@@ -663,9 +680,12 @@ namespace Aaris.MapReview
                 }
                 else if (lookFinger == t.fingerId && t.phase == TouchPhase.Moved)
                 {
-                    lastLookPosition = t.position;
-                    Look(t.deltaPosition);
-                    freeLookMoved |= t.deltaPosition.sqrMagnitude > 0f;
+                    Vector2 travel = MoveLook(t, ref lastLookPosition);
+                    if (travel.sqrMagnitude > 0f)
+                    {
+                        Look(travel);
+                        freeLookMoved = true;
+                    }
                 }
             }
             if (touchCount == 0)
@@ -994,10 +1014,18 @@ namespace Aaris.MapReview
                 // sprint / ADS blend has visually converged. Snap its last
                 // tiny fraction so subsequent steady frames do no work.
                 if (Mathf.Abs(fovError) > 0.001f)
-                    followCamera.fieldOfView = Mathf.Abs(fovError) <= 0.1f
-                        ? targetFov
-                        : Mathf.Lerp(currentFov, targetFov,
-                            1f - Mathf.Exp(-(weaponAimFov > 0f ? 14f : 10f) * dt));
+                {
+                    // Keep the last step below a tenth of a percent of the
+                    // lens angle so a high-power scope has no final jump.
+                    if (Mathf.Abs(fovError) <= 0.1f && Mathf.Abs(fovError) <= targetFov * .001f)
+                    {
+                        lensVelocity = 0f;
+                        followCamera.fieldOfView = targetFov;
+                    }
+                    else followCamera.fieldOfView = AarisCombatFeel.AdvanceLens(
+                        currentFov, targetFov, weaponAimFov > 0f, dt, ref lensVelocity);
+                }
+                else lensVelocity = 0f;
             }
         }
 
@@ -1366,7 +1394,8 @@ namespace Aaris.MapReview
             Vector3 travel = cameraTravel;
             cameraTravel = Vector3.zero;
             float swipe = pendingOrbitYaw;
-            pendingOrbitYaw = 0f;
+            float verticalSwipe = pendingOrbitPitch;
+            pendingOrbitYaw = pendingOrbitPitch = 0f;
             if (followCamera == null) return;
             float recoilDt = Mathf.Clamp(Time.deltaTime, 0f, 0.15f);
             // SmoothDamp with zero delta can poison its velocity with NaN.
@@ -1474,15 +1503,17 @@ namespace Aaris.MapReview
             // sight reference remains at the intended shoulder throughout.
             if (KeepCameraCentered(pivot, wanted, Time.unscaledTime))
                 wanted -= shoulderAxis * shoulderOffset;
-            // Carry the arm and the spring through deliberate horizontal
-            // input. Damping across a half-turn would cut through the player.
+            // Carry both axes through the same frame. Otherwise vertical
+            // swipes leave the boom behind the sight and it drifts on lift.
             // Keep the original arm for the blocked-tree retreat below.
             Vector3 carried = followCamera.transform.position + travel;
             priorViewArm = carried - pivot;
             Vector3 orbitTravel = Vector3.zero;
-            if (!instant && !landingHandoff && swipe != 0f)
+            if (!instant && !landingHandoff && (swipe != 0f || verticalSwipe != 0f))
             {
                 Quaternion turn = Quaternion.Euler(0f, swipe, 0f);
+                if (verticalSwipe != 0f)
+                    turn = Quaternion.AngleAxis(verticalSwipe, shoulderAxis) * turn;
                 Vector3 rotatedArm = turn * priorViewArm;
                 orbitTravel = rotatedArm - priorViewArm;
                 carried = pivot + rotatedArm;

@@ -79,9 +79,10 @@ namespace Aaris.MapReview.Editor
                 Check(!((RectTransform)Read(awareness, name)).gameObject.activeInHierarchy,
                     "Compact play leaves the centre and the top of the screen clear", name);
             Check(Array.TrueForAll((RectTransform[])Read(awareness, "feedRows"), row => !row.gameObject.activeInHierarchy) &&
-                Array.TrueForAll((Component[])Read(awareness, "damageArcs"), arc => !arc.gameObject.activeInHierarchy) &&
+                Array.Exists((Component[])Read(awareness, "damageArcs"), arc => arc.gameObject.activeInHierarchy &&
+                    !((MaskableGraphic)arc).raycastTarget) &&
                 !((Component)Read(awareness, "environmentDamage")).gameObject.activeInHierarchy,
-                "Combat events leave the feed and the damage ring hidden");
+                "A directional hit shows a passive arc and keeps the feed and environmental ring hidden");
             var healthRing = (Image)Read(tactical, "healthRing");
             Check(healthRing.gameObject.activeInHierarchy && healthRing.fillAmount < 1f &&
                 healthRing.transform.IsChildOf((RectTransform)Read(tactical, "medkitButton")) && !healthRing.raycastTarget,
@@ -362,9 +363,21 @@ namespace Aaris.MapReview.Editor
                     foreach (var arrow in (AarisVehicleArrowButton[])Read(vehicle, "arrows"))
                         controls.Add((RectTransform)arrow.transform);
             }
+            var feedback = motor.GetComponent<AarisCombatFeedbackHUD>();
+            Require(feedback != null, "MOBILE_HP_HUD_MISSING");
+            var hpRoot = (RectTransform)Read(feedback, "healthSafeRoot");
+            var plate = hpRoot.Find("HP background").GetComponent<Image>();
+            var hpText = (Text)Read(feedback, "healthText");
+            Rect hp = ScreenBounds(plate.rectTransform);
+            Require(plate.isActiveAndEnabled && hpText.isActiveAndEnabled && !plate.raycastTarget &&
+                !hpText.raycastTarget && hpText.text.StartsWith("HP ", StringComparison.Ordinal) &&
+                hp.xMin >= 65f && hp.xMax <= Screen.width - 30f &&
+                hp.yMin >= 11f && hp.yMax <= Screen.height - 23f &&
+                hp.Contains(ScreenBounds(hpText.rectTransform).center), "HP_READOUT_CLIPPED_OR_HIDDEN_" + stage);
             for (int i = 0; i < controls.Count; i++)
             {
                 Rect a = ScreenBounds(controls[i]);
+                Require(!a.Overlaps(hp), "HP_OVERLAPS_" + controls[i].name + " " + a + " " + hp);
                 Require(a.xMin >= 65f && a.xMax <= Screen.width - 30f &&
                     a.yMin >= 11f && a.yMax <= Screen.height - 23f,
                     "CUTOUT_CLIPS_" + controls[i].name + " " + a);
@@ -372,7 +385,7 @@ namespace Aaris.MapReview.Editor
                 for (int j = 0; j < i; j++)
                     Require(!a.Overlaps(ScreenBounds(controls[j])), "HUD_OVERLAP_" + controls[i].name + "_" + controls[j].name);
             }
-            Check(true, "Rendered touch rectangles clear the safe area and one another", stage + " " + Screen.width + "x" + Screen.height);
+            Check(true, "Rendered controls clear the cutout, bottom HP readout and one another", stage + " " + Screen.width + "x" + Screen.height);
         }
 
         private static bool RunMobileVehicle()

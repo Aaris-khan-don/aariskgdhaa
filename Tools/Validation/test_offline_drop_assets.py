@@ -538,7 +538,9 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("if (lookFinger >= 0)", aerial_look)
         self.assertIn("if (!stillTouching) lookFinger = -1;", aerial_look)
         self.assertLess(aerial_look.index("if (!stillTouching)"),
-                        aerial_look.index("ApplyLookDrag(t.deltaPosition);"))
+                        aerial_look.index("ApplyLookDrag(AarisThirdPersonPlayer.MoveLook(t, ref lastLookPosition));"))
+        self.assertIn("Vector2 travel = MoveLook(t, ref lastLookPosition);", foot_input)
+        self.assertNotIn("Look(t.deltaPosition)", foot_input)
         self.assertIn("private void OnApplicationPause(bool paused)", drop)
         self.assertIn("private void OnApplicationFocus(bool focused)", drop)
         self.assertIn("if (!movePresent) { moveFinger = -1; moveInput = Vector2.zero; }",

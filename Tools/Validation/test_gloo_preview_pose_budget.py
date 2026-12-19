@@ -49,7 +49,11 @@ class GlooPreviewPoseBudget(unittest.TestCase):
         hud = (Path(__file__).resolve().parents[2] /
                "Assets/AarisWorld/Scripts/AarisBattleHUD.cs").read_text(encoding="utf-8")
         fire = hud.split("case Action.Fire:", 1)[1].split("case Action.Jump:", 1)[0]
-        self.assertLess(fire.index("wall.Aiming"), fire.index("wall.ReleaseAndDeploy();"))
+        self.assertLess(fire.index("wall.Aiming"), fire.index("wall.ReleaseFromTouch();"))
+        release = part("internal void ReleaseFromTouch()", "public void ReleaseAndDeploy()")
+        self.assertIn("releaseAfterLook = true;", release)
+        self.assertIn("else ReleaseAndDeploy();", release)
+        self.assertIn("if (releaseAfterLook) { ReleaseAndDeploy(); return; }", S)
         self.assertLess(fire.index("break;"), fire.index("actions.SetFireHeld(true);"))
 
     def test_pose_cache_is_short_and_uses_camera_and_player(self):
@@ -66,7 +70,7 @@ class GlooPreviewPoseBudget(unittest.TestCase):
         body = part("private void UpdatePlacement()", "private float FindOpenDistance(")
         for token in ("FindOpenDistance(player, ahead, desired)",
                       "TryFindSupport(proposedPoint, player.y, out float centerY)",
-                      "TryFindFootprintSupport(player.y, centerY, out float bottom, out float top)",
+                      "TryFindFootprintSupport(centerY, out float bottom, out float top)",
                       "for (int corner = 0; corner < 4; corner++)",
                       "center.z + ((corner & 2) == 0 ? -half.z : half.z)",
                       "if (top - bottom > MaximumSupportStep) return false;",
@@ -74,6 +78,9 @@ class GlooPreviewPoseBudget(unittest.TestCase):
                       "ghost.transform.SetPositionAndRotation(proposedPoint, proposedRotation);",
                       "ghostTintValid != placementValid", "forwardHits, out cameraHitResults"):
             self.assertIn(token,body)
+        self.assertIn("readonly Collider[] overlaps = new Collider[128]", S)
+        self.assertIn("Physics.OverlapBoxNonAlloc(center, halfSize, overlaps, proposedRotation,", S)
+        self.assertIn("nearby = Physics.OverlapBox(center, halfSize, proposedRotation,", S)
     def test_release_always_fresh_before_spending_wall(self):
         release=part("public void ReleaseAndDeploy()", "private int CompleteRayHits(")
         self.assertLess(release.index("previewPoseCached = false;"),release.index("UpdatePlacement();"))

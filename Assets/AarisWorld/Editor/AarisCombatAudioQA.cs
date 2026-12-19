@@ -96,6 +96,54 @@ namespace Aaris.MapReview.Editor
             Array.Clear((bool[])Read(audio, "explosionVoice"), 0, voices.Length);
         }
 
+        private static void VerifyGrenadeMix(AarisAudioDirector audio, AudioSource[] voices,
+            string[] keys, double[] until, Dictionary<string, AudioClip> clips, PlayCue play)
+        {
+            foreach (string key in new[] { "grenade_pin", "grenade_throw", "grenade_bounce", "grenade_boom" })
+                Check(clips.TryGetValue(key, out AudioClip clip) && clip != null && clip.channels == 1 &&
+                    clip.samples > 500, "Imported mono grenade cue " + key);
+
+            Vector3 release = new Vector3(1f, 1f, 2f);
+            AudioClip original = clips["grenade_throw"];
+            clips["grenade_throw"] = null;
+            AarisAudioDirector.GrenadeThrow(release);
+            int early = Index(keys, "grenade_throw", 6);
+            Check(early >= 6 && voices[early].clip == clips["jump_whoosh"],
+                "Early release uses a resident cue before Android streaming completes");
+            clips["grenade_throw"] = original;
+            Reset(audio, voices, keys, until);
+            for (int i = 0; i < 8; i++) play("ar_shot", Vector3.right * (55 + i), .9f, 1f, true);
+            play("step_dirt", Vector3.forward * 7f, .5f, 1f, true);
+            AarisAudioDirector.GrenadeThrow(release);
+            int launch = Index(keys, "grenade_throw", 6);
+            Check(launch >= 6 && launch < 14 && voices[launch].transform.position == release &&
+                voices[launch].clip == original && voices[launch].volume > .10f &&
+                voices[launch].rolloffMode == AudioRolloffMode.Linear,
+                "Immediate world-space release survives eight simultaneous distant shots");
+            AarisAudioDirector.GrenadeBounce(release, 1.2f);
+            Check(Index(keys, "grenade_bounce") < 0, "No resting contact sound");
+            Vector3 contact = new Vector3(4f, 0f, 9f);
+            AarisAudioDirector.GrenadeBounce(contact, 9f);
+            AarisAudioDirector.GrenadeExplosion(contact);
+            int impact = Index(keys, "grenade_bounce", 6);
+            int boom = Index(keys, "grenade_boom", 6);
+            Check(impact >= 6 && impact < 14 && boom >= 6 && boom < 14 &&
+                voices[impact].clip == clips["grenade_bounce"] && voices[impact].transform.position == contact &&
+                voices[boom].clip == clips["grenade_boom"] && voices[boom].maxDistance == 76f &&
+                voices[boom].rolloffMode == AudioRolloffMode.Linear && voices[boom].volume > 0f &&
+                Index(keys, "step_dirt") >= 14 && keys[launch] == "grenade_throw",
+                "Contact, protected blast and launch coexist without taking a footstep slot");
+            float sum = 0f;
+            for (int i = 0; i < voices.Length; i++)
+                if (keys[i] != null) sum += voices[i].volume;
+            Check(sum <= .8801f, "Grenade and combat sources stay within the existing combined gain ceiling");
+            Reset(audio, voices, keys, until);
+            AarisAudioDirector.GrenadeBounce(Vector3.right * 43f, 10f);
+            AarisAudioDirector.GrenadeExplosion(Vector3.right * 76f);
+            Check(Index(keys, "grenade_boom") < 0 && Index(keys, "grenade_bounce") < 0,
+                "Inaudible events leave spatial channels free");
+        }
+
         private static void TraceHouseContact(string label, AarisBattleRoyaleHouseGeometry.Result geometry,
             MeshCollider collider, AarisArchitecturalCover cover, Vector3 point, SurfaceCue surfaceAt,
             ResolveSurface resolve)
@@ -333,6 +381,7 @@ namespace Aaris.MapReview.Editor
                 for (int i = 1; i < fixtureData.Length - 1; i++) fixtureData[i] = Mathf.Sin(i * .07f) * .12f;
                 testClip.SetData(fixtureData, 0);
                 var clips = (Dictionary<string, AudioClip>)Read(audio, "clips");
+                VerifyGrenadeMix(audio, voices, keys, until, clips, play);
                 clips["ar_shot"] = clips["step_dirt"] = clips["step_road"] =
                     clips["grenade_boom"] = clips["shell_drop"] = testClip;
                 string gameplayRng = JsonUtility.ToJson(UnityEngine.Random.state);

@@ -228,6 +228,7 @@ namespace Aaris.MapReview
             armed = true;
             body.linearVelocity = velocity;
             body.angularVelocity = new Vector3(4f, 6f, 2f);
+            AarisAudioDirector.GrenadeThrow(transform.position);
             if (owner != null)
             {
                 var playerCapsule = owner.GetComponent<CharacterController>();
@@ -245,8 +246,14 @@ namespace Aaris.MapReview
         private void OnCollisionEnter(Collision collision)
         {
             if (!armed || detonated || Time.time - lastBounceAudio < 0.16f) return;
+            // A resting contact must not mute the next real impact. Use the
+            // velocity into the surface, not the speed sliding along it.
+            if (collision.contactCount == 0) return;
+            ContactPoint contact = collision.GetContact(0);
+            float impact = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, contact.normal));
+            if (impact <= 1.3f) return;
             lastBounceAudio = Time.time;
-            AarisAudioDirector.GrenadeBounce(transform.position, collision.relativeVelocity.magnitude);
+            AarisAudioDirector.GrenadeBounce(contact.point, impact);
         }
 
         private void Detonate()
