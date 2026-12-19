@@ -305,7 +305,13 @@ namespace Aaris.MapReview.Editor
             a.position += a.delta;
             left.OnDrag(a);
             Check((float)Read(motor, "yaw") == dragged, "Two fire drags do not stack in one frame");
+            var leftIcon = (Image)Read(left, "symbol");
+            Call(left, "SetSelected", true);
+            Check(leftIcon.rectTransform.localScale.x < 1f, "Local fire press shrinks the icon");
             left.OnPointerUp(a);
+            Call(left, "SetSelected", true);
+            Check(leftIcon.rectTransform.localScale == Vector3.one,
+                "Left icon recovers while right fire keeps the action selected");
             Check(battle.FireHeld, "Releasing left fire preserves the separate right-hand held pointer");
             right.OnPointerUp(b);
             Check(!battle.FireHeld, "Releasing the last fire finger clears firing");

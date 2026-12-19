@@ -171,6 +171,7 @@ namespace Aaris.MapReview
             if (!visible) return;
             if (inventory == null && player != null) inventory = player.GetComponent<AarisWeaponInventory>();
             if (player != null) UpdateStick();
+            bool armed = inventory != null && inventory.HasGun;
             foreach (var button in buttons)
             {
                 bool selected = button.Kind == Action.Sprint && player != null && player.IsAutoSprinting ||
@@ -181,7 +182,7 @@ namespace Aaris.MapReview
                         actions.Stance == AarisBattleActions.PlayerStance.Prone;
                 button.SetSelected(selected);
                 if (button.Kind == Action.Fire)
-                    button.ShowFireSymbol(inventory != null && inventory.HasGun);
+                    button.ShowFireSymbol(armed);
             }
         }
 
