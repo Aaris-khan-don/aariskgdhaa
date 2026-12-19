@@ -117,6 +117,13 @@ namespace Aaris.MapReview.Editor
         {
             if (stage == 0)
             {
+#if AARIS_ASYNC_FLIGHT_QA
+                if (LaunchThroughLoader && SceneManager.GetActiveScene().path == AarisMatchLoading.LaunchScenePath)
+                {
+                    AarisLobbyQA.PressStartIfReady();
+                    return;
+                }
+#endif
                 motor = UnityEngine.Object.FindFirstObjectByType<AarisThirdPersonPlayer>();
                 if (motor == null) return;
                 flight = motor.GetComponent<AarisOfflineDrop>();

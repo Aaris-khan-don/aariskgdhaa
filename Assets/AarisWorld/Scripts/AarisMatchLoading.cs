@@ -7,8 +7,8 @@ using UnityEngine.SceneManagement;
 
 namespace Aaris.MapReview
 {
-    // First scene in the player. It has no island, terrain, gameplay or
-    // imported art dependencies, so a loading frame can present before IO.
+    // The first scene owns the lobby and then the loading screen. The island
+    // and all gameplay systems stay outside the lobby's scene and lifetime.
     [DisallowMultipleComponent]
     public sealed class AarisMatchLoading : MonoBehaviour
     {
@@ -17,6 +17,8 @@ namespace Aaris.MapReview
 
         private static double worldLoadStartedAt = -1d;
         private AsyncOperation worldLoad;
+        private AarisLobby lobby;
+        private bool loading;
         private bool failed;
         private GUIStyle statusStyle;
 
@@ -25,6 +27,7 @@ namespace Aaris.MapReview
 
         private void Awake()
         {
+            useGUILayout = false;
             var camera = gameObject.AddComponent<Camera>();
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color(.055f, .075f, .095f);
@@ -38,7 +41,25 @@ namespace Aaris.MapReview
             cameraData.requiresColorOption = CameraOverrideOption.Off;
         }
 
-        private void Start() { StartCoroutine(LoadWorld()); }
+        private void Start()
+        {
+            lobby = new GameObject("Aaris Lobby").AddComponent<AarisLobby>();
+            lobby.Open(GetComponent<Camera>(), StartMatch);
+        }
+
+        private void StartMatch()
+        {
+            // Latch synchronously. Two taps in the presentation frame must
+            // never enqueue two single-scene loads, including on retry.
+            if (loading) return;
+            loading = true;
+            if (lobby != null)
+            {
+                lobby.Close();
+                lobby = null;
+            }
+            StartCoroutine(LoadWorld());
+        }
 
         private IEnumerator LoadWorld()
         {
@@ -55,7 +76,8 @@ namespace Aaris.MapReview
                 if (index >= 0)
                     worldLoad = SceneManager.LoadSceneAsync(index, LoadSceneMode.Single);
             }
-            catch (ArgumentException error)
+            catch (Exception error) when (error is ArgumentException || error is UnityException ||
+                error is InvalidOperationException)
             {
                 Debug.LogWarning("AARIS_BOOT_WORLD_LOAD_ERROR " + error.GetType().Name);
             }
@@ -65,6 +87,7 @@ namespace Aaris.MapReview
             if (worldLoad != null) yield break;
             worldLoadStartedAt = -1d;
             failed = true;
+            loading = false;
             Debug.LogError("AARIS_BOOT_WORLD_NOT_AVAILABLE");
         }
 
@@ -79,15 +102,16 @@ namespace Aaris.MapReview
 
         private void OnGUI()
         {
+            if (!loading && !failed) return;
             float progress = worldLoad == null ? 0f : Mathf.Clamp01(worldLoad.progress / .9f);
-            if (DrawStatus(ref statusStyle, failed, progress)) StartCoroutine(LoadWorld());
+            if (DrawStatus(ref statusStyle, failed, progress)) StartMatch();
         }
 
         internal static bool DrawStatus(ref GUIStyle statusStyle, bool failed, float progress)
         {
             // Use only the built-in GUI resources. Keep loading UI rendering
             // independent of any world camera, texture or material.
-            Rect safe = Screen.safeArea;
+            Rect safe = AarisLobby.SafeArea;
             float centerX = safe.center.x;
             float centerY = Screen.height - safe.center.y;
             float width = Mathf.Min(safe.width * .68f, safe.height * .84f);

@@ -31,6 +31,10 @@ namespace Aaris.MapReview
         readonly float[] panelLengths=new float[4];
         readonly List<Mesh> ownedMeshes=new List<Mesh>(3);
         readonly List<SkinnedMeshRenderer> hiddenSources=new List<SkinnedMeshRenderer>(5);
+        readonly List<SkinnedMeshRenderer> gloves = new List<SkinnedMeshRenderer>(2);
+        List<Vector2> originalUV, previewUV;
+        int jacketIndices, coatIndices;
+        internal AarisOutfit Equipped { get; private set; }
         CharacterController controller;
         AarisBattleActions actions;
         AarisCharacterVisual pose;
@@ -40,10 +44,10 @@ namespace Aaris.MapReview
         Vector3 lastPosition;
         bool historyReady;
 
-        internal static void Attach(Animator animator, Transform player)
+        internal static AarisVanguardCoat Attach(Animator animator, Transform player)
         {
             if(animator==null || !animator.isHuman || player==null ||
-                animator.GetComponentInChildren<AarisVanguardCoat>(true)!=null || FinishMaterial()==null) return;
+                animator.GetComponentInChildren<AarisVanguardCoat>(true)!=null || FinishMaterial()==null) return null;
             var root=new GameObject("Vanguard Tailored Hero Outfit");
             root.layer=player.gameObject.layer;
             root.transform.SetParent(animator.transform,false);
@@ -52,8 +56,54 @@ namespace Aaris.MapReview
             root.transform.localScale=new Vector3(1f/Mathf.Max(.0001f,Mathf.Abs(inherited.x)),
                 1f/Mathf.Max(.0001f,Mathf.Abs(inherited.y)),1f/Mathf.Max(.0001f,Mathf.Abs(inherited.z)));
             var outfit=root.AddComponent<AarisVanguardCoat>();
-            if(!outfit.Build(animator,player)) { Destroy(root); return; }
+            outfit.Equipped = AarisOutfits.Current;
+            if(!outfit.Build(animator,player)) { Destroy(root); return null; }
             outfit.ReplaceUniform(animator);
+            outfit.SetVisibility();
+            return outfit;
+        }
+
+        // The original uniform includes its own gloves. Toggle the complete
+        // sets together, leaving the head and all attachments untouched.
+        void SetVisibility()
+        {
+            bool uniform = Equipped == AarisOutfit.Ranger;
+            skin.enabled = !uniform;
+            foreach (var original in hiddenSources) original.enabled = uniform;
+            foreach (var glove in gloves) glove.enabled = !uniform;
+            enabled = !uniform && Equipped != AarisOutfit.Firebrand;
+        }
+
+        internal void Preview(AarisOutfit choice)
+        {
+            if (originalUV == null || Equipped == choice) return;
+            Equipped = choice;
+            if (choice != AarisOutfit.Ranger)
+            {
+                // All cloth tiles have the same UV scale. Offset only the
+                // selected tiles, preserving the authored tangents and PBR maps.
+                for (int i = 0; i < originalUV.Count; i++)
+                    previewUV[i] = Fabric(originalUV[i], choice);
+                garmentMesh.SetUVs(0, previewUV);
+                var part = garmentMesh.GetSubMesh(0);
+                part.indexCount = choice == AarisOutfit.Firebrand ? jacketIndices : coatIndices;
+                garmentMesh.SetSubMesh(0, part, MeshUpdateFlags.DontRecalculateBounds);
+            }
+            SetVisibility();
+        }
+
+        static Vector2 Fabric(Vector2 uv, AarisOutfit choice)
+        {
+            int tile = (int)(uv.x * 4f) + 4 * (int)(uv.y * 2f);
+            int target = tile;
+            if (choice == AarisOutfit.Firebrand)
+                target = tile == Navy ? Crimson : tile == Crimson ? Gold :
+                    tile == NavyInset ? Leather : tile;
+            else if (choice == AarisOutfit.Frostline)
+                target = tile == Navy ? Silver : tile == Crimson ? Navy :
+                    tile == Silver ? Gold : tile;
+            return uv + new Vector2(((target % 4) - (tile % 4)) * .25f,
+                ((target / 4) - (tile / 4)) * .5f);
         }
 
         bool Build(Animator animator,Transform player)
@@ -77,7 +127,7 @@ namespace Aaris.MapReview
             if(upperChest!=null)bones[Chest]=upperChest;
             Vector3 hp=Local(hips.position), cp=Local(chest.position), np=Local(bones[Neck].position);
             Vector3 la=Local(bones[LeftArm].position),ra=Local(bones[RightArm].position);
-            float shoulder=Mathf.Max(la.y,ra.y), waist=hp.y+.043f;
+            float waist=hp.y+.043f;
             float knee=(Local(bones[LeftShin].position).y+Local(bones[RightShin].position).y)*.5f;
             tailLength=Mathf.Clamp(waist-knee+.025f,.46f,.57f);
             Vector3 wc=new Vector3(hp.x,waist,hp.z);
@@ -129,19 +179,21 @@ namespace Aaris.MapReview
             for(int r=0;r<heights.Length-1;r++)
                 mesh.ShellQuad(centres[r],xr[r]-.006f,zr[r]-.006f,centres[r+1],xr[r+1]-.006f,zr[r+1]-.006f,
                     -22f,22f,ws[r],ws[r+1],Obsidian,8);
-            Vector3 zipBottom=wc+new Vector3(0,.055f,.119f);
-            Vector3 zipTop=np+new Vector3(0,-.015f,.089f);
-            mesh.RibbonLocal(zipBottom,zipTop,.003f,Weight(Hips),Weight(Chest),Silver);
-            // Narrow sculpted lapels and a small crimson inset, with metallic piping.
-            for(int side=-1;side<=1;side+=2)
+            // A single straight zipper and flat lapels cut through the convex
+            // chest at rest. Follow each fitted ring with the same skin weights
+            // as the coat so the trim stays on the fabric when the torso turns.
+            for (int r = 0; r < heights.Length - 1; r++)
             {
-                Vector3 a=wc+new Vector3(side*.051f,.070f,.114f);
-                Vector3 b=new Vector3(cp.x+side*.072f,waist+span*.65f,cp.z+.143f);
-                Vector3 d=new Vector3(cp.x+side*.151f,shoulder-.047f,cp.z+.112f);
-                Vector3 n=np+new Vector3(side*.064f,.008f,.079f);
-                mesh.QuadLocal(a,b,d,n,Weight(Spine),Weight(Chest),Weight(Chest),Weight(Chest),Obsidian);
-                mesh.RibbonLocal(a,b,.0034f,Weight(Spine),Weight(Chest),Crimson);
-                mesh.RibbonLocal(b,n,.0034f,Weight(Chest),Weight(Chest),Silver);
+                mesh.ShellQuad(centres[r], xr[r]-.003f, zr[r]-.003f,
+                    centres[r+1], xr[r+1]-.003f, zr[r+1]-.003f,
+                    -1.1f, 1.1f, ws[r], ws[r+1], Silver);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float edge = side * 28f;
+                    mesh.ShellQuad(centres[r], xr[r]+.002f, zr[r]+.002f,
+                        centres[r+1], xr[r+1]+.002f, zr[r+1]+.002f,
+                        edge-1.35f, edge+1.35f, ws[r], ws[r+1], Crimson);
+                }
             }
             if(!BuildFittedNeckline(mesh,animator,Vector3.Lerp(centres[7],centres[8],.75f),
                 Mathf.Lerp(xr[7],xr[8],.75f),Mathf.Lerp(zr[7],zr[8],.75f)))
@@ -189,12 +241,24 @@ namespace Aaris.MapReview
                 mesh.TriangleWorld(seatPole,edgeA,edgeB,-actor.up,Weight(Hips),Obsidian);
             }
             BuildBoot(mesh,LeftShin,LeftFoot,LeftToe); BuildBoot(mesh,RightShin,RightFoot,RightToe);
-            for(int i=0;i<4;i++) BuildPanel(mesh,wc,i);
             // Small upper-back chevron, all within the same opaque atlas draw.
             Vector3 badge=new Vector3(cp.x,waist+span*.75f,cp.z-.146f);
             mesh.RibbonLocal(badge+new Vector3(-.040f,.015f,0),badge+new Vector3(0,-.018f,-.002f),.004f,Weight(Chest),Weight(Chest),Silver);
             mesh.RibbonLocal(badge+new Vector3(.040f,.015f,0),badge+new Vector3(0,-.018f,-.002f),.004f,Weight(Chest),Weight(Chest),Silver);
+            // The waist jacket ends at the belt. Append all four moving
+            // panels last so the preview can change cut on the same skin.
+            bool preview = pose != null && pose.IsLobbyPreview;
+            jacketIndices = mesh.IndexCount;
+            if (preview || Equipped != AarisOutfit.Firebrand)
+                for(int i=0;i<4;i++) BuildPanel(mesh,wc,i);
+            coatIndices = mesh.IndexCount;
             garmentMesh=mesh.Finish(bones); ownedMeshes.Add(garmentMesh);
+            if (preview && Equipped == AarisOutfit.Firebrand)
+            {
+                var part = garmentMesh.GetSubMesh(0);
+                part.indexCount = jacketIndices;
+                garmentMesh.SetSubMesh(0, part, MeshUpdateFlags.DontRecalculateBounds);
+            }
             skin=gameObject.AddComponent<SkinnedMeshRenderer>(); skin.sharedMesh=garmentMesh; skin.bones=bones; skin.rootBone=actor;
             skin.sharedMaterial=FinishMaterial(); skin.quality=SkinQuality.Bone2; skin.updateWhenOffscreen=false;
             skin.shadowCastingMode=ShadowCastingMode.On; skin.receiveShadows=true; skin.lightProbeUsage=LightProbeUsage.BlendProbes;
@@ -791,6 +855,7 @@ namespace Aaris.MapReview
             ownedMeshes.Add(hands);
             var go=new GameObject("Hero articulated gloves");go.layer=original.gameObject.layer;go.transform.SetParent(original.transform,false);
             var renderer=go.AddComponent<SkinnedMeshRenderer>();renderer.sharedMesh=hands;renderer.bones=original.bones;renderer.rootBone=original.rootBone;
+            gloves.Add(renderer);
             renderer.sharedMaterial=original.sharedMaterial;renderer.localBounds=original.localBounds;renderer.quality=original.quality;
             renderer.shadowCastingMode=ShadowCastingMode.On;renderer.receiveShadows=true;
         }
@@ -932,6 +997,7 @@ namespace Aaris.MapReview
             readonly List<Vector2> uv = new List<Vector2>(18000);
             readonly List<BoneWeight> weights = new List<BoneWeight>(18000);
             readonly List<int> triangles = new List<int>(24000);
+            public int IndexCount => triangles.Count;
             public Tailoring(AarisVanguardCoat owner) { this.owner = owner; }
 
             public void ShellQuad(Vector3 ca, float xa, float za, Vector3 cb, float xb, float zb,
@@ -1043,6 +1109,15 @@ namespace Aaris.MapReview
                 }
                 for(int i=0;i<vertices.Count;i++)
                 {Vector3 p=vertices[i]*100000f;var key=new Vector3Int(Mathf.RoundToInt(p.x),Mathf.RoundToInt(p.y),Mathf.RoundToInt(p.z));normals[i]=sums[key].normalized;}
+                // Only the lobby keeps a second set of coordinates. A match
+                // creates the selected garment once with no wardrobe buffers.
+                if (owner.pose != null && owner.pose.IsLobbyPreview)
+                {
+                    owner.originalUV = new List<Vector2>(uv);
+                    owner.previewUV = uv;
+                }
+                if (owner.Equipped == AarisOutfit.Firebrand || owner.Equipped == AarisOutfit.Frostline)
+                    for (int i = 0; i < uv.Count; i++) uv[i] = Fabric(uv[i], owner.Equipped);
                 mesh.SetVertices(vertices); mesh.SetNormals(normals); mesh.SetUVs(0, uv);
                 mesh.SetTriangles(triangles, 0); mesh.boneWeights = weights.ToArray();
                 var bind = new Matrix4x4[bones.Length];

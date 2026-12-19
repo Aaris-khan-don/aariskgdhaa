@@ -237,7 +237,7 @@ namespace Aaris.MapReview.Editor
             editorSearchStartupDisabled = !(bool)setting.GetValue(null);
         }
 
-        private static void ConfigureLandscapeGameView()
+        internal static void ConfigureLandscapeGameView()
         {
             // Fixed render resolution is distinct from Xvfb desktop dimensions.
             // These Editor objects survive the one Play Mode domain reload;
@@ -712,7 +712,7 @@ namespace Aaris.MapReview.Editor
             if (!HuntRequested && !MapHudOnly && PresentationResultComplete()) return;
             var button = (Button)Read(matchEnd, "restartButton");
             Check(button != null && button.gameObject.activeInHierarchy && button.interactable,
-                "Production result exposes an enabled Play Again button");
+                "Production result exposes an enabled return button");
             if (noticesBound) { health.DamageReceived -= ObserveNotice; noticesBound = false; }
             button.onClick.Invoke();
             Check(!button.interactable, "Restart button accepts once and disables duplicate requests");
@@ -723,6 +723,11 @@ namespace Aaris.MapReview.Editor
         private static void AwaitReload()
         {
             Require(Time.unscaledTime - phaseStarted < 120f, "PRODUCTION_MATCH_RELOAD_TIMEOUT");
+            if (SceneManager.GetActiveScene().path == AarisMatchLoading.LaunchScenePath)
+            {
+                AarisLobbyQA.PressStartIfReady();
+                return;
+            }
             if (retiredObjects[0] != null || SceneManager.GetActiveScene().path != AarisMatchLoading.WorldScenePath) return;
             report.completedRestarts++;
             phaseStarted = Time.unscaledTime;
