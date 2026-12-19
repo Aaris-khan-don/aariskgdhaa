@@ -14,8 +14,11 @@ namespace Aaris.MapReview.Editor
             Environment.GetEnvironmentVariable("AARIS_MAP_HUD_QA") == "1";
         private static readonly bool MapHudOnly = MapHudRequested &&
             Environment.GetEnvironmentVariable("AARIS_MAP_HUD_ONLY") == "1";
+        // A wide compact HUD probe must retain the normal landing/combat
+        // sequence, without switching the session to the map-only fixture.
         private static readonly int LandscapeWidth =
-            MapHudRequested && Environment.GetEnvironmentVariable("AARIS_MAP_HUD_WIDE") == "1" ? 1600 : 1280;
+            (MapHudRequested || Environment.GetEnvironmentVariable("AARIS_COMPACT_HUD_QA") == "1") &&
+            Environment.GetEnvironmentVariable("AARIS_MAP_HUD_WIDE") == "1" ? 1600 : 1280;
         private static int mapHudStep;
         private static int firstMapReliefId;
         private static RawImage mapAtlas;

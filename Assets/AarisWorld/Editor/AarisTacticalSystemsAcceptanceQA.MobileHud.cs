@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -32,7 +33,12 @@ namespace Aaris.MapReview.Editor
 
         private static void VerifyCompactMatchHud()
         {
-            if (compactHudStep == 2) { Finish(true, ""); return; }
+            if (compactHudStep >= 2)
+            {
+                if (HeadlessSimulation) { Finish(true, ""); return; }
+                VerifyCompactHitCapture();
+                return;
+            }
             if (Time.time - phaseStarted < .55f || !AarisTacticalAwareness.IsVisible) return;
             var mini = (RectTransform)Read(awareness, "radarRoot");
             var relief = Read(awareness, "minimap");
@@ -98,6 +104,57 @@ namespace Aaris.MapReview.Editor
             Check(!MapBlocksInput(), "Closing the map restores controls");
             RequestScreenshot("compact-match-hud");
             compactHudStep++;
+        }
+
+        // The settled layout capture deliberately waits for shaders and map
+        // controls. Photograph a separate transient hit before its .8 s fade.
+        private static void VerifyCompactHitCapture()
+        {
+            const string name = "compact-incoming-right";
+            if (compactHudStep == 2)
+            {
+                health.RestoreHealth(health.MaximumHealth);
+                Call(health, "RemoveArmor", false);
+                var shooter = new GameObject("QA right-hand bullet source");
+                try
+                {
+                    Vector3 right = Vector3.Cross(Vector3.up, motor.AimCamera.transform.forward).normalized;
+                    shooter.transform.position = motor.transform.position + 20f * right;
+                    health.ApplyHitDamage(health.CurrentHealth - 40f, shooter, false);
+                }
+                finally { Object.Destroy(shooter); }
+                compactHudStep++;
+                return;
+            }
+            if (compactHudStep == 3)
+            {
+                var feedback = motor.GetComponent<AarisCombatFeedbackHUD>();
+                Check((bool)Read(feedback, "lowHealth") &&
+                    ((Text)Read(feedback, "healthText")).text == "HP 40 / 200" &&
+                    AarisTacticalAwareness.ActiveDamageArcs > 0,
+                    "Right-hand bullet triggers the health warning and a live bearing");
+                RequestScreenshot(name);
+                compactHudStep++;
+                return;
+            }
+            var image = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            try
+            {
+                Require(ImageConversion.LoadImage(image, File.ReadAllBytes(Path.Combine(folder, name + ".png")), false) &&
+                    image.width == LandscapeWidth && image.height == 720, "COMPACT_HIT_CAPTURE_SIZE");
+                Color32[] pixels = image.GetPixels32();
+                int red = 0;
+                int radius = Mathf.RoundToInt(97f * Mathf.Sqrt(image.width / 960f * (image.height / 540f)));
+                for (int y = -radius / 3; y <= radius / 3; y++)
+                    for (int x = radius - 21; x <= radius + 10; x++)
+                    {
+                        Color32 pixel = pixels[(image.height / 2 + y) * image.width + image.width / 2 + x];
+                        if (pixel.r > 110 && pixel.r > pixel.g + 65 && pixel.r > pixel.b + 65) red++;
+                    }
+                Check(red >= 48, "Red arc renders on the shooter side of the crosshair", "red pixels=" + red);
+            }
+            finally { Object.DestroyImmediate(image); }
+            Finish(true, "");
         }
 
         private static bool RunMobileHudActions()
