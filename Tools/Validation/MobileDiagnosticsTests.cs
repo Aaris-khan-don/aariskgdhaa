@@ -936,6 +936,45 @@ static class MobileDiagnosticsTests
             AarisMobileStreamingFrameGate.PacedSeconds = 1f / 30f;
         }
 
+        private static void TestIntermittentGroundView()
+        {
+            var f = new WorldFrameFixture(tileCount: 4);
+            f.worldBudget.Restore();
+            f.androidPipeline.renderScale = .80f;
+            f.worldBudget = new AarisMobileWorldBudget(f.androidPipeline, f.terrains, adreno610: true);
+            f.startupDrop = new AarisOfflineDrop { HasLanded = true };
+            f.scopedVegetationRangeAvailable = true;
+            f.scopedViewPlayer = new AarisThirdPersonPlayer { AimCamera = new Camera() };
+            int frame = 0;
+            for (int second = 0; second < 12; second++)
+            {
+                int fps = second % 2 == 0 ? 20 : 30;
+                for (int i = 0; i < fps; i++) f.Tick(++frame, true, 1f / fps);
+                Require(f.androidPipeline.renderScale == .80f && !AarisChunkHlodGroup.Limited,
+                    "Alternating load changed the render target or hid building groups");
+                foreach (Terrain t in f.terrains)
+                    Require(second < 4 ? t.treeDistance == 360f :
+                        t.treeDistance == 240f && t.detailObjectDistance == 16f &&
+                        t.heightmapPixelError == 12f && t.basemapDistance == 72f,
+                        "Late, early or partial ground relief");
+            }
+            f.scopedViewPlayer.AimLookScale = .2f;
+            f.scopedViewPlayer.AimCamera.fieldOfView = 12f;
+            for (int i = 0; i < 12; i++) f.Tick(++frame);
+            foreach (Terrain t in f.terrains)
+                Require(t.treeDistance > 360f, "Intermittent pressure blocked the scope");
+            f.scopedViewPlayer.AimLookScale = 1f;
+            f.scopedViewPlayer.AimCamera.fieldOfView = 60f;
+            f.Tick(++frame);
+            foreach (Terrain t in f.terrains) Require(t.treeDistance == 240f, "Wide angle held scope range");
+            for (int i = 0; i < 420; i++) f.Tick(++frame);
+            foreach (Terrain t in f.terrains)
+                Require(t.treeDistance == 360f && t.detailObjectDistance == 48f &&
+                    t.heightmapPixelError == 10f && t.basemapDistance == 85f,
+                    "Four-tile recovery did not finish");
+            f.worldBudget.Restore();
+        }
+
         private static void TestTemporaryGroundBudget()
         {
             // An unlisted GPU above the flight-monitor RAM threshold starts
@@ -1024,6 +1063,7 @@ static class MobileDiagnosticsTests
             TestFlightToCombatLens();
             TestDeferredTiers();
             TestSparseGroundAdmission();
+            TestIntermittentGroundView();
             TestTemporaryGroundBudget();
             TestTemporaryGroundCamera();
             TestPersistentOverload();
@@ -1467,6 +1507,66 @@ static class MobileDiagnosticsTests
             float step = pause ? 1f / 30f : 1f / 60f;
             for (int i = 0; i < (pause ? 60 : 120); i++) p.Observe(i % (pause ? 15 : 30) == 0 ? .1f : step, step);
             Require(!p.Heavy, "Hitch history survived a timing reset");
+        }
+    }
+
+    private static void TestAlternatingRefreshMisses()
+    {
+        // Every busy frame loses one display tick. Vary the length of
+        // each phase and its alignment with the sampling window.
+        foreach (int panel in new[] { 60, 90, 120 })
+        foreach (int phaseMs in new[] { 1000, 2000 })
+        for (int offset = 0; offset < 1000; offset += 50)
+        {
+            var p = new Pressure();
+            int entries = 0;
+            double seconds = 0;
+            while (seconds < 30)
+            {
+                bool late = ((int)(1000 * seconds + offset) / phaseMs) % 2 == 0;
+                float dt = (panel / 30 + (late ? 1 : 0)) / (float)panel;
+                bool wasHeavy = p.Heavy;
+                p.Observe(dt, 1f / 30f, false, 1f / panel);
+                if (p.Heavy && !wasHeavy) entries++;
+                Require(!p.Severe && !p.Critical, "A single lost tick resized the target");
+                if (seconds >= 10 && !p.Heavy)
+                    throw new Exception("No relief at panel=" + panel + " phaseMs=" + phaseMs + " offset=" + offset);
+                seconds += dt;
+            }
+            Require(entries == 1, "Detail oscillated during the same slowdown");
+            for (int i = 0; i < 360; i++) p.Observe(1f / 30f, 1f / 30f, false, 1f / panel);
+            Require(!p.Heavy && !p.PaceRecovery, "Relief survived stable recovery");
+        }
+
+        // Two affected seconds in any five, or a few late frames during
+        // alternating seconds, may pace imports but must keep normal detail.
+        foreach (bool dense in new[] { false, true })
+        {
+            var p = new Pressure();
+            for (int window = 0; window < 60; window++)
+            {
+                bool affected = window % (dense ? 3 : 2) == 0;
+                int late = !affected ? 0 : dense ? 20 : 4;
+                for (int i = 0; i < late; i++) p.Observe(.05f);
+                for (int i = 0; i < 30 - late * 3 / 2; i++) p.Observe(1f / 30f);
+                Require(!p.Heavy, "Infrequent slow windows reduced quality");
+            }
+        }
+        // Changes of panel rate may preserve the game cap. Two votes
+        // before a boundary must not combine with the first one after it.
+        foreach (bool pause in new[] { false, true })
+        {
+            var p = new Pressure();
+            for (int window = 0; window < 5; window++)
+            {
+                if (pause && window == 4) p.ResetWindow();
+                bool late = window % 2 == 0;
+                bool switched = !pause && window == 4;
+                int fps = !late ? 30 : switched ? 24 : 20;
+                for (int i = 0; i < fps; i++)
+                    p.Observe(1f / fps, 1f / 30f, false, switched ? 1f / 120f : 1f / 60f);
+                Require(!p.Heavy, "Combined busy windows across a timing reset");
+            }
         }
     }
 
@@ -2046,6 +2146,7 @@ static class MobileDiagnosticsTests
         WorldFrameFixture.TestPresentedPhase();
         TimingFixture.Test();
         TestWorldPressure();
+        TestAlternatingRefreshMisses();
         TestWarmMatch();
         TestPeriodicHitches();
         ResolutionFixture.Test();

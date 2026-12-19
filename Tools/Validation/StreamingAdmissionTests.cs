@@ -896,7 +896,7 @@ internal static class StreamingAdmissionTests
     private static void AlternatingOverloadPacing()
     {
         foreach (int target in new[] { 30, 60 })
-        foreach (int slow in new[] { 10, 15 })
+        foreach (int slow in new[] { 10, 15, 20, 24 })
         {
             Configure(8192, "Adreno 740", target, 60d);
             var pressure = new WorldPressure();
@@ -913,6 +913,7 @@ internal static class StreamingAdmissionTests
                     if (pressure.PaceRecovery) AarisMobileStreamingFrameGate.MarkSeverePressure();
                     Check(!pressure.Severe && !pressure.Sustained, "Alternating seconds resized the world");
                     if (second < 6 || second >= 20) continue;
+                    Check(pressure.Heavy && pressure.PaceRecovery, "Missed alternating seconds at " + slow);
                     bool gesture = frame % 11 == 0;
                     if (gesture) AarisMobileStreamingFrameGate.ProtectInteraction(
                         AarisMobileStreamingFrameGate.FrameActivity.Input, 0);

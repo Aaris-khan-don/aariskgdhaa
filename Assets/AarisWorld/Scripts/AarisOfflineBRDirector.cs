@@ -411,13 +411,13 @@ namespace Aaris.MapReview
                 if (wakeAt > now) break;
                 if (turns >= turnLimit && !ReferenceEquals(rivals[slot], null) &&
                     rivals[slot].DormantSimulationDue(now)) break;
-                // A single indoor turn can exhaust the slice. Never stack a
-                // second one blindly. Give overdue entries extra service for
-                // up to eight slots, preserving priority for close warp wakes.
+                // A camera probe can reactivate a visual without advancing
+                // simulation. Charge its elapsed time too, while keeping the
+                // turn quota separate and close warp contacts first.
                 if (budgeted)
                 {
                     if (processed >= 32) break;
-                    if (processed >= 8 || (turns != 0 && wakeAt != float.NegativeInfinity))
+                    if (processed >= 8 || (processed != 0 && wakeAt != float.NegativeInfinity))
                     {
                         bool canCatchUp = processed < 8 && now - wakeAt >= .12f;
                         float spent = AarisMobileStreamingFrameGate.ElapsedMs(start);

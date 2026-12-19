@@ -178,6 +178,30 @@ The current frame target and the faster trial share one display reading. The cac
 
 A temporary unavailable Android thermal forecast can recover at the next scheduled forecast, normally about 15 seconds later. After three consecutive unavailable values the worker waits at least a minute between forecast attempts. It continues polling thermal status. An exception from the forecast API disables that call for the governor's lifetime.
 
+### Alternating smooth and slow seconds
+
+At a 30 FPS target on a 60 Hz display, losing one refresh changes a 33.3 ms interval to 50 ms. Alternating those two rates every second exposed a gap in the consecutive-window detector. In a controlled replay against `ffa74ba6`, six of 20 starting offsets never activated relief. With the additional five-window history all 20 did. The detector looks for affected first and last windows and at least one affected window between them. Each must meet the existing overload test or have at least three misses affecting at least a third of its frames.
+
+This signal spaces optional background work and temporarily reduces wide-view ground detail. On the constrained profile, tree range changes from 360 to 240 m and grass range from 48 to 16 m. Scope range still follows the lens. The intermittent signal alone does not resize the ground render target. The existing 30 FPS policy still controls trials at faster rates and waits for recovery. Run `python3 Tools/Validation/run_mobile_diagnostics_csharp.py` to check phase offsets at 60, 90 and 120 Hz, pause, display changes, sparse misses, scope and recovery on four terrain tiles.
+
+To check rendering cost separately, copy `Tools/Validation/AarisIslandRenderProbe.cs` into the Editor folder of a disposable hydrated project. Set `AARIS_RENDER_PROBE_CADENCE=1`, point `AARIS_RENDER_PROBE_OUT` at a fresh directory under `/tmp` and run `-batchmode -force-glcore -force-gfx-direct -executeMethod AarisIslandRenderProbe.Run`. The table gives submitted primitives from Unity 6000.3.26f1 with Linux llvmpipe at 640 × 360. Every view had one warm-up render per setting, shadows off and all 22 building groups eligible.
+
+| View | Normal | Busy | Restored |
+| --- | ---: | ---: | ---: |
+| Starting camera | 1,551,053 | 1,528,181 | 1,551,053 |
+| Slope | 1,373,993 | 1,067,431 | 1,373,993 |
+| Elevated view | 4,886,153 | 1,524,507 | 4,873,925 |
+| Forest at −60° | 3,614,089 | 1,357,559 | 3,604,945 |
+| Forest at +60° | 2,889,147 | 1,405,473 | 2,889,075 |
+
+The starting view saved little geometry and fragment invocations rose by 0.94% there. The two forest views saved 62% and 51% of submitted primitives. These counters describe work for the sampled cameras. Phone frame delivery, thermal limits and GPU time require an Android trace.
+
+### Camera turns and rival poses
+
+Visibility checks can reactivate a distant model without advancing its simulation clock. The director now includes those checks in elapsed time before starting another ordinary wake. In `python3 Tools/Validation/run_streaming_admission_csharp.py`, a 0.4 ms simulated cost used to allow eight probes in one swipe frame. The same replay now permits two, keeps both close contacts first after a warp and services all 100 sleepers. A started operation can still exceed its allowance.
+
+During weapon fitting, the two animated arm lengths stay fixed while the weapon moves. The solver reuses them within one pose and reads both grips again after corrections. In a separate Editor comparison of 8,192 poses, the old and new solvers matched on 73,728 transform comparisons at Unity's reported precision. Median cost across nine batches of 20,000 solves fell from 10.17 to 5.81 microseconds per pose. This measures only the isolated solver.
+
 ## Sight, cover and nearby loot
 
 An equipped optic draws four light arcs with a dark edge around the open center before the first shot. The small sight shares the HUD texture. The existing aim action controls zoom. A rifle with a 6x optic keeps its ordinary field of view until the player aims.

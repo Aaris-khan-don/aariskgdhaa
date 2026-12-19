@@ -117,7 +117,7 @@ namespace Aaris.MapReview
             }
             internal bool HeatLimited { get; private set; }
             private int windowsAfterResize;
-            private int recentHitchWindows;
+            private int recentHitchWindows, busyHistory;
             private int lateWindows, sparseSamples;
             private float displayPeriod;
             private bool missedPresent;
@@ -148,7 +148,7 @@ namespace Aaris.MapReview
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
                 recurringWindows = slowWindows = healthyWindows = hotMissWindows = slowGroundWindows = 0;
                 severeHistory = severeSamples = windowsAfterResize = 0;
-                recentHitchWindows = lateWindows = sparseSamples = 0;
+                recentHitchWindows = busyHistory = lateWindows = sparseSamples = 0;
                 SpaceBackgroundWork = missedPresent = false;
                 PeriodicStalls = false;
                 RecoveryBlocked = true;
@@ -195,11 +195,11 @@ namespace Aaris.MapReview
                     pacedBudget = target;
                 }
                 // A 90 -> 120 Hz switch leaves the 30 FPS target unchanged.
-                // Discard the sparse votes without lifting active quality caps.
+                // Discard intermittent votes without lifting active quality caps.
                 if (System.Math.Abs(displayPeriod - refreshSeconds) > .00025f)
                 {
                     displayPeriod = refreshSeconds;
-                    lateWindows = sparseSamples = 0;
+                    busyHistory = lateWindows = sparseSamples = 0;
                     SpaceBackgroundWork = missedPresent = false;
                 }
                 float budget = System.Math.Max(1f / 30f, pacedBudget);
@@ -301,12 +301,15 @@ namespace Aaris.MapReview
                 int prior = (severeHistory >> 1) & 7;
                 bool clustered = HasClusteredOverload(slowWindow);
                 bool resize = clustered || (severeSamples == 4 && overloaded && (prior & (prior - 1)) != 0);
-                // A slow second alternating with a smooth one can run all
-                // match without three misses in four windows. Three in five
-                // qualify for reversible detail relief only. The latest four
-                // are already covered by resize, so check both endpoints and
-                // at least one of the three intervening windows here.
-                bool intermittent = overloaded && (severeHistory & (1 << 4)) != 0 && prior != 0;
+                // Alternating 20 and 30 FPS never reaches the resize threshold
+                // or three consecutive slow windows. Count dense misses for
+                // reversible relief only. Require two affected endpoints four
+                // windows apart and at least one more in between. A short
+                // burst or occasional lost refresh cannot start this profile.
+                bool busy = overloaded || (misses >= 3 && misses * 3 >= frames);
+                busyHistory = ((busyHistory << 1) | (busy ? 1 : 0)) & historyMask;
+                bool intermittent = busy && (busyHistory & (1 << 4)) != 0 &&
+                    ((busyHistory >> 1) & 7) != 0;
                 bool trim = Sustained || recurringWindows >= 3 || PeriodicStalls || resize || intermittent;
                 // Wait for four fresh windows at the lower scale. Apply the
                 // same tests there, without reusing any pre-resize time.
