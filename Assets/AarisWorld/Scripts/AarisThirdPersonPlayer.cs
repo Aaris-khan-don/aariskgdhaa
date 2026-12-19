@@ -1555,10 +1555,10 @@ namespace Aaris.MapReview
             // bypass smoothing and snap to their verified location.
             bool landingHandoff = !instant && Time.unscaledTime < aerialCameraHandoffUntil &&
                 weaponAimFov <= 0f && (battle == null || !battle.FireHeld);
-            // Hip fire uses the same shoulder orbit as a free swipe. Keep
-            // trunk clearance through a trigger press, including mid-retreat.
-            bool hipView = !instant && !landingHandoff && weaponCameraBlend == 0f;
-            if (!hipView) centeredUntil = treeRecoveryUntil = 0f;
+            // Iron sights shorten the shoulder arm but still sweep past
+            // trunks. Only the forward optic pose leaves that orbit.
+            bool shoulderView = !instant && !landingHandoff && !usingOptic;
+            if (!shoulderView) centeredUntil = treeRecoveryUntil = 0f;
             // Let the existing spring finish the move past the trunk. The
             // sight reference remains at the intended shoulder throughout.
             if (KeepCameraCentered(pivot, wanted, Time.unscaledTime))
@@ -1590,13 +1590,13 @@ namespace Aaris.MapReview
             // Sweep the position this frame will actually render. A clear
             // orbit target can still leave the smoothed camera behind a wall
             // during a turn. A collision also stops the spring pushing into it.
-            treeStep = hipView ? 14f * recoilDt : 0f;
+            treeStep = shoulderView ? 14f * recoilDt : 0f;
             // Limit the rebound as the trunk leaves the orbit. Clamp before
             // the final sweep so a new obstacle always wins immediately.
-            if (hipView && Time.unscaledTime < treeRecoveryUntil)
+            if (shoulderView && Time.unscaledTime < treeRecoveryUntil)
                 next = Vector3.MoveTowards(carried, next, treeStep);
             Vector3 preCollision = next;
-            inwardCameraStep = hipView
+            inwardCameraStep = shoulderView
                 ? CameraClearanceStep(travel + orbitTravel, next - pivot, shoulderAxis, recoilDt)
                 : Vector3.zero;
             next = ObstructionSafe(pivot, next);
