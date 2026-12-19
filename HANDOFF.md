@@ -1,3 +1,13 @@
+## 2026-12-19 — Combat, controls and terrain merged
+
+[PR #329](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/329) merged as 0feacc92ae9d23cbd36a4e69ea4ec056a9c63808 from 45246d0b65097092918b8dddb069ae446b5ca1f1. The selected checkout fast-forwarded from 9aa567e7b9ea642d2bf856d13174efa6513e16e4. Local and remote main matched, the tested tree and all 26 changed files matched, and the working tree was clean. All 10 applicable PR workflows and all 14 push workflows passed.
+
+Either fire control now supports fine drag aiming. Held shots use the updated camera. Vehicle hits use closing speed, safe displacement and driver credit. Rivals can sidestep a visible approach when the exit is supported. The descent camera shows more of the island and blends at canopy opening. The leaf and grass tones are greener.
+
+The merged code passed 295 source checks, 32 contact and gesture cases, 3,749 stance assertions, 118 HUD checks, 396 tactical cases and seven rendered slope cases. In 2,592 terrain frames across four slopes, measured leg clearance stayed at least 4.46 mm. Boot and sleeve overlaps stayed within 3.73 mm. In the forest camera runs, 352 obstructed samples showed no abrupt camera jumps. Two additional captures did not reproduce the dark background objects seen in one initial tree view. Check the first rendered view on hardware.
+
+The 100-rival Unity Editor tests each sampled 1,800 combat frames over 30 seconds without a main-thread time or frame interval above 20 ms during combat. The standard accelerated setup had seven frames above that threshold before combat. A separate 1x setup experiment had eight such frames, with the largest interval of 41.90 ms during warmup. The 1x run recorded 129 accepted player shots and four credited eliminations. Review startup work and profile graphics, frame pacing and touch latency on a device. Android player C# compilation passed for 19 assemblies. No APK or Android device test.
+
 ## 2026-12-19 — Mobile combat and hillside testing
 
 [PR #329](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/329) is ready for checks at 45246d0b65097092918b8dddb069ae446b5ca1f1 against 9aa567e7b9ea642d2bf856d13174efa6513e16e4. The occupied-car, swipe, stance, canopy framing and foliage changes passed the 295 source checks, 32 vehicle/gesture cases, 3,749 stance assertions, 118 HUD checks, 396 tactical checks and 2,592 real terrain measurements. The Linux Editor combat run with 100 rivals completed 1,800 loaded frames. Android player C# compilation succeeded for 19 assemblies in a temporary compiler environment. No APK or handset test.
