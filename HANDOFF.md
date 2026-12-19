@@ -1,3 +1,9 @@
+## 2026-12-20 — Fire drag ownership and stable terrain detail
+
+[PR #353](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/353) merged as 7a16691f54b6064975b4af964d7bf42ee97d8532 from 6bdadc90d4520fc043b52c44f9139945a839619e on a85b15b74f5a2807c7ef4bab7d49962cab7d2b8d. The branch retained original head 9a1cb90d6b3d45a71de0429289d6e9b43c4d6ca4 and incorporated main without rewriting history. Seven PR checks, both branch workflows and twelve main workflows passed. Verified clean fast-forward and canonical main with tested tree c187e5ee658550501c6feb97db7c578e67c5f09c.
+
+Fire uses position history for drag and lift. Action buttons, vehicle buttons and canopy steering reject a new touch masquerading as a continued press. Only the active canopy thumb bypasses the redundant drag threshold. The 40 m pressure detail profile replaces the former 16 m and 12 m profiles and maintains the wide grass fade and the effective terrain tree LOD. The older primitive counts are historical. Reproduced and fixed the four-tile assertion at integration. The combined C# replay passed 122216 assertions including steady terrain tree LOD and grass fade during alternating pressure and the return to 48 m. Streaming admission passed 37138 Android-symbol and 606 non-Android checks per non-Android variant. The simulated visibility sweep still covered all 100 actors. No phone or APK test. Next check the combined flight and ground input transitions on #349.
+
 ## 2026-12-20 — Recurring misses and camera visibility costs
 
 [PR #350](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/350) merged as a85b15b74f5a2807c7ef4bab7d49962cab7d2b8d from 05cc8601acfd242a8fb65a28ec619f65ada4d4bd on ffa74ba65c890a0f0e67d6ceaf0ca2d99b32833a. Verified selected checkout clean, fast-forwarded, identical to canonical main and tree 3b4afe72fac54377e5c3900948992f5a319405a9. Seven PR workflows passed, one native gate skipped, both branch checks and nine main push workflows passed.
