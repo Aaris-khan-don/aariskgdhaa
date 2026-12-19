@@ -52,8 +52,12 @@ def fixture_source():
     recovery = recovery_signature + "{" + braced(runtime, recovery_signature) + "}"
     world_frame += "\n" + recovery
     timing = "private void SampleMobileFrameTiming(){" + braced(runtime, "private void SampleMobileFrameTiming()") + "}"
+    # Compile the Android branch of the real keyboard/touch handler here.
+    controls = braced(overlay, "private void HandleControls()")
+    controls = controls.replace("#if UNITY_ANDROID && !UNITY_EDITOR", "#if true")
     fixture = (ROOT / "Tools/Validation/MobileDiagnosticsTests.cs").read_text()
-    for marker, production in (("/* MEMORY_GUARD */", memory_guard),
+    for marker, production in (("/* CONTROLS */", controls),
+                               ("/* MEMORY_GUARD */", memory_guard),
                                ("/* LATE_INTERVAL */", late + "{" + braced(gate, late) + "}"),
                                ("/* INTERVAL */", interval),
                                ("/* WORLD_BUDGET */", braced(budget, "internal sealed class AarisMobileWorldBudget")),

@@ -7,8 +7,9 @@ Only use the logs to compare **the same phone** and route before/after tuning.
 ## Controls
 
 - Android: hold exactly **three fingers for 1.2 seconds** to toggle the small top-left overlay. Hold exactly **four fingers for 1.2 seconds** to start/stop CSV.
+- Hold still away from gameplay buttons. Moving a finger more than 2% of screen height, replacing a contact or holding a battle button cancels the gesture. Lift to fewer than three fingers before trying again.
 - Unity Editor: **F8** toggles overlay; **F9** toggles CSV.
-- Recording and the overlay default to **OFF**, so regular play has only one small touch/key check in Update. Avoid activating multi-touch while using gameplay controls; the gesture is diagnostic only.
+- Recording and the overlay default to **OFF**, so regular play has only one small touch/key check in Update. Gameplay touches keep their normal controls.
 
 ## CSV file and interpretation
 
