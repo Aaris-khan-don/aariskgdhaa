@@ -432,11 +432,22 @@ def test():
     assert "private void ReleasePointer(int pointerId)" in arrow
     assert "private void LateUpdate()" in arrow
     assert "StandaloneInputModule" in arrow
-    assert "PointerInputModule.kMouseLeftId" in arrow
-    assert "Input.touchCount" in arrow and "Input.GetTouch(i)" in arrow
-    assert "TouchPhase.Ended" in arrow and "TouchPhase.Canceled" in arrow
-    assert arrow.index("staleFingers.Add(pointerId);") < arrow.index(
+    assert "fingers[e.pointerId] = Time.frameCount;" in arrow
+    assert arrow.index("StandaloneInputModule") < arrow.index(
+        "if (!AarisHudButton.IsPointerPhysicallyHeld(contact.Key, contact.Value))") < arrow.index(
+        "staleFingers.Add(contact.Key);") < arrow.index(
         "ReleasePointer(staleFingers[i]);")
+    # The physical check is shared with combat and the parachute stick.
+    # Only an accepted press on this frame may keep a reused ID alive.
+    shared = source("AarisHudButton.cs").split(
+        "internal static bool IsPointerPhysicallyHeld(int pointerId, int pressedFrame)", 1)[1].split(
+        "public void OnCancel(", 1)[0]
+    assert "PointerInputModule.kMouseLeftId" in shared and "Input.GetMouseButton(0)" in shared
+    assert "Input.touchCount" in shared and "Input.GetTouch(i)" in shared
+    assert "touch.fingerId == pointerId && ContinuesPress(touch.phase, pressedFrame, Time.frameCount)" in shared
+    assert "phase == TouchPhase.Moved || phase == TouchPhase.Stationary" in shared
+    assert "phase == TouchPhase.Began && pressedFrame == frame" in shared
+    assert "TouchPhase.Ended" not in shared and "TouchPhase.Canceled" not in shared
     assert arrow.index("ReleasePointer(staleFingers[i]);") < arrow.index(
         "staleFingers.Clear();", arrow.index("ReleasePointer(staleFingers[i]);"))
     # Model a disappeared finger: one live pointer remains pressed, a stale
