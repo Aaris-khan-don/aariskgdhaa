@@ -19,6 +19,9 @@ namespace Aaris.MapReview.Editor
         static AarisThirdPersonPlayer motor;
         static AarisOfflineDrop flight;
         static Transform camera;
+        static readonly bool FireSweep = Environment.GetEnvironmentVariable("AARIS_FOREST_FIRE") == "1";
+        static AarisBattleActions fire;
+        static float lastShotBeforeSweep;
         static int hz, stage, start, previousFrame, hits, jumps, samples, coveredFrames;
         static Vector3 previous, feet;
         static float worst, worstLanding, worstTurn, lastYaw;
@@ -224,6 +227,14 @@ namespace Aaris.MapReview.Editor
                 body.enabled = true;
                 motor.ResetCameraAfterVehicle();
                 Physics.SyncTransforms();
+                if (FireSweep)
+                {
+                    // Nearby rivals can kill the stationary shooter mid-sweep.
+                    // Keep damage live but isolate camera motion from match end.
+                    var health = motor.GetComponent<AarisOfflineHealth>();
+                    Write(health, "maximumHealth", 1000000f);
+                    health.RestoreHealth(health.MaximumHealth);
+                }
                 start = Time.frameCount;
                 stage = 4;
                 return;
@@ -247,8 +258,34 @@ namespace Aaris.MapReview.Editor
             worstTurn = Mathf.Max(worstTurn, turn);
             previous = arm;
             lastYaw = camera.eulerAngles.y;
-            Yaw.SetValue(motor, -60f + Mathf.PingPong(t * 120f, 120f));
+            float target = -60f + Mathf.PingPong(t * 120f, 120f);
+            if (FireSweep)
+            {
+                // Start after the one-second settle, then keep a single press.
+                // Use the same pixel input as a HUD drag, including orbit carry.
+                if (fire == null)
+                {
+                    fire = motor.GetComponent<AarisBattleActions>();
+                    if (!fire || !fire.IsArmed) throw new InvalidOperationException("Missing hip-fire weapon");
+                    lastShotBeforeSweep = fire.LastShootTime;
+                    fire.SetFireHeld(true);
+                }
+                if (!fire.FireHeld) throw new InvalidOperationException("Fire missing during tree sweep");
+                float delta = Mathf.DeltaAngle((float)Yaw.GetValue(motor), target);
+                float gain = AarisThirdPersonPlayer.SwipeDegrees(Vector2.right, Screen.height).x;
+                motor.ForwardLookDelta(new Vector2(delta / gain, 0f));
+                if (Mathf.Abs(Mathf.DeltaAngle((float)Yaw.GetValue(motor), target)) > .01f)
+                    throw new InvalidOperationException("Hip-fire drag did not reach the requested yaw");
+            }
+            else Yaw.SetValue(motor, target);
             if (t < 8f) return;
+            if (FireSweep)
+            {
+                fire.SetFireHeld(false);
+                if (fire.FireHeld || fire.LastShootTime <= lastShotBeforeSweep)
+                    throw new InvalidOperationException("Tree sweep must fire and release");
+                Debug.Log($"QA_FOREST_FIRE hz={hz} shot=true released=true");
+            }
             if (hits == 0) throw new InvalidOperationException("Route missed the terrain-side obstacle");
             Debug.Log($"QA_ROUTE hz={hz} touches={hits} jumps={jumps} maxTreeStep={worst:F4} maxYawStep={worstTurn:F3} maxLandingStep={worstLanding:F4}");
             // The controlled line lands without lateral input. Respect the

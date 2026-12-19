@@ -1014,17 +1014,23 @@ namespace Aaris.MapReview.Editor
                     "Combat feedback is active in the requested HUD mode");
                 Quaternion savedPlayerRotation = player.transform.rotation;
                 player.transform.rotation = Quaternion.Euler(0f, 95f, 0f) * savedPlayerRotation;
+                // Both HUDs show confirmed visible damage. A hit behind the
+                // camera must leave the pool untouched, even during a turn.
+                Vector3 behind = player.AimCamera.transform.position - player.AimCamera.transform.forward * 16f;
+                AarisCombatFeedbackHUD.NotifyOutgoingDamage(player.gameObject, 7f, false, behind);
+                bool ignoredBehind = (int)popupIndex.GetValue(feedback) == beforePopup &&
+                    (int)ReadPrivate(feedback, "activeNumberCount") == activeBefore;
+                bool occupied = ((float[])ReadPrivate(feedback, "numberUntil"))[beforePopup] != 0f;
                 Vector3 visibleHit = player.AimCamera.ViewportToWorldPoint(new Vector3(.5f, .5f, 16f));
                 AarisCombatFeedbackHUD.NotifyOutgoingDamage(player.gameObject, 11f, false, visibleHit);
                 player.transform.rotation = savedPlayerRotation;
-                if (detailed)
-                    Check((int)popupIndex.GetValue(feedback) == (beforePopup + 1) % popupOrigins.Length &&
-                        feedbackRoot.rect.Contains(popupOrigins[beforePopup]),
-                        "Visible damage popup stays on the HUD when the player turns");
-                else
-                    Check((int)popupIndex.GetValue(feedback) == beforePopup &&
-                        (int)ReadPrivate(feedback, "activeNumberCount") == activeBefore,
-                        "Compact HUD leaves pooled damage numbers idle when the player turns");
+                Check(ignoredBehind, "Damage behind the camera leaves the popup pool untouched");
+                var popup = ((UnityEngine.UI.Text[])ReadPrivate(feedback, "numbers"))[beforePopup];
+                Check((int)popupIndex.GetValue(feedback) == (beforePopup + 1) % popupOrigins.Length &&
+                    (int)ReadPrivate(feedback, "activeNumberCount") == activeBefore + (occupied ? 0 : 1) &&
+                    popup.gameObject.activeSelf && popup.text == "11" &&
+                    feedbackRoot.rect.Contains(popupOrigins[beforePopup]),
+                    "Visible damage popup stays on the HUD when the player turns");
 
                 VerifyCameraClearsTheRenderedPath();
                 Note("PLAY_SMOKE_COMPLETE");
