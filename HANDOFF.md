@@ -1,3 +1,11 @@
+## 2026-12-19 — Android district loads during pressure and recovery
+
+[PR #334](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/334) merged as 864af8732ac75329e161a6babc159f20f718a06d from 47fe3b1420198d18a6a21e9232fdc9c02f1ec095. All five PR and seven main push workflows passed. The selected checkout advanced cleanly from 3505a681471fa371fedc786ca0ab851f7a40c406 by fast-forward. The merged tree and both files matched the tested sources.
+
+This advances the scene-specific part of #262 on current main. A district started before pressure could escape the Android work gate. A second failure let a new model load start during district completion on recovery. A 500-frame test now covers pressure, recovery, renewed pressure and completion. Requests begun on healthy devices allow optional work during healthy intervals. Requests begun under pacing maintain the existing IO fence through integration. The other import channels in #262 remain separate. Check the current implementation before carrying forward any of that older PR.
+
+Passed 30,470 Android-policy assertions and 606 each with non-Android and Editor policies under controlled Unity stubs. All 44 focused Python checks passed including the Mono thermal harness, along with the additive streaming safety check. Roslyn compiled the game code with Android symbols using Unity 6000.3.26f1 Editor references. No Android build or device timing. The slow EasternPort request from #332 and the isolated warmup hitch still need controlled profiling. A useful next check is attribution of the managed allocation samples from #333 using the same combat scene, HUD mode and profiler settings before changing gameplay.
+
 ## 2026-12-19 — Touch, scope, combat feedback, foliage and terrain cover
 
 [PR #333](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/333) merged as 3505a681471fa371fedc786ca0ab851f7a40c406 from b8d731bb09ce048384ec47ac956e5c3a29961446 after integrating #332. The selected checkout fast-forwarded cleanly, all 2,020 LFS files were present and the post-merge quick combat gate passed all 110 tests.
