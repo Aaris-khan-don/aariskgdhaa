@@ -1,3 +1,11 @@
+## 2026-12-19 — Runway lobby and saved outfits
+
+[PR #341](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/341) merged as 11290333c10a97fd473c16dc85ec3b02375f1de7 from 7d1a802ed17043bef927b405c2f91ca0ca5db39a on c0a4c29eb3b66baa25b3196b5d71776b26e79180. The selected Codespace advanced by clean fast-forward to the tested tree c0b0282c63aabdb83051e003946cebb88db64263. All 19 Unity asset and script files matched the Play Mode test copy. All 2,020 LFS files were materialized. Four PR and seven main push workflows passed.
+
+The first build scene now presents the local idle hero on an original runway. Drag to turn, use two arrows to change between Vanguard, Firebrand, Ranger and Frostline, and press START to load the island. The last outfit is stored under `aaris.hero.outfit.v1`. Results return to the lobby. The existing island, 100 rivals and drop sequence are unchanged. Fixed a missing backdrop under URP depth priming and garment trim clipping during visual review.
+
+All 16 source checks passed. Unity 6000.3.26f1 batch Play Mode passed the AarisLobbyQA round trip at 1280×720 with async flight enabled and 1600×720 with standard Editor settings. Checked rendered outfits, sunset, three controls, drag, wrapping, invalid saved data, one load on duplicate Start, the selected jacket on the island player and the return from a simulated win with time, audio and selection restored. Software OpenGL stalled on full island drawing. The successful runs masked island geometry only during the match in the Editor probe. The actual island scene and result UI ran. Android defines compiled for 116 sources against Editor references. No APK was built. Full island rendering, physical touch, cold launch latency and phone performance still require device verification. See Docs/ANDROID_WORLD_ENTRY_AND_RESIDENCY.md.
+
 ## 2026-12-19 — Multi-touch combat and Android diagnostic shortcuts
 
 [PR #340](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/340) merged as c0a4c29eb3b66baa25b3196b5d71776b26e79180 from e3dc0df402804bbb11b5fa0d897e547137d4e9bc on c9ef24049c68f27b7e225dd045493ff2f5b76976. The selected checkout advanced by clean fast-forward and the tested tree and all six files matched. All three PR and 5 main push workflows passed.
