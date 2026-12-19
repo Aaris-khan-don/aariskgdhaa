@@ -1,3 +1,13 @@
+## 2026-12-19 — District prediction after a stop or reversal
+
+[PR #332](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/332) merged as c844e6bce16b245e8bf043357aa790ad534512d6. The selected checkout advanced from 51ac3da043e0a65eebb4fc2f9be2230f63581488 with a clean fast-forward. The merged tree and both changed files matched the tested sources. All four PR and six main push workflows passed.
+
+An asynchronous scene cooldown can offset district polling from movement sampling. The original streamer requested an eastbound scene even after a stop or reversal. The new regression failed before the patch. The poll now samples recent displacement when at least 50 ms have elapsed since the movement sample. It preserves the periodic clock, speed cap and teleport/required-entry checks. Production sources with Unity stubs passed 164,757 Android-policy assertions and 164,696 Editor-policy assertions. Unity Roslyn compiled Android symbols with Editor references.
+
+The temporary Unity 6000.3.26f1 headless probe drove a synthetic observer along a fixed approach and retreat at 0.5 m/frame through the real streamer with the two authored detail scenes. Each run recorded 4,380 frames across three returns each to CanalMarket and EasternPort. All 12 loads and unloads completed. First samples included startup (331 and 564 ms). Remaining peak frame intervals were 29.04 and 24.42 ms. The first run had an Editor Search startup exception. The repeat with startup indexing disabled had no logged exception. Neither run reproduced the 175.55 ms combat warmup hitch during travel. No claim about rendering or device performance.
+
+One EasternPort request took 8,349.77 ms, including 8,320.16 ms deserialization and 0.67 ms integration. It completed on route step 694 after departure and unloaded on 711. Host workloads and caching varied. Investigate whether slow in-flight speculative loads delay essential detail or other native work on Android. Compare fixed routes in the full world under controlled load before changing budgets. Preserve visible proxies, collision and the shared operation fence.
+
 ## 2026-12-19 — Fire release and rival model pacing merged
 
 [PR #330](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/330) merged as 7c254412b3e2e1118cf3c69b7034af6ab525e3c0. [PR #331](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/331) merged as 51ac3da043e0a65eebb4fc2f9be2230f63581488. The selected checkout advanced cleanly by fast-forward for both merges. Remote main, local HEAD, the tested Git tree and all six changed files matched. All five and seven respective main push workflows passed.
