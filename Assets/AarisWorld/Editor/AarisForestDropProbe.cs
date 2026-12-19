@@ -92,22 +92,25 @@ namespace Aaris.MapReview.Editor
             if (tick < 0 || tick > 2) return;
             if (tick > 0)
             {
-                float pitch = tick == 1 ? 53f : 13f;
+                float pitch = tick == 1 ? 22f : -18f;
                 float radius = flight.IsFreefall ? 9.5f : 8.5f;
                 float pivot = flight.IsFreefall ? 3.2f : 4.6f;
+                float focusHeight = flight.IsFreefall ? 1.55f : 2.8f;
                 Vector3 goal = Quaternion.Euler(-pitch, 90f, 0f) * Vector3.back * radius
-                    + Vector3.up * (pivot - 2.8f);
-                Vector3 live = camera.position - (motor.transform.position + Vector3.up * 2.8f);
+                    + Vector3.up * (pivot - focusHeight);
+                Vector3 live = camera.position - (motor.transform.position + Vector3.up * focusHeight);
                 float armError = Vector3.Angle(goal, live);
                 float aimError = Vector3.Angle(-goal, camera.forward);
                 Debug.Log($"QA_PITCH hz={hz} canopy={flight.IsUnderCanopy} step={tick} armError={armError:F3} aimError={aimError:F3}");
                 if (!(aimError < 1f && armError < 1f && live.sqrMagnitude > 16f))
                     throw new InvalidOperationException("Airborne look lagged a vertical reversal");
             }
+            if (tick == 0 && camera.forward.y > -.30f)
+                throw new InvalidOperationException("Default descent view lost the island");
             if (tick == 2) return;
-            float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), .75f, 1.5f);
+            Vector2 gain = AarisThirdPersonPlayer.SwipeDegrees(Vector2.one, Screen.height);
             typeof(AarisOfflineDrop).GetMethod("ApplyLookDrag", Hidden).Invoke(flight,
-                new object[] { new Vector2(0f, (tick == 0 ? 40f : -40f) / (.15f * scale)) });
+                new object[] { new Vector2(0f, (tick == 0 ? 40f : -40f) / gain.y) });
         }
 
         static void Advance()
@@ -165,9 +168,9 @@ namespace Aaris.MapReview.Editor
                 // the actual camera to the moving aircraft after each drag.
                 if (elapsed == 5 || elapsed == 6)
                 {
-                    float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), .75f, 1.5f);
+                    Vector2 gain = AarisThirdPersonPlayer.SwipeDegrees(Vector2.one, Screen.height);
                     typeof(AarisOfflineDrop).GetMethod("ApplyLookDrag", Hidden).Invoke(flight,
-                        new object[] { new Vector2((elapsed == 5 ? 1000f : -1000f) / scale, 0f) });
+                        new object[] { new Vector2((elapsed == 5 ? 180f : -180f) / gain.x, 0f) });
                 }
                 if (elapsed == 6 || elapsed == 7)
                 {

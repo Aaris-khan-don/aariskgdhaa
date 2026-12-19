@@ -15,6 +15,14 @@ namespace Aaris.MapReview
         internal static AarisThirdPersonPlayer InputPlayer => instance != null ? instance.player : null;
         internal static bool HasDueFireInput => instance != null &&
             instance.actions != null && instance.actions.HasDueFireInput;
+        internal static bool OwnsFireDrag(int id)
+        {
+            if (instance == null || instance.actions == null || !instance.actions.FireHeld) return false;
+            foreach (var button in instance.buttons)
+                if (button != null && button.OwnsFireDrag(id)) return true;
+            return false;
+        }
+
         public static bool IsVisible => instance != null && instance.isActiveAndEnabled &&
             instance.canvas != null && instance.canvas.isActiveAndEnabled;
         private Canvas canvas;
@@ -86,10 +94,10 @@ namespace Aaris.MapReview
             safeRoot.offsetMax = Vector2.zero;
 
             // Left thumb moves and sprints. Either hand can hold Fire;
-            // the right control also drags to aim.
+            // either Fire button can drag to aim.
             Add(Action.Sprint, new Vector2(0f, .5f), new Vector2(134f, 12f), 64f);
             Add(Action.Fire, new Vector2(1f, .5f), new Vector2(-185f, -5f), 94f);
-            Add(Action.Fire, new Vector2(0f, .5f), new Vector2(54f, 12f), 64f, false);
+            Add(Action.Fire, new Vector2(0f, .5f), new Vector2(54f, 12f), 64f, true);
             Add(Action.Jump, new Vector2(1f, .5f), new Vector2(-68f, -48f), 74f);
             Add(Action.Crouch, new Vector2(1f, 0f), new Vector2(-68f, 76f), 70f);
             Add(Action.Prone, new Vector2(1f, 0f), new Vector2(-158f, 76f), 70f);
@@ -107,10 +115,10 @@ namespace Aaris.MapReview
             UpdateSafeArea(true);
         }
 
-        private void Add(Action action, Vector2 anchor, Vector2 offset, float diameter, bool dragAim = true)
+        private void Add(Action action, Vector2 anchor, Vector2 offset, float diameter, bool leftFire = false)
         {
             bool fire = action == Action.Fire;
-            string name = fire && !dragAim ? "HUD Left Fire" : "HUD " + action;
+            string name = fire && leftFire ? "HUD Left Fire" : "HUD " + action;
             var background = AarisMobileHudStyle.Backing(safeRoot, name, anchor, offset,
                 Vector2.one * diameter, false, fire ? AarisMobileHudStyle.Warm : Color.white);
             var glyph = fire ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Fire) :
@@ -118,7 +126,7 @@ namespace Aaris.MapReview
             var icon = AarisMobileHudStyle.Symbol(background.transform, glyph, Vector2.zero,
                 Vector2.one * (diameter * .76f), Color.white);
             var button = background.gameObject.AddComponent<AarisHudButton>();
-            button.Configure(this, action, background, icon, dragAim);
+            button.Configure(this, action, background, icon, fire);
             buttons.Add(button);
         }
 

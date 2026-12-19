@@ -178,6 +178,7 @@ namespace Aaris.MapReview
         private bool groundedRigCalibrated;
         private float standingShoeOffset;
         private float smoothedProneSupportDrop;
+        private AarisContactTile bootTile;
         private RaycastHit[] ankleSupportHits = new RaycastHit[12];
         // Stance-foot world locks remove visible contact-foot skating while
         // preserving authored swing motion and CharacterController authority.
@@ -1323,7 +1324,8 @@ namespace Aaris.MapReview
             float maximumKneeSideMetres = 0f, float maximumSideTurnDegrees = 0f,
             float forwardKneeWeight = 0f, Vector3 supportNormal = default(Vector3),
             float minimumKneeSupportDistance = 0f,
-            bool enforceFootSupport = false, float minimumFootSupportDistance = 0f)
+            bool enforceFootSupport = false, float minimumFootSupportDistance = 0f,
+            Vector3 jointPlaneNormal = default, float jointPlaneDistance = 0f)
         {
             if (thigh == null || shin == null || foot == null || weight <= 0f) return;
             Vector3 hip = thigh.position;
@@ -1350,6 +1352,22 @@ namespace Aaris.MapReview
                 Mathf.Abs(upper - lower) + 0.005f, upper + lower - 0.005f);
             Vector3 axis = line / actualDistance;
             targetFoot = hip + axis * distance;
+            // During the roll onto the toe the ankle can be higher than
+            // the hip. Clamping along the reach axis then buries the toe.
+            // Stay on the same reach sphere and shorten only tangential travel.
+            if (enforceFootSupport && supportNormal.y > .4f &&
+                Vector3.Dot(targetFoot, supportNormal) < minimumFootSupportDistance - .0001f)
+            {
+                float rise = Mathf.Clamp((minimumFootSupportDistance -
+                    Vector3.Dot(hip, supportNormal)) / distance, -1f, 1f);
+                Vector3 tangent = Vector3.ProjectOnPlane(axis, supportNormal);
+                if (tangent.sqrMagnitude > .000001f)
+                {
+                    axis = tangent.normalized * Mathf.Sqrt(Mathf.Max(0f, 1f - rise * rise)) +
+                        supportNormal * rise;
+                    targetFoot = hip + axis * distance;
+                }
+            }
             // Transport the animated bend plane with the ankle axis. Projecting
             // the old knee directly onto the new axis can flip a nearly straight
             // knee to the back when ground contact moves the ankle.
@@ -1542,6 +1560,25 @@ namespace Aaris.MapReview
                 Vector3 preferredKnee = centre + (Quaternion.AngleAxis(turn, axis) * bend) * across;
                 if (Vector3.Dot(preferredKnee, supportNormal) >= minimumKneeSupportDistance - .002f)
                     kneeGoal = preferredKnee;
+            }
+            // Side slopes change the floor height as a joint swings outward.
+            // Solve the actual normal constraint on the remaining bend circle.
+            if (jointPlaneNormal.y > .4f && across > .0001f &&
+                Vector3.Dot(kneeGoal, jointPlaneNormal) < jointPlaneDistance)
+            {
+                Vector3 centre = hip + axis * along;
+                Vector3 raised = Vector3.ProjectOnPlane(jointPlaneNormal, axis);
+                float span = raised.magnitude;
+                if (span > .0001f)
+                {
+                    raised /= span;
+                    float lift = Mathf.Clamp((jointPlaneDistance - Vector3.Dot(centre, jointPlaneNormal)) /
+                        (span * across), -1f, 1f);
+                    Vector3 side = Vector3.Cross(axis, raised);
+                    if (Vector3.Dot(side, kneeGoal - centre) < 0f) side = -side;
+                    kneeGoal = centre + (raised * lift + side *
+                        Mathf.Sqrt(Mathf.Max(0f, 1f - lift * lift))) * across;
+                }
             }
             Vector3 oldUpper = shin.position - thigh.position;
             Vector3 newUpper = kneeGoal - thigh.position;
@@ -1868,6 +1905,7 @@ namespace Aaris.MapReview
                 ref ankleSupportHits, 128, out RaycastHit[] hits);
             float closest = float.PositiveInfinity;
             float floor = float.NaN;
+            Collider support = null;
             // Plant only on surfaces the authoritative CharacterController can
             // actually stand/walk on. The old fixed normal.y >= 0.55 gate
             // accepted ~57-degree faces even though the saved player capsule
@@ -1886,7 +1924,9 @@ namespace Aaris.MapReview
                 closest = hit.distance;
                 floor = hit.point.y + clearance;
                 supportNormal = hit.normal;
+                support = hit.collider;
             }
+            if (clearance == 0f) bootTile.Bind(support);
             return floor;
         }
 
@@ -1934,6 +1974,9 @@ namespace Aaris.MapReview
                 radius;
             Vector3 supportPoint = sampleWorld;
             supportPoint.y = sampledAnkleY - sampledClearance;
+            // A sole spans both sides of a height-field triangle boundary.
+            // Allow a small seam margin only on sloping ground.
+            supportPoint.y += Mathf.InverseLerp(.995f, .935f, supportNormal.y) * .007f;
             return supportPoint.y + (.002f - soleOffset) / supportNormal.y;
         }
 
@@ -2405,14 +2448,17 @@ namespace Aaris.MapReview
         // A low reaching hand should not jack up the entire pelvis. Keep
         // the authored stroke except during transfer of body weight.
         // Armed hands belong to the weapon pass and are never driven here.
-        private static void SupportFreeArm(Transform arm, Transform elbow, Transform hand,
+        private void SupportFreeArm(Transform arm, Transform elbow, Transform hand,
             Transform middle, Vector3 point, Vector3 normal, float flat, float brace)
         {
             if (arm == null || elbow == null || hand == null) return;
+            float floorRise = Mathf.Max(actions.ProneSurfaceRise(hand.position),
+                actions.ProneSurfaceRise(elbow.position));
+            point += normal * floorRise;
             float wrist = Vector3.Dot(hand.position - point, normal);
             float forearm = Vector3.Dot(elbow.position - point, normal);
             if (wrist >= .058f && forearm >= .068f && brace <= .001f) return;
-            Vector3 target = hand.position + normal * (Mathf.Max(0f, .058f - wrist) * flat);
+            Vector3 target = hand.position + normal * (Mathf.Max(0f, .064f - wrist) * flat);
             if (brace > .001f)
             {
                 // Catch the descent and push up just below the shoulder.
@@ -2424,9 +2470,12 @@ namespace Aaris.MapReview
                     normal * (.066f - height);
                 target = Vector3.Lerp(target, palm, brace);
             }
+            float gap = Vector3.Dot(target - point, normal);
+            if (gap < .062f) target += normal * (.062f - gap);
             float minimum = elbow.position.y + (.068f - forearm) / normal.y;
             Vector3 pole = Vector3.ProjectOnPlane(elbow.position - arm.position, normal);
-            PlantLegToTarget(arm, elbow, hand, target, pole, 1f, minimum, .65f * brace);
+            PlantLegToTarget(arm, elbow, hand, target, pole, 1f, minimum, .65f * brace,
+                jointPlaneNormal: normal, jointPlaneDistance: Vector3.Dot(point, normal) + .072f);
             if (middle != null && brace > .001f)
             {
                 Vector3 fingers = middle.position - hand.position;
@@ -2451,7 +2500,12 @@ namespace Aaris.MapReview
                 (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.5f, .9f, prone)));
             raise = Mathf.Max(raise, Mathf.Min(Mathf.Max(0f, room),
                 Mathf.Max(0f, .615f - hip) * transfer));
-            raise = Mathf.Max(raise, Mathf.Clamp(.165f - hip, 0f, .135f) * flat);
+            // A tilted pelvis puts the uphill thigh lower than the central
+            // hip. Measure both hip sockets before the legs take weight.
+            float socket = Mathf.Min(Vector3.Dot(leftThigh.position - surface, normal),
+                Vector3.Dot(rightThigh.position - surface, normal));
+            float hipSupport = Mathf.Max(.165f - hip, .112f - socket);
+            raise = Mathf.Max(raise, Mathf.Clamp(hipSupport, 0f, .135f) * flat);
             if (raise > .0001f) visual.transform.position += normal * raise;
             if (!actions.IsArmed && prone > .26f)
             {
@@ -2523,6 +2577,10 @@ namespace Aaris.MapReview
             float seam = .201f * down + .091f * vertical;
             float toe = Mathf.Max(.194f * down + .052f * vertical, .168f * down + .015f * vertical);
             ankle = Mathf.Max(ankle, ground + (Mathf.Max(seam, toe) + .004f) / up.y);
+            Vector3 tip = probe + delta * foot.TransformVector(sole.centre + sole.lengthAxis);
+            Vector3 heel = probe + delta * foot.TransformVector(sole.centre - sole.lengthAxis);
+            float rise = Mathf.Max(bootTile.Rise(tip, probe, up), bootTile.Rise(heel, probe, up));
+            ankle += rise / up.y;
             float swing = Mathf.Sin(Mathf.PI * recovery);
             float lift = .068f * swing * swing * step * (1f - extension);
             probe.y = goal.y = ankle + lift;
@@ -2531,16 +2589,19 @@ namespace Aaris.MapReview
                 side * sign * Mathf.Lerp(.15f, .42f + tuck * 1.6f, extension);
             Vector3 floorPoint = new Vector3(probe.x, ground, probe.z);
             float kneeFloor = ground + .084f;
+            float kneeRise = 0f;
             if (extension > .01f)
             {
                 // Anchor the knee guard at the knee, not the boot. An uphill
                 // foot can be a full shin-length away from the knee sample.
                 Vector3 middle = Vector3.Lerp(hip, probe, upper / span);
+                kneeRise = bootTile.Rise(middle, floorPoint, up);
                 kneeFloor = middle.y + (.084f - Vector3.Dot(middle - floorPoint, normal)) / normal.y;
             }
             PlantLegToTarget(thigh, shin, foot, goal, pole, weight,
                 kneeFloor, 1f, supportNormal: up, enforceFootSupport: true,
-                minimumFootSupportDistance: Vector3.Dot(probe, up));
+                minimumFootSupportDistance: Vector3.Dot(probe, up),
+                jointPlaneNormal: up, jointPlaneDistance: Vector3.Dot(floorPoint, up) + .084f + kneeRise);
             foot.rotation = rotation;
         }
 

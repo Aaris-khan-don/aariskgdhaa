@@ -74,7 +74,8 @@ namespace Aaris.MapReview
                     AarisMobileStreamingFrameGate.ProtectInteraction(
                         AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
                 if (touch.phase == TouchPhase.Moved && touch.fingerId != move &&
-                    (touch.fingerId == look || touch.position.x >= lookSide))
+                    (touch.fingerId == look || touch.position.x >= lookSide ||
+                     (onFoot && AarisBattleHUD.OwnsFireDrag(touch.fingerId))))
                 {
                     float motion = touch.deltaPosition.sqrMagnitude;
                     if (motion >= threshold)

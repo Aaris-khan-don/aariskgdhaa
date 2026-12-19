@@ -4335,6 +4335,9 @@ namespace Aaris.MapReview
             rivalLastStanceShapeAt = Time.time;
             health = self;
             deathHandled = false;
+            strikeVelocity = dodgeDirection = Vector3.zero;
+            strikeUntil = strikeRemaining = dodgeUntil = nextDodgeCheck = 0f;
+            observedDriver = null;
             target = null;
             targetHealth = null;
             cachedVirtualDamageTarget = null;
@@ -5578,26 +5581,40 @@ namespace Aaris.MapReview
             }
             else if (patrolling)
                 Patrol(now, selfPosition, ref desired, ref moveSpeed, out pursuingPickup);
-            bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
+            bool struck = strikeRemaining > 0f && now < strikeUntil + .15f;
+            float routeRemaining = 0f;
+            bool followingArchitecture = !struck && PlanArchitecturalTravel(now, selfPosition,
                 healing || searching || holdingCover || breakingContact || pursuingPickup ||
                 canSee && distance < FireRange * 1.2f,
-                ref desired, ref moveSpeed, out float routeRemaining,
+                ref desired, ref moveSpeed, out routeRemaining,
                 patrolling && (patrolProgress.PreferExit || owner.HasActiveSupplyOrder(spatialSlot, now)));
             if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
             if (!healing && !breakingContact && (!canSee || seekingCover) &&
                 (!searching || now >= reactionAt && !inspecting && distance > 2f))
                 RecoverBlockedTravel(now, selfPosition, ref desired);
             if (now < escapeUntil) followingArchitecture = false;
-            UpdateRivalCombatStance(now, dt, aimingHold && now < rivalCrouchUntil &&
+            bool dodging = !struck && !followingArchitecture && !healing &&
+                EvadeVehicle(now, selfPosition, playerDistanceSqr);
+            if (dodging)
+            {
+                moveSpeed = owner.RivalJogSpeed;
+                desired = dodgeDirection * moveSpeed;
+            }
+            UpdateRivalCombatStance(now, dt, !struck && !dodging && aimingHold && now < rivalCrouchUntil &&
                 !healing && !seekingCover && canSee);
-            Vector3 displacement = healing ? Vector3.zero : ApplyLocomotion(desired, selfPosition,
+            Vector3 displacement = healing || struck ? Vector3.zero : ApplyLocomotion(desired, selfPosition,
                 Mathf.Abs(moveSpeed), now, dt);
             if (followingArchitecture && desired.sqrMagnitude > .000001f)
                 displacement = desired.normalized * Mathf.Min(displacement.magnitude, routeRemaining);
             else if (peeking && seekingCover && displacement.sqrMagnitude > coverHeading.sqrMagnitude)
                 displacement = Vector3.ClampMagnitude(displacement, coverHeading.magnitude);
+            if (struck)
+            {
+                displacement = StrikeTravel(dt);
+                horizontalVelocity = Vector3.zero;
+            }
             bool groundedBeforeMove = capsule.isGrounded;
-            if (groundedBeforeMove && !followingArchitecture &&
+            if (!struck && groundedBeforeMove && !followingArchitecture &&
                 wallContact.TryNormal(displacement, out Vector3 wallNormal))
             {
                 Vector3 slide = Vector3.ProjectOnPlane(displacement, wallNormal);
@@ -5629,9 +5646,9 @@ namespace Aaris.MapReview
                     * displacement;
                 Vector3 second = Quaternion.Euler(0f, -avoidanceHandedness * 80f, 0f)
                     * displacement;
-                if (inspecting)
+                if (struck || inspecting)
                 {
-                    contactSearch.BlockStep();
+                    if (inspecting) contactSearch.BlockStep();
                     displacement = Vector3.zero;
                 }
                 else if (!owner.WouldCrossInactiveCover(selfPosition, first))

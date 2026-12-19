@@ -221,6 +221,8 @@ namespace Aaris.MapReview
         // Allocate only when this car first hits a combatant. Physical and
         // CharacterController contacts share one bounded per-target cooldown,
         // so a body with several colliders cannot take several hits at once.
+        private BoxCollider impactShell;
+        private Collider[] impactCandidates;
         private AarisOfflineHealth[] impactVictims;
         private float[] impactVictimUntil;
         private const float MinimumCharacterImpactSpeed = 3f;
@@ -275,6 +277,8 @@ namespace Aaris.MapReview
         // inferring skid from chassis velocity, with no additional ray/query.
         public float TyreSlip => tyreSlip;
         public bool IsOccupied => driver != null;
+        internal Vector3 ChassisCenter => impactShell != null
+            ? transform.TransformPoint(impactShell.center) : transform.position;
 
         internal bool TryGetTyreContactCentre(int index, out Vector3 centre, out float radius)
         {
@@ -382,6 +386,49 @@ namespace Aaris.MapReview
             }
         }
 
+        // A standing controller need not Move into a bumper. Query just the
+        // occupied, moving chassis at its physics pose (never a predicted path
+        // through cover). The companion capsule and CCT share one cooldown.
+        private void CheckRivalContacts()
+        {
+            Vector3 velocity = RecentImpactApproachVelocity;
+            velocity.y = 0f;
+            if (velocity.sqrMagnitude <= MinimumCharacterImpactSpeed * MinimumCharacterImpactSpeed ||
+                impactShell == null || !impactShell.enabled) return;
+            if (impactCandidates == null) impactCandidates = new Collider[32];
+            Quaternion rotation = body.rotation;
+            Vector3 scale = transform.lossyScale;
+            Vector3 center = body.position + rotation * Vector3.Scale(impactShell.center, scale);
+            Vector3 half = Vector3.Scale(impactShell.size, scale) * .5f;
+            // PhysX can shrink a 32 cm query radius to roughly 26 cm.
+            // Widen only discovery, then require the actual motor silhouette.
+            int count = Physics.OverlapBoxNonAlloc(center, half + Vector3.one * .20f,
+                impactCandidates, rotation, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+            Quaternion inverse = Quaternion.Inverse(rotation);
+            for (int i = 0; i < count; i++)
+            {
+                Collider candidate = impactCandidates[i];
+                impactCandidates[i] = null;
+                CharacterController actor = candidate as CharacterController;
+                if (actor == null && (!(candidate is CapsuleCollider) ||
+                    !AarisRivalHitReceiver.TryGetCanonicalSource(candidate, out actor))) continue;
+                if (actor == null || !actor.enabled || !actor.TryGetComponent<AarisOfflineRival>(out _) ||
+                    !actor.TryGetComponent(out AarisOfflineHealth target)) continue;
+                Vector3 point = inverse * (actor.transform.TransformPoint(actor.center) - center);
+                Vector3 outside = new Vector3(point.x - Mathf.Clamp(point.x, -half.x, half.x),
+                    0f, point.z - Mathf.Clamp(point.z, -half.z, half.z));
+                Vector3 actorScale = actor.transform.lossyScale;
+                float radius = actor.radius * Mathf.Max(Mathf.Abs(actorScale.x), Mathf.Abs(actorScale.z));
+                float reach = radius + .025f;
+                float height = Mathf.Max(radius, actor.height * Mathf.Abs(actorScale.y) * .5f);
+                if (outside.sqrMagnitude < .0001f || outside.sqrMagnitude > reach * reach ||
+                    Mathf.Abs(point.y) > half.y + height) continue;
+                Vector3 normal = rotation * outside.normalized;
+                if (Vector3.Dot(velocity, normal) <= MinimumCharacterImpactSpeed) continue;
+                TryApplyCharacterImpact(target, Vector3.Dot(velocity - actor.velocity, normal));
+            }
+        }
+
         internal void ApplyControllerImpact(AarisOfflineHealth target,
             Vector3 targetVelocity, Vector3 normal, Vector3 point)
         {
@@ -439,6 +486,13 @@ namespace Aaris.MapReview
             impactVictimUntil[available] = now + CharacterImpactCooldown;
             float damage = Mathf.Clamp(
                 (impactSpeed - MinimumCharacterImpactSpeed) * 12f, 0f, 200f);
+            if (target.TryGetComponent(out AarisOfflineRival rival))
+            {
+                // A direct 54 km/h strike defeats a full-health rival. Keep
+                // minor contacts and the player's existing damage curve intact.
+                damage = Mathf.Max(damage, Mathf.InverseLerp(8f, 15f, impactSpeed) * 200f);
+                rival.ReceiveVehicleStrike(RecentImpactApproachVelocity, impactSpeed);
+            }
             target.ApplyImpactDamage(damage, driver != null ? driver.gameObject : null, transform.position);
         }
 
@@ -467,6 +521,7 @@ namespace Aaris.MapReview
             body.centerOfMass = new Vector3(0f, -.27f, 0f);
             var shell = GetComponent<BoxCollider>();
             if (shell == null) shell = gameObject.AddComponent<BoxCollider>();
+            impactShell = shell;
             shell.center = new Vector3(0f, .52f, 0f);
             shell.size = new Vector3(1.85f, 1.03f, 3.85f);
             CreateWheel(0, -.84f, 1.38f);
@@ -1961,6 +2016,9 @@ namespace Aaris.MapReview
             // contact queries, anti-roll forces or diagnostic calculations.
             // On physics wake, processing resumes in the very next step.
             if (driver == null && body.IsSleeping()) return;
+            // Check the pose PhysX actually reached, using the pre-contact
+            // speed before replacing it with this step's solver result.
+            if (driver != null && Time.timeScale > 0f) CheckRivalContacts();
             impactApproachVelocity = body.linearVelocity;
             impactApproachTime = Time.fixedTime;
             float speed = SpeedMetresPerSecond;

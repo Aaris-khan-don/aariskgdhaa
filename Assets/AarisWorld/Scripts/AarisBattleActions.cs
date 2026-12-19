@@ -3,6 +3,46 @@ using UnityEngine;
 
 namespace Aaris.MapReview
 {
+    // A player probe can hit a single triangle while the rest of a boot,
+    // sleeve or coat panel spans its edge. Reuse only the confirmed tile.
+    // Mesh floors, outside points and holes retain the physics plane.
+    internal struct AarisContactTile
+    {
+        private TerrainCollider tile;
+        private TerrainData data;
+        private Vector3 origin;
+        private float inverseX, inverseZ;
+        private int cells;
+
+        internal void Bind(Collider hit)
+        {
+            var terrain = hit as TerrainCollider;
+            if (terrain == null) { this = default; return; }
+            if (tile == terrain && data != null) return;
+            tile = terrain;
+            data = terrain.terrainData;
+            if (data == null) return;
+            origin = terrain.transform.position;
+            Vector3 size = data.size;
+            inverseX = 1f / size.x;
+            inverseZ = 1f / size.z;
+            cells = data.holesResolution;
+        }
+
+        internal float Rise(Vector3 p, Vector3 reference, Vector3 normal)
+        {
+            if (data == null) return 0f;
+            float u = (p.x - origin.x) * inverseX;
+            float v = (p.z - origin.z) * inverseZ;
+            if (u < 0f || v < 0f || u >= 1f || v >= 1f) return 0f;
+            float y = data.GetInterpolatedHeight(u, v) + origin.y;
+            float rise = Vector3.Dot(new Vector3(p.x, y, p.z) - reference, normal);
+            if (rise <= 0f) return 0f;
+            if (data.IsHole((int)(u * cells), (int)(v * cells))) return 0f;
+            return Mathf.Min(.085f, rise);
+        }
+    }
+
     /// <summary>
     /// Player intent/state; DOES NOT move the CharacterController.
     /// AarisThirdPersonPlayer remains the sole physics/terrain authority.
@@ -45,7 +85,10 @@ namespace Aaris.MapReview
         private bool stanceTransitioning;
         private readonly RaycastHit[] proneSupportHits = new RaycastHit[32];
         private Vector3 proneGroundNormal = Vector3.up, proneSupportPosition, proneGroundPoint;
-        private bool proneSupportValid;
+        private bool proneSupportValid, visualSupportValid;
+        private AarisContactTile proneTile;
+        internal float ProneSurfaceRise(Vector3 p) => visualSupportValid
+            ? proneTile.Rise(p, proneGroundPoint, proneGroundNormal) : 0f;
         private float nextProneSupportSample;
         private bool fireHeld;
         private bool semiShotQueued;
@@ -103,12 +146,12 @@ namespace Aaris.MapReview
         public float MaximumCameraEyeHeight => capsule != null
             ? standingCenter.y - standingHeight * 0.5f + capsule.height - 0.08f
             : 1.45f;
-        internal Vector3 ProneGroundNormal => proneSupportValid ? proneGroundNormal : Vector3.up;
+        internal Vector3 ProneGroundNormal => visualSupportValid ? proneGroundNormal : Vector3.up;
         internal bool TryGetProneSupportPlane(out Vector3 point, out Vector3 normal)
         {
             point = proneGroundPoint;
             normal = proneGroundNormal;
-            return proneSupportValid;
+            return visualSupportValid;
         }
         internal float ProneGroundHeightOffset(Vector3 worldPosition)
         {
@@ -293,7 +336,7 @@ namespace Aaris.MapReview
         private void AdvanceStanceTransition(float deltaTime)
         {
             if (capsule == null || !capsule.enabled) return;
-            if (stance == PlayerStance.Prone && capsule.isGrounded)
+            if ((stance == PlayerStance.Prone || movementStance == PlayerStance.Prone) && capsule.isGrounded)
                 TrySampleProneSupport(transform.position);
             if (!stanceTransitioning || deltaTime <= 0f) return;
             stanceElapsed = Mathf.Min(stanceElapsed + Mathf.Min(deltaTime, 0.15f), stanceDuration);
@@ -329,7 +372,7 @@ namespace Aaris.MapReview
                 return proneSupportValid;
             proneSupportPosition = position;
             nextProneSupportSample = Time.unscaledTime + 0.08f;
-            proneSupportValid = false;
+            proneSupportValid = visualSupportValid = false;
             proneGroundNormal = Vector3.up;
             int count = Physics.RaycastNonAlloc(position + Vector3.up * 0.65f,
                 Vector3.down, proneSupportHits, 1.25f,
@@ -338,6 +381,7 @@ namespace Aaris.MapReview
             // Fail closed without allocating or claiming a fictitious plane.
             if (count >= proneSupportHits.Length) return false;
             float nearest = float.PositiveInfinity;
+            Collider support = null;
             for (int i = 0; i < count; i++)
             {
                 RaycastHit hit = proneSupportHits[i];
@@ -346,12 +390,19 @@ namespace Aaris.MapReview
                 nearest = hit.distance;
                 proneGroundNormal = hit.normal;
                 proneGroundPoint = hit.point;
+                support = hit.collider;
             }
+            proneTile.Bind(support);
             // A horizontal human body cannot safely lie along a cliff face.
             float maxSlope = Mathf.Min(28f, capsule.slopeLimit);
             proneSupportValid = nearest < float.PositiveInfinity &&
                 proneGroundNormal.y >= Mathf.Cos(maxSlope * Mathf.Deg2Rad);
-            if (!proneSupportValid) proneGroundNormal = Vector3.up;
+            // A crawl may cross the 28 degree entry limit after admission.
+            // Keep the clothing on a real walkable surface throughout the
+            // rise, without relaxing the clearance rule for entering prone.
+            visualSupportValid = nearest < float.PositiveInfinity &&
+                proneGroundNormal.y >= Mathf.Cos(Mathf.Min(49f, capsule.slopeLimit + 3f) * Mathf.Deg2Rad);
+            if (!visualSupportValid) proneGroundNormal = Vector3.up;
             return proneSupportValid;
         }
 
@@ -555,23 +606,24 @@ namespace Aaris.MapReview
                 punchContactTime = -1f;
                 Punch();
             }
+            if (fireHeld && !IsArmed && Time.time >= nextAttack) QueuePunch();
+        }
+
+        // The initial press still fires immediately. Schedule subsequent shots
+        // after this frame's drag and collision-adjusted camera placement.
+        internal void FireAfterCamera()
+        {
+            if ((!fireHeld && !semiShotQueued) || !AcceptsCombatInput || !IsArmed) return;
             // A quick semi-auto press can start and end between Updates.
             // Only carry a release across a short cooldown, never indefinitely.
             bool bufferedSemi = IsArmed && !equippedGun.Automatic &&
                 semiShotQueued && Time.time <= fireBufferUntil;
             if ((!fireHeld && !bufferedSemi) || Time.time < nextAttack) return;
-            if (IsArmed)
-            {
-                if (!equippedGun.Automatic && !bufferedSemi) return;
+            if (!equippedGun.Automatic && !bufferedSemi) return;
+            ShootEquippedWeapon();
+            // Keep catch-up bounded after a long hitch.
+            if (IsArmed && equippedGun.Automatic && fireHeld && Time.time >= nextAttack)
                 ShootEquippedWeapon();
-                // At very low FPS a second deadline can fall in this frame.
-                // Keep the physics/VFX cost bounded after a long hitch.
-                if (equippedGun.Automatic && fireHeld && Time.time >= nextAttack)
-                    ShootEquippedWeapon();
-                return;
-            }
-
-            if (fireHeld) QueuePunch();
         }
 
         private void QueuePunch()

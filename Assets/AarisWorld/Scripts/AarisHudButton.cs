@@ -24,6 +24,8 @@ namespace Aaris.MapReview
             new System.Collections.Generic.HashSet<int>(4);
         // One Fire finger owns camera aim; other fingers only hold Fire.
         private int aimPointerId = int.MinValue;
+        private Vector2 lastAimPosition;
+        private bool aimPositionKnown;
         // Reused only while a button is held; no per-frame allocation.
         private readonly System.Collections.Generic.List<int> stalePointers =
             new System.Collections.Generic.List<int>(4);
@@ -32,6 +34,7 @@ namespace Aaris.MapReview
 
         internal AarisBattleHUD.Action Kind => kind;
         internal bool HasPointers => heldPointers.Count > 0;
+        internal bool OwnsFireDrag(int id) => id == aimPointerId && dragAim && HasPointers;
 
         internal void Configure(AarisBattleHUD controller, AarisBattleHUD.Action action,
             Image image, Image icon, bool canDragAim)
@@ -80,7 +83,12 @@ namespace Aaris.MapReview
             if (!heldPointers.Add(eventData.pointerId)) return;
             if (heldPointers.Count == 1)
             {
-                if (kind == AarisBattleHUD.Action.Fire) aimPointerId = eventData.pointerId;
+                if (kind == AarisBattleHUD.Action.Fire)
+                {
+                    aimPointerId = eventData.pointerId;
+                    lastAimPosition = eventData.position;
+                    aimPositionKnown = true;
+                }
                 owner.Down(kind);
             }
         }
@@ -106,13 +114,27 @@ namespace Aaris.MapReview
             if (kind == AarisBattleHUD.Action.Fire)
             {
                 if (dragAim && eventData.pointerId == aimPointerId)
+                {
+                    lastAimPosition = eventData.position;
+                    aimPositionKnown = true;
                     owner.ForwardLookDelta(eventData.delta);
+                }
             }
         }
 
         public void OnPointerUp(PointerEventData eventData)
         {
-            if (eventData != null) ReleasePointer(eventData.pointerId);
+            if (eventData == null) return;
+            // StandaloneInputModule dispatches release before dragging on
+            // the last sample. Count only new, coherent travel by this owner.
+            if (dragAim && owner != null && aimPositionKnown &&
+                eventData.pointerId == aimPointerId && heldPointers.Contains(aimPointerId))
+            {
+                Vector2 remaining = eventData.position - lastAimPosition;
+                if (remaining.sqrMagnitude > 0f && Vector2.Dot(remaining, eventData.delta) > 0f)
+                    owner.ForwardLookDelta(remaining);
+            }
+            ReleasePointer(eventData.pointerId);
         }
 
         private void ReleasePointer(int pointerId)
@@ -122,6 +144,7 @@ namespace Aaris.MapReview
             if (pointerId == aimPointerId)
             {
                 aimPointerId = int.MinValue;
+                aimPositionKnown = false;
                 foreach (int pointer in heldPointers)
                 {
                     aimPointerId = pointer;

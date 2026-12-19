@@ -62,6 +62,8 @@ namespace UnityEngine
     public static class AarisBattleHUD
     {
         public static bool HasDueFireInput;
+        public static int fireDrag = -1;
+        public static bool OwnsFireDrag(int id) => id == fireDrag;
         public static AarisThirdPersonPlayer InputPlayer;
     }
     public static class Input
@@ -1151,6 +1153,15 @@ internal static class StreamingAdmissionTests
         Input.touches = new[] { stick, look };
         ReadGesture();
         Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Crossed thumbs missed a turn");
+        Frame(10);
+        var fire = look;
+        fire.fingerId = 29;
+        AarisBattleHUD.fireDrag = fire.fingerId;
+        Input.touches = new[] { stick, fire };
+        ReadGesture();
+        Check(AarisMobileStreamingFrameGate.CameraTurning &&
+            !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Lost a left fire swipe while moving");
+        AarisBattleHUD.fireDrag = -1;
         Frame(13);
         AarisBattleHUD.InputPlayer.isActiveAndEnabled = false;
         Input.touches = new[] { look };

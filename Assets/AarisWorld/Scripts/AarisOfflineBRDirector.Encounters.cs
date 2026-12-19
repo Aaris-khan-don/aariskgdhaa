@@ -89,6 +89,84 @@ namespace Aaris.MapReview
 
     internal sealed partial class AarisOfflineRival
     {
+        private Vector3 strikeVelocity, dodgeDirection;
+        private float strikeUntil, strikeRemaining, dodgeUntil, nextDodgeCheck;
+        private AarisVehicleSession observedDriver;
+
+        internal void ReceiveVehicleStrike(Vector3 velocity, float speed)
+        {
+            velocity.y = 0f;
+            if (velocity.sqrMagnitude < .01f) return;
+            float severity = Mathf.InverseLerp(3f, 15f, speed);
+            strikeVelocity = velocity.normalized * Mathf.Lerp(4f, 14f, severity);
+            strikeRemaining = .42f;
+            strikeUntil = Time.time + strikeRemaining;
+            nextAttack = Mathf.Max(nextAttack, strikeUntil);
+            dodgeUntil = 0f;
+            horizontalVelocity = Vector3.zero;
+            if (groundWindowVaultActive) AbortGroundWindowArc();
+        }
+
+        // Integrate a linear slowdown exactly, including the last partial
+        // frame. The ordinary capsule Move and cover checks resolve the step.
+        private Vector3 StrikeTravel(float dt)
+        {
+            float start = strikeRemaining;
+            float end = strikeRemaining = Mathf.Max(0f, start - dt);
+            return strikeVelocity * ((start * start - end * end) / .84f);
+        }
+
+        private bool EvadeVehicle(float now, Vector3 feet, float rangeSquared)
+        {
+            if (now < dodgeUntil) return true;
+            if (rangeSquared > 25f * 25f || now < nextDodgeCheck || playerTarget == null ||
+                playerTarget.parent == null) return false;
+            nextDodgeCheck = now + .14f;
+            if (observedDriver == null) observedDriver = playerTarget.GetComponent<AarisVehicleSession>();
+            var car = observedDriver != null ? observedDriver.DrivenCar : null;
+            if (car == null) return false;
+            Vector3 travel = car.DrivingVelocityWorld;
+            Vector3 relative = feet - car.transform.position;
+            travel.y = 0f;
+            if (Mathf.Abs(relative.y) > 2.5f || travel.sqrMagnitude < 36f) return false;
+            relative.y = 0f;
+            float time = Vector3.Dot(relative, travel) / travel.sqrMagnitude;
+            if (time < .22f || time > 1.05f || Vector3.Dot(transform.forward, relative) >= 0f)
+                return false;
+            Vector3 side = Vector3.Cross(Vector3.up, travel.normalized);
+            float lateral = Vector3.Dot(side, relative);
+            if (Mathf.Abs(lateral) > 1.65f) return false;
+            // A wall or another actor between the bot and the vehicle blocks
+            // recognition. No extra scene query for distant or parked cars.
+            Vector3 eyes = feet + Vector3.up * 1.25f;
+            if (!Physics.Linecast(eyes, car.ChassisCenter,
+                out RaycastHit hit, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                hit.collider.GetComponentInParent<AarisVehicleMotor>() != car) return false;
+            dodgeDirection = side * (Mathf.Abs(lateral) < .08f ? avoidanceHandedness : Mathf.Sign(lateral));
+            // Check the exit only after confirming a visible collision course.
+            // Prefer the short way out, but do not step off a roof or into cover.
+            if (!CanDodge(feet, dodgeDirection))
+            {
+                if (Mathf.Abs(lateral) > .45f || !CanDodge(feet, -dodgeDirection)) return false;
+                dodgeDirection = -dodgeDirection;
+            }
+            dodgeUntil = now + .48f;
+            nextDodgeCheck = now + 1.6f;
+            nextAttack = Mathf.Max(nextAttack, dodgeUntil);
+            return true;
+        }
+
+        private static bool CanDodge(Vector3 feet, Vector3 side)
+        {
+            Vector3 at = feet + Vector3.up * .9f;
+            const float travel = 1.8f;
+            return !Physics.SphereCast(at, .22f, side, out _, travel,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                Physics.Raycast(at + side * travel, Vector3.down, out RaycastHit ground, 1.55f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                ground.normal.y > .75f && ground.point.y <= feet.y + .42f;
+        }
+
         internal enum Approach { Push, Patient, Balanced, Cautious }
 
         // 37 is coprime to 100. Styles are interleaved along the plane route,

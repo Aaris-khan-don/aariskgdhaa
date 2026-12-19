@@ -1498,6 +1498,22 @@ namespace Aaris.MapReview
                      combat.Stance == AarisBattleActions.PlayerStance.Prone))))
                     forward = view.transform.forward;
                 if (forward.sqrMagnitude < 0.01f) forward = transform.forward;
+                // A relaxed rifle can rest along a bank instead of burying
+                // its muzzle in the soil. ADS and a live shot always retain
+                // the camera direction and the existing cover checks.
+                if (!aiming && combat != null && !combat.FireHeld &&
+                    combat.MovementStance == AarisBattleActions.PlayerStance.Prone &&
+                    combat.TryGetProneSupportPlane(out _, out Vector3 plane) &&
+                    Vector3.Dot(forward, plane) < 0f)
+                {
+                    Vector3 along = Vector3.ProjectOnPlane(forward, plane);
+                    if (along.sqrMagnitude > .01f)
+                    {
+                        float relax = Mathf.SmoothStep(0f, 1f,
+                            Mathf.InverseLerp(.14f, .32f, Time.time - combat.LastShootTime));
+                        forward = Vector3.Slerp(forward, along.normalized, relax);
+                    }
+                }
                 Quaternion aimRotation = Quaternion.LookRotation(forward, Vector3.up);
                 // A sprinting, armed Humanoid keeps the gun in both hands,
                 // lowered slightly rather than teleporting it to the back.
@@ -1544,7 +1560,7 @@ namespace Aaris.MapReview
         // Both wrists are solved AFTER the PlayableGraph (execution order +310).
         private static void ReachArm(Transform upper, Transform forearm,
             Transform wrist, Vector3 desired, Vector3 fallbackPole,
-            Vector3 supportPoint, Vector3 supportNormal)
+            Vector3 supportPoint, Vector3 supportNormal, AarisBattleActions ground = null)
         {
             if (upper == null || forearm == null || wrist == null) return;
             Vector3 shoulder = upper.position;
@@ -1582,11 +1598,19 @@ namespace Aaris.MapReview
                 {
                     circleUp /= normalSpan;
                     float centerGap = Vector3.Dot(elbowCenter - supportPoint, supportNormal);
-                    float requiredUp = Mathf.Clamp((0.035f - centerGap) /
-                        (perpendicular * normalSpan), -1f, 1f);
-                    float currentUp = Mathf.Clamp(Vector3.Dot(pole, circleUp), -1f, 1f);
-                    if (requiredUp > currentUp)
+                    // Evaluate the dressed elbow where IK actually put it.
+                    // On a ridge the incoming clip can be on another triangle.
+                    // A second correction catches a bend that moved uphill.
+                    for (int pass = 0; pass < 2; pass++)
                     {
+                        float currentUp = Mathf.Clamp(Vector3.Dot(pole, circleUp), -1f, 1f);
+                        float gap = centerGap + currentUp * perpendicular * normalSpan;
+                        if (gap >= .153f) break;
+                        float rise = ground != null ?
+                            ground.ProneSurfaceRise(elbowCenter + pole * perpendicular) : 0f;
+                        float requiredUp = Mathf.Clamp((.068f + rise - centerGap) /
+                            (perpendicular * normalSpan), -1f, 1f);
+                        if (requiredUp <= currentUp + .0001f) break;
                         Vector3 tangent = pole - circleUp * currentUp;
                         if (tangent.sqrMagnitude < 0.000001f)
                             tangent = Vector3.Cross(direction, circleUp);
@@ -1689,7 +1713,8 @@ namespace Aaris.MapReview
                 new Vector3(-0.045f, -0.035f, foregrip));
             float lowestGrip = Mathf.Min(Vector3.Dot(trigger - floor, normal),
                 Vector3.Dot(support - floor, normal));
-            float lift = Mathf.Clamp(0.035f - lowestGrip, 0f, 0.18f);
+            float rise = Mathf.Max(combat.ProneSurfaceRise(trigger), combat.ProneSurfaceRise(support));
+            float lift = Mathf.Clamp(.065f + rise - lowestGrip, 0f, .18f);
             if (lift <= 0.0001f) return;
             // The support translation must fit inside BOTH actual arm reach
             // spheres. Their existing analytic IK remains the final authority;
@@ -1952,10 +1977,10 @@ namespace Aaris.MapReview
             if (!supportedProne) supportNormal = Vector3.zero;
             ReachArm(rightUpperArm, rightForearm, hand,
                 weaponRoot.TransformPoint(new Vector3(0.015f, -0.045f, -0.045f)),
-                transform.right, supportPoint, supportNormal);
+                transform.right, supportPoint, supportNormal, combat);
             ReachArm(leftUpperArm, leftForearm, leftHand,
                 weaponRoot.TransformPoint(new Vector3(-0.045f, -0.035f, foregrip)),
-                -transform.right, supportPoint, supportNormal);
+                -transform.right, supportPoint, supportNormal, combat);
             AlignSupportWristRotation();
 
             // Position-only IK can still leave the trigger palm visibly

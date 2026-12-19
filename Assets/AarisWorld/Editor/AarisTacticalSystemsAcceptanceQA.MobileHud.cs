@@ -151,6 +151,7 @@ namespace Aaris.MapReview.Editor
                     return false;
 
                 case 2:
+                    VerifyShortFireSwipe();
                     PlaceHudLoot("Pistol");
                     mobileDeadline = Time.unscaledTime + 8f;
                     mobileStep++;
@@ -292,11 +293,41 @@ namespace Aaris.MapReview.Editor
             var b = new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left, pointerId = 32, delta = new Vector2(15f, 0f) };
             left.OnPointerDown(a);
             right.OnPointerDown(b);
+            left.OnInitializePotentialDrag(a);
+            right.OnInitializePotentialDrag(b);
+            Check(!a.useDragThreshold && !b.useDragThreshold, "Both fire buttons accept micro-aim");
+            float startYaw = (float)Read(motor, "yaw");
+            b.position += b.delta;
             right.OnDrag(b);
+            float dragged = (float)Read(motor, "yaw");
+            Check(dragged > startYaw && battle.FireHeld, "Right fire drag turns while shooting");
+            a.delta = new Vector2(-25f, 0f);
+            a.position += a.delta;
+            left.OnDrag(a);
+            Check((float)Read(motor, "yaw") == dragged, "Two fire drags do not stack in one frame");
             left.OnPointerUp(a);
             Check(battle.FireHeld, "Releasing left fire preserves the separate right-hand held pointer");
             right.OnPointerUp(b);
             Check(!battle.FireHeld, "Releasing the last fire finger clears firing");
+        }
+
+        private static void VerifyShortFireSwipe()
+        {
+            var hud = Object.FindFirstObjectByType<AarisBattleHUD>();
+            var left = hud.transform.Find("Mobile Battle Canvas/Safe Area/HUD Left Fire").GetComponent<AarisHudButton>();
+            var touch = new PointerEventData(EventSystem.current) { pointerId = 33 };
+            left.OnPointerDown(touch);
+            float startYaw = (float)Read(motor, "yaw");
+            touch.delta = new Vector2(-5f, 0f);
+            touch.position += touch.delta;
+            left.OnPointerUp(touch);
+            Check((float)Read(motor, "yaw") < startYaw && !battle.FireHeld,
+                "Short left fire swipe consumes release travel without a stuck trigger");
+            Vector2 turn = AarisThirdPersonPlayer.SwipeDegrees(new Vector2(72f, 72f), 720);
+            Vector2 dense = AarisThirdPersonPlayer.SwipeDegrees(new Vector2(108f, 108f), 1080);
+            Check((turn - dense).sqrMagnitude < .000001f &&
+                (turn - new Vector2(8.64f, 7.2f)).sqrMagnitude < .000001f,
+                "Equal screen fractions deliver a consistent medium turn");
         }
 
         private static void VerifyTouchLayout(string stage, bool driving)
