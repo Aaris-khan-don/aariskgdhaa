@@ -1,3 +1,9 @@
+## 2026-12-19 — Fire release and HUD checks in progress
+
+[PR #330](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/330) at 83f6c158ce110405f982e453642604adbc05b969 builds on merged #329. Both PR workflows passed. The isolated candidate passed 90 simulated native pointer releases, 600 steady HUD frames, three orphan recovery tests, the runtime native work fixture and Android/non-Android streaming fixtures. Unity 6000.3.26f1 compiled the candidate and is importing the project for the mobile HUD run. Pending Play Mode and forest sweep validation before merge and checkout sync.
+
+In both earlier 100-rival captures the first loaded warmup frame included over 1 MB of managed allocations during fixture setup. The following frame recorded BotWake and RivalRig together (41.90 ms in the 1x setup). These are Editor observations. Separate QA overhead and rig cost before changing the Android budget.
+
 ## 2026-12-19 — Combat, controls and terrain merged
 
 [PR #329](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/329) merged as 0feacc92ae9d23cbd36a4e69ea4ec056a9c63808 from 45246d0b65097092918b8dddb069ae446b5ca1f1. The selected checkout fast-forwarded from 9aa567e7b9ea642d2bf856d13174efa6513e16e4. Local and remote main matched, the tested tree and all 26 changed files matched, and the working tree was clean. All 10 applicable PR workflows and all 14 push workflows passed.
