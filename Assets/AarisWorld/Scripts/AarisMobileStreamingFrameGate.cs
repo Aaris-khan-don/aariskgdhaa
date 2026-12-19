@@ -656,17 +656,17 @@ namespace Aaris.MapReview
                     if (pace && unpacedSceneOperations.Count != 0)
                         pendingSceneFrame = Time.frameCount;
                 }
-                // A larger phone can start several optional imports before
+                // A larger phone can start several parallel imports before
                 // pressure is detected. Keep them parallel on healthy frames,
                 // but reserve their integration even on the recovery boundary.
-                if (unpacedImports.Count != 0)
+                if (parallelImports.Count != 0)
                 {
-                    if (RemoveCompletedOperations(unpacedImports) && (pace || temporaryPacing))
+                    if (RemoveCompletedOperations(parallelImports) && (pace || temporaryPacing))
                     {
                         importIntegrationFrame = Time.frameCount;
                         pace = true;
                     }
-                    if (pace && unpacedImports.Count != 0)
+                    if (pace && parallelImports.Count != 0)
                         pendingModelFrame = Time.frameCount;
                 }
                 if (!pace && temporaryPacing)
@@ -763,7 +763,7 @@ namespace Aaris.MapReview
         // One shared native import slot across optional model prewarmers.
         // Completed requests release the slot even when a coroutine stops.
         private static ResourceRequest optionalLoadInFlight;
-        private static readonly System.Collections.Generic.List<AsyncOperation> unpacedImports =
+        private static readonly System.Collections.Generic.List<AsyncOperation> parallelImports =
             new System.Collections.Generic.List<AsyncOperation>(4);
         // Cache only a refusal. A pending operation already excludes this
         // entire frame, even if it finishes between two Update callbacks.
@@ -928,13 +928,25 @@ namespace Aaris.MapReview
             return true;
         }
 
+        // A high-memory device may enter temporary pacing during startup.
+        // Essential requests start immediately and can overlap each other.
+        // Reuse the parallel import observations, including a late request
+        // after EarlyUpdate but before an optional controller continues.
+        private static bool TrackParallelEssentialImport(ResourceRequest request)
+        {
+            if (IsConstrainedDevice()) return false;
+            parallelImports.Add(request);
+            if (temporaryPacing) pendingModelFrame = Time.frameCount;
+            return true;
+        }
+
         // Audio retains its direct native load path. Optional model builders
         // respect the ongoing essential sound import and its observed native
         // completion frame, without lowering image or audio quality.
         internal static void TrackEssentialAudioLoad(ResourceRequest request)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (request == null || !IsConstrainedDevice()) return;
+            if (request == null || TrackParallelEssentialImport(request)) return;
             essentialAudioLoadInFlight = request;
             pendingAudioFrame = -1;
             claimedFrame = Time.frameCount;
@@ -970,7 +982,7 @@ namespace Aaris.MapReview
         internal static void TrackEssentialWeaponLoad(ResourceRequest request)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (request == null || !IsConstrainedDevice()) return;
+            if (request == null || TrackParallelEssentialImport(request)) return;
             essentialWeaponLoadInFlight = request;
             pendingWeaponFrame = -1;
             claimedFrame = Time.frameCount;
@@ -1005,7 +1017,7 @@ namespace Aaris.MapReview
         internal static void TrackEssentialLootManifestLoad(ResourceRequest request)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (request == null || !IsConstrainedDevice()) return;
+            if (request == null || TrackParallelEssentialImport(request)) return;
             essentialLootLoadInFlight = request;
             pendingLootFrame = -1;
             claimedFrame = Time.frameCount;
@@ -1231,7 +1243,7 @@ namespace Aaris.MapReview
             EssentialJsonParseDeferredAttempts = 0;
             additiveSceneOperations.Clear();
             unpacedSceneOperations.Clear();
-            unpacedImports.Clear();
+            parallelImports.Clear();
             additiveIntegrationFrame = -1;
             AdditiveSceneDeferredAttempts = 0;
             retiredAdditiveScenes = 0;
@@ -1685,7 +1697,7 @@ namespace Aaris.MapReview
                 optionalLoadInFlight = request;
                 pendingModelFrame = -1;
             }
-            else unpacedImports.Add(request);
+            else parallelImports.Add(request);
 #endif
             return request;
         }
