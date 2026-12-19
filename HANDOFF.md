@@ -1,3 +1,9 @@
+## 2026-12-19 — Combat camera and contacts in progress
+
+[PR #337](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/337) is open at af3311c9ddac39a987c1c738300afa49bc4b41fd against a18ee58a7d9589c110628634d9d82d27c7894180. It covers optical eye placement, on-screen shot totals, assist alignment, vehicle contact and assisted retreat choices, with tests for the distant rival material. The first 60 s compact scene run at an intermediate revision passed 100-bot combat, all five scope tiers and seven weapon damage values. The Android/Editor/desktop admission fixtures and the updated pressure and audio regression passed.
+
+Pending work includes final native Unity checks, post-import rendering and a longer scene rerun, hosted checks, merge and checkout verification. No handset measurements or APK.
+
 ## 2026-12-19 — Green grass and stable distant foliage
 
 [PR #335](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/335) merged as a18ee58a7d9589c110628634d9d82d27c7894180 from 36ca02c0a058f725b371357fa4e906ee983474e0 on top of #334. The selected checkout was fast-forwarded and verified against main.
