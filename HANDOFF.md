@@ -1,3 +1,13 @@
+## 2026-12-19 — Touch, scope, combat feedback, foliage and terrain cover
+
+[PR #333](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/333) merged as 3505a681471fa371fedc786ca0ab851f7a40c406 from b8d731bb09ce048384ec47ac956e5c3a29961446 after integrating #332. The selected checkout fast-forwarded cleanly, all 2,020 LFS files were present and the post-merge quick combat gate passed all 110 tests.
+
+This restores confirmed hit feedback and safe-area HP in compact mode, adds camera-relative incoming arcs without new player-hit audio, and routes grenade cues through pooled 3D playback. Touch updates follow finger ownership. Optical transitions and small scoped pans update the sight and long-range presentation. A single terrain-fitted pose is used for preview and solid gloo cover. Canopy color and wind use the existing mobile pass. The roster remains 100.
+
+Unity 6000.3.26f1 verified all five aim tiers, real damage in both directions, native terrain and blocker cases, launch/bounce/blast routing and isolated rendering. Isolated HUD checks passed at 1280×720 and 1600×720, including a right-hand bullet and 40/200 HP warning in the wide capture. The short rig test retired distant graphs and restored the original five renderers. The 180 s headless compact run covered 10,800 loaded frames. All 81 actual HP-loss events from player gunfire produced pooled numbers and hit markers. 162 real incoming events were observed. Loaded p99 was 19.50 ms, max 30.10 ms. Raw managed allocations averaged 9,363 B/frame, with a 34,910 B peak. Startup is separate and the warmup included a 36.79 ms frame. These Editor measurements exclude device rendering.
+
+Full-world software rendering stalled during the first frame. Follow-up on Snapdragon 680 / Adreno 610 hardware should measure GPU/CPU frame pacing, long-session memory and thermal behavior, and confirm spatial audio on a real output device. No Android package or build workflow was requested.
+
 ## 2026-12-19 — District prediction after a stop or reversal
 
 [PR #332](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/332) merged as c844e6bce16b245e8bf043357aa790ad534512d6. The selected checkout advanced from 51ac3da043e0a65eebb4fc2f9be2230f63581488 with a clean fast-forward. The merged tree and both changed files matched the tested sources. All four PR and six main push workflows passed.
