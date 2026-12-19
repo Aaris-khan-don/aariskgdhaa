@@ -6,6 +6,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
+using UnityEngine.Rendering;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
@@ -64,7 +65,20 @@ namespace Aaris.MapReview.Editor
 
         static void Loaded(Scene scene, LoadSceneMode mode)
         {
-            if (scene.path == AarisMatchLoading.WorldScenePath) loads++;
+            if (scene.path != AarisMatchLoading.WorldScenePath) return;
+            loads++;
+            // Opt in only on the software rasterizer. Keep the actual island,
+            // match lifecycle and result UI running, and every lobby draw intact.
+            if (Environment.GetEnvironmentVariable("AARIS_LOBBY_SKIP_ISLAND_DRAW") == "1")
+            {
+                Debug.Log("AARIS_LOBBY_QA_SKIP_ISLAND_DRAW");
+                RenderPipelineManager.beginCameraRendering += SkipIslandDraw;
+            }
+        }
+
+        static void SkipIslandDraw(ScriptableRenderContext context, Camera camera)
+        {
+            if (camera.gameObject.scene.path == AarisMatchLoading.WorldScenePath) camera.cullingMask = 0;
         }
 
         static void Log(string message, string trace, LogType type)
@@ -80,6 +94,7 @@ namespace Aaris.MapReview.Editor
         static void Finish(bool pass)
         {
             EditorApplication.update -= Tick;
+            RenderPipelineManager.beginCameraRendering -= SkipIslandDraw;
             SessionState.SetBool(Key, false);
             if (SessionState.GetBool(Key + "saved", false))
                 PlayerPrefs.SetInt(Pref, SessionState.GetInt(Key + "prior", 0));
@@ -172,6 +187,7 @@ namespace Aaris.MapReview.Editor
             }
             if (step == 7)
             {
+                Debug.Log("AARIS_LOBBY_RETURN");
                 Click(ButtonNamed("Play Again"));
                 step++;
                 return;
@@ -222,6 +238,13 @@ namespace Aaris.MapReview.Editor
                 step++;
                 return;
             }
+            var turn = GameObject.Find("Rotate character");
+            var drag = new PointerEventData(EventSystem.current) { pointerId = 9, delta = new Vector2(140f, 0f) };
+            var initial = preview.transform.rotation;
+            ExecuteEvents.Execute(turn, drag, ExecuteEvents.beginDragHandler);
+            ExecuteEvents.Execute(turn, drag, ExecuteEvents.dragHandler);
+            ExecuteEvents.Execute(turn, drag, ExecuteEvents.endDragHandler);
+            Check(Quaternion.Angle(initial, preview.transform.rotation) > 20f, "Drag failed to rotate the hero");
             Click(ButtonNamed("Next outfit"));
             Check(PlayerPrefs.GetInt(Pref) == 0, "Next did not wrap");
             Click(ButtonNamed("Previous outfit"));
