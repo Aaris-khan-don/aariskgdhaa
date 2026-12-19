@@ -8,11 +8,13 @@ On Android the island camera is masked during asynchronous aircraft setup. The o
 
 Use the batch Editor with the `AARIS_ASYNC_FLIGHT_QA` scripting define in an isolated project to exercise this path in `AarisForestDropProbe.Run`. The probe checks the mask while waiting, then the restored camera and two consecutive half-turns. Repeat with `AARIS_FOREST_HZ` set to 30 and 60. These are fixed simulation steps. A handset trace is still needed for frame delivery, memory pressure and GPU time.
 
-### Hip fire beside a tree
+### Firing beside a tree
 
 Run `AarisForestDropProbe.Run` again at both rates with `AARIS_FOREST_FIRE=1`. After landing, the probe holds Fire and feeds pixel deltas through the player's drag handler for eight seconds beside a terrain tree. The test gives the stationary player extra health so rival fire cannot end the match early. It checks that a shot occurred, the requested yaw was reached, Fire stayed held through the turns and release cleared it.
 
 Look for `QA_FOREST_FIRE` with `shot=true released=true` and `QA_ROUTE` with positive contacts and zero jumps. The camera step limit is 21 metres per second divided by the simulation rate plus a 1 cm tolerance. Leave the flag unset to run the original sweep. Neither route simulates physical finger contact.
+
+Repeat with `AARIS_FOREST_FIRE=iron` for the shotgun's iron sights. The probe raises the sights during the settling interval and adjusts the injected drag for the current lens so the requested turn stays at 120 degrees per second. It verifies aim remains active through the sweep. Iron sights use a shorter shoulder arm and retain the same tree clearance as hip fire. Magnified optics use a separate forward pose.
 
 ### Combat and supplies
 

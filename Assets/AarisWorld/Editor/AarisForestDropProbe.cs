@@ -19,7 +19,11 @@ namespace Aaris.MapReview.Editor
         static AarisThirdPersonPlayer motor;
         static AarisOfflineDrop flight;
         static Transform camera;
-        static readonly bool FireSweep = Environment.GetEnvironmentVariable("AARIS_FOREST_FIRE") == "1";
+        static readonly string FireMode = Environment.GetEnvironmentVariable("AARIS_FOREST_FIRE");
+        static bool IronSight => FireMode == "iron";
+        static bool FireSweep => FireMode == "1" || IronSight;
+        static AarisWeaponInventory inventory;
+        static Func<float, float> swipeScale;
         static AarisBattleActions fire;
         static float lastShotBeforeSweep;
         static int hz, stage, start, previousFrame, hits, jumps, samples, coveredFrames;
@@ -234,6 +238,14 @@ namespace Aaris.MapReview.Editor
                     var health = motor.GetComponent<AarisOfflineHealth>();
                     Write(health, "maximumHealth", 1000000f);
                     health.RestoreHealth(health.MaximumHealth);
+                    if (IronSight)
+                    {
+                        inventory = motor.GetComponent<AarisWeaponInventory>();
+                        inventory.Current.Configure(AarisWeaponCatalog.Get("Shotgun"), 213u);
+                        inventory.ToggleAim();
+                        swipeScale = (Func<float, float>)typeof(AarisThirdPersonPlayer)
+                            .GetMethod("SwipeLookScale", Hidden).CreateDelegate(typeof(Func<float, float>), motor);
+                    }
                 }
                 start = Time.frameCount;
                 stage = 4;
@@ -266,16 +278,22 @@ namespace Aaris.MapReview.Editor
                 if (fire == null)
                 {
                     fire = motor.GetComponent<AarisBattleActions>();
-                    if (!fire || !fire.IsArmed) throw new InvalidOperationException("Missing hip-fire weapon");
+                    if (!fire || !fire.IsArmed) throw new InvalidOperationException("Missing sweep weapon");
                     lastShotBeforeSweep = fire.LastShootTime;
                     fire.SetFireHeld(true);
                 }
                 if (!fire.FireHeld) throw new InvalidOperationException("Fire missing during tree sweep");
                 float delta = Mathf.DeltaAngle((float)Yaw.GetValue(motor), target);
                 float gain = AarisThirdPersonPlayer.SwipeDegrees(Vector2.right, Screen.height).x;
+                if (IronSight)
+                {
+                    if (!inventory.Aiming || inventory.Current.Spec.scopePower != 0)
+                        throw new InvalidOperationException("Iron sight lost during tree sweep");
+                    gain *= swipeScale(Mathf.Clamp(Time.deltaTime, 0f, .15f));
+                }
                 motor.ForwardLookDelta(new Vector2(delta / gain, 0f));
                 if (Mathf.Abs(Mathf.DeltaAngle((float)Yaw.GetValue(motor), target)) > .01f)
-                    throw new InvalidOperationException("Hip-fire drag did not reach the requested yaw");
+                    throw new InvalidOperationException("Fire drag did not reach the requested yaw");
             }
             else Yaw.SetValue(motor, target);
             if (t < 8f) return;
