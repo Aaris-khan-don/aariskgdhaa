@@ -634,10 +634,14 @@ def check_billboard_card_overdraw():
     fade = source[source.index("float viewDot ="):source.index("// adjust lighting on billboards")]
     assert fade.index("viewDot = topDown ? viewDot : saturate(viewDot);") < fade.index("viewDot *= viewDot;")
     assert fade.count("viewDot *= viewDot;") == 2
-    fade_line = "float sideFade = saturate(4.0 * (viewDot + cameraDir.y * cameraDir.y) - 2.0);"
+    assert "float verticalSq = cameraDir.y * cameraDir.y;" in fade
+    fade_line = "float sideFade = saturate(4.0 * (viewDot + verticalSq) - 2.0);"
     assert fade.index("viewDot *= viewDot;") < fade.index(fade_line) < fade.rindex("viewDot *= viewDot;")
-    assert "float capFade = saturate(4.0 * cameraDir.y * cameraDir.y);" in fade
-    assert "viewDot += topDown ? 0.38 * capFade : 0.18 * sideFade;" in fade
+    assert "float aligned = saturate(4.0 * (viewDot - 0.5 * (1.0 - verticalSq)));" in fade
+    assert "float overlap = aligned * saturate(5.0 * (verticalSq - 0.0625));" in fade
+    assert fade.index("float overlap =") < fade.rindex("viewDot *= viewDot;")
+    assert "float capFade = saturate(4.0 * verticalSq);" in fade
+    assert "viewDot += topDown ? 0.38 * capFade : 0.18 * sideFade + 0.31 * overlap;" in fade
     assert "if (viewDot < 0.3333)" in fade
     # All six SpeedTree atlases have eight horizontal directions and one cap.
     # A signed -1 used to produce the same opacity as +1 after two squares.
@@ -648,15 +652,25 @@ def check_billboard_card_overdraw():
         result = []
         vertical = math.sin(math.radians(elevation))
         horizontal = math.cos(math.radians(elevation))
-        # Every retained dominant card must have exactly its old alpha.
-        # At a seam the same must hold for both adjacent directions.
+        # At eye level every retained dominant card and its seam keep
+        # their original alpha. At steeper angles support both neighbours
+        # without reintroducing a third side card or the opposite face.
         for normal in range(0, 360, 45):
             alignment = math.cos(math.radians(angle - normal))
             raw = horizontal * alignment
             side = min(1, max(0, 4 * (max(raw, 0) ** 2 + vertical ** 2) - 2))
-            alpha = min(1, max(0, raw) ** 4 + .18 * side)
+            aligned = min(1, max(0, 4 * (max(raw, 0) ** 2 - .5 * (1 - vertical**2))))
+            overlap = aligned * min(1, max(0, 5 * (vertical**2 - .0625)))
+            alpha = min(1, max(0, raw) ** 4 + .18 * side + .31 * overlap)
             if alignment >= math.cos(math.radians(22.5)) - 1e-6:
-                assert alpha == min(1, raw ** 4 + .18)
+                original = min(1, raw ** 4 + .18)
+                assert alpha >= original
+                if abs(elevation) <= 14:
+                    assert alpha == original
+                if 24 <= abs(elevation) <= 36:
+                    assert alpha > .71
+            if alignment <= math.cos(math.radians(45)):
+                assert overlap < 1e-6
             if raw <= 0:
                 assert alpha < .3333
             result.append(alpha)
@@ -677,6 +691,7 @@ def check_billboard_card_overdraw():
                 assert cap < .3333
             if abs(elevation) >= 30:
                 assert math.isclose(cap, vertical_sq ** 2 + .38)
+            assert sum(alpha >= .3333 for alpha in elevated) <= 2
             assert max(max(elevated), cap) > .45
         for offset in (-45, 0, 45):
             parallel = masks[(half_degree + 2 * offset) % 720]

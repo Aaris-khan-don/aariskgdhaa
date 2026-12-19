@@ -490,13 +490,20 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         // coverage through 30 degrees, then ease out the redundant shoulder
         // by 45 degrees. Add elevation back so looking down does not thin
         // the dominant view or open a gap below the horizontal cap.
-        float sideFade = saturate(4.0 * (viewDot + cameraDir.y * cameraDir.y) - 2.0);
+        float verticalSq = cameraDir.y * cameraDir.y;
+        float sideFade = saturate(4.0 * (viewDot + verticalSq) - 2.0);
+        // At intermediate elevations the fourth power thins the dominant
+        // side before the cap has filled in. Support only the nearest two
+        // sides (within 45 degrees of azimuth). The weight vanishes for
+        // a horizontal view, the opposite cards and a vertical descent.
+        float aligned = saturate(4.0 * (viewDot - 0.5 * (1.0 - verticalSq)));
+        float overlap = aligned * saturate(5.0 * (verticalSq - 0.0625));
         viewDot *= viewDot;
         // At eye level the nearly edge-on horizontal cap used to pass
         // the cutout on its own (0.38 > 0.3333). Fade in its support as
         // elevation rises, reaching full coverage at 30 degrees.
-        float capFade = saturate(4.0 * cameraDir.y * cameraDir.y);
-        viewDot += topDown ? 0.38 * capFade : 0.18 * sideFade;
+        float capFade = saturate(4.0 * verticalSq);
+        viewDot += topDown ? 0.38 * capFade : 0.18 * sideFade + 0.31 * overlap;
 
         // The eye ray is independent of wind. Reject hidden atlas
         // directions before their crown wave and normal reconstruction.
