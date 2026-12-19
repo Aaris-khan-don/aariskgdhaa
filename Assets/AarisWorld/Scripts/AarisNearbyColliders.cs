@@ -71,7 +71,9 @@ namespace Aaris.MapReview
         private readonly List<Bounds> vehiclePhysicsPins = new List<Bounds>(44);
         internal int VehicleSupportPinCount => vehiclePhysicsPins.Count;
         internal int VehicleSupportRefreshCount { get; private set; }
-        internal int VehiclePinnedColliderCount { get; private set; }
+        // Only entries added outside player and architectural coverage.
+        private readonly List<int> vehicleOnly = new List<int>(32);
+        internal int VehiclePinnedColliderCount => vehicleOnly.Count;
         // Keep an already-live collider for a few extra metres so tiny player
         // movements at the activation boundary do not churn physics broadphase.
         // Never use this margin to enable a previously unloaded collider early.
@@ -398,7 +400,29 @@ namespace Aaris.MapReview
             if (!AarisVehicleMotor.CollectPhysicsResidencyBounds(vehiclePhysicsPins))
                 return;
             VehicleSupportRefreshCount++;
-            RefreshWithVehicleBounds(false);
+            if (CanExtendVehicleSupport())
+                IncludeVehicleSupport(active);
+            else
+                RefreshWithVehicleBounds(false);
+        }
+
+        private bool CanExtendVehicleSupport()
+        {
+            if (query == 0 || deferredAirborneRefresh || vehiclePhysicsPins.Count == 0 ||
+                Time.unscaledTime >= nextCheck) return false;
+            Vector3 current = target.position;
+            float dx = current.x - lastPosition.x, dz = current.z - lastPosition.z;
+            if (dx * dx + dz * dz >= RefreshTravelSquared) return false;
+
+            // A rolling car can add a floor without rebuilding the player's
+            // entire active set. As soon as an old pin loses support, use the
+            // normal refresh to reconcile ownership and queue safe releases.
+            for (int p = 0; p < vehicleOnly.Count; p++)
+            {
+                int i = vehicleOnly[p];
+                if (wanted[i] != query || !IsVehicleSupportPinned(i)) return false;
+            }
+            return true;
         }
 
         private bool IsVehicleSupportPinned(int index)
@@ -410,9 +434,8 @@ namespace Aaris.MapReview
             return false;
         }
 
-        private void IncludeVehicleSupport()
+        private void IncludeVehicleSupport(List<int> destination)
         {
-            VehiclePinnedColliderCount = 0;
             for (int p = 0; p < vehiclePhysicsPins.Count; p++)
             {
                 Bounds pin = vehiclePhysicsPins[p];
@@ -429,7 +452,7 @@ namespace Aaris.MapReview
                     // can take this bounded fallback. Normal car footprints
                     // visit one to four existing grid cells.
                     for (int i = 0; i < obstacles.Length; i++)
-                        IncludeVehicleSupportCollider(i, pin);
+                        IncludeVehicleSupportCollider(i, pin, destination);
                     continue;
                 }
                 for (long x = firstX; x <= lastX; x++)
@@ -438,14 +461,14 @@ namespace Aaris.MapReview
                         if (!cells.TryGetValue(Key((int)x, (int)z),
                             out List<int> entries)) continue;
                         foreach (int i in entries)
-                            IncludeVehicleSupportCollider(i, pin);
+                            IncludeVehicleSupportCollider(i, pin, destination);
                     }
                 foreach (int i in oversizedIndices)
-                    IncludeVehicleSupportCollider(i, pin);
+                    IncludeVehicleSupportCollider(i, pin, destination);
             }
         }
 
-        private void IncludeVehicleSupportCollider(int i, Bounds pin)
+        private void IncludeVehicleSupportCollider(int i, Bounds pin, List<int> destination)
         {
             // A collider rejected by the player's radius may already have
             // visited==query. Use wanted for deduplication, so the car can
@@ -464,8 +487,8 @@ namespace Aaris.MapReview
                 collider.enabled = true;
                 disabledByStreaming[i] = false;
             }
-            nextActive.Add(i);
-            VehiclePinnedColliderCount++;
+            destination.Add(i);
+            vehicleOnly.Add(i);
         }
         // Explicit teleport and startup calls still synchronize immediately.
         // Periodic polls avoid a global physics sync if no collider changed.
@@ -569,7 +592,8 @@ namespace Aaris.MapReview
                 nextActive.Add(i);
             }
             IncludeArchitecturalSupport();
-            IncludeVehicleSupport();
+            vehicleOnly.Clear();
+            IncludeVehicleSupport(nextActive);
             bool androidMovementRefresh = !forcePhysicsSync &&
                 Application.platform == RuntimePlatform.Android;
             foreach (int i in active)

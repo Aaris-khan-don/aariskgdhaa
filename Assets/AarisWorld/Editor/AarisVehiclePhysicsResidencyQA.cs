@@ -134,8 +134,11 @@ namespace Aaris.MapReview.Editor
                 car.enabled = true;
                 Invoke(car, "OnEnable");
 
-                // External pushes/rolling must acquire the next floor while the
-                // observer remains fixed. No distance-based kinematic freeze.
+                // Keep the normal safety deadline out of the synthetic physics
+                // loop so only motion of the vehicle can trigger a grid pass.
+                Set(index, "nextCheck", float.PositiveInfinity);
+                int coverQuery = Get<int>(index, "query");
+                int supportBefore = Property(index, "VehicleSupportRefreshCount");
                 foreach (WheelCollider wheel in wheels) wheel.brakeTorque = 0f;
                 body.WakeUp();
                 float initialX = body.position.x;
@@ -145,6 +148,11 @@ namespace Aaris.MapReview.Editor
                     FixedCollider.Invoke(index, null);
                     physics.Simulate(.02f);
                 }
+                int supportChanges = Property(index, "VehicleSupportRefreshCount") - supportBefore;
+                int coverPasses = Get<int>(index, "query") - coverQuery;
+                report.AppendLine($"ROLLING_SUPPORT_CHANGES={supportChanges} COVER_PASSES={coverPasses}");
+                check(supportChanges > 0 && coverPasses == 0,
+                    "rolling-across-adjacent-floors-does-not-rescan-stationary-player");
                 report.AppendLine("ROLLING_POSITION=" + body.position.ToString("F3"));
                 check(body.position.x > initialX + 10f && body.position.y > 20f && bridgeB.enabled,
                     "rolling-car-acquires-next-floor-with-stationary-player");
@@ -165,6 +173,43 @@ namespace Aaris.MapReview.Editor
                 report.AppendLine("LANDED_POSITION=" + body.position.ToString("F3"));
                 check(body.position.y > 20f && body.position.y < 22f && remoteFloor.enabled,
                     "airborne-car-acquires-floor-before-native-landing");
+
+                check(!bridgeA.enabled && !bridgeB.enabled && !authoredOff.enabled,
+                    "moving-beyond-both-floors-releases-old-support");
+
+                // An actual observer move and an elapsed deadline must still
+                // rebuild coverage before physics, even with a moving pin.
+                player.transform.position += Vector3.forward * 3.1f;
+                body.position += Vector3.right * 2f;
+                coverQuery = Get<int>(index, "query");
+                FixedCollider.Invoke(index, null);
+                check(Get<int>(index, "query") == coverQuery + 1 && remoteFloor.enabled,
+                    "moving-player-refreshes-during-vehicle-step");
+                Set(index, "nextCheck", float.NegativeInfinity);
+                body.position -= Vector3.right * 2f;
+                FixedCollider.Invoke(index, null);
+                check(Get<int>(index, "query") == coverQuery + 2 && remoteFloor.enabled,
+                    "safety-deadline-refreshes-during-vehicle-step");
+
+                // Multiple cars may share one collider. Losing one pin must
+                // neither duplicate that floor nor retire the other car's bay.
+                var second = FixtureObject("Second parked vehicle", scene);
+                second.transform.position = new Vector3(257f, 20.72f, 0f);
+                second.AddComponent<AarisVehicleMotor>().Configure("QA", 20f, 1250f);
+                FixedCollider.Invoke(index, null);
+                check(remoteFloor.enabled && Property(index, "VehiclePinnedColliderCount") == 1 &&
+                    Get<List<int>>(index, "active").Count == 1,
+                    "two-cars-share-one-support-entry");
+                second.GetComponent<Rigidbody>().position = new Vector3(100f, 20.72f, 0f);
+                FixedCollider.Invoke(index, null);
+                check(bridgeA.enabled && remoteFloor.enabled && !authoredOff.enabled &&
+                    Property(index, "VehiclePinnedColliderCount") == 2,
+                    "second-car-acquires-separate-floor");
+                Object.DestroyImmediate(second);
+                FixedCollider.Invoke(index, null);
+                check(!bridgeA.enabled && remoteFloor.enabled &&
+                    Property(index, "VehiclePinnedColliderCount") == 1,
+                    "losing-one-car-retires-only-its-floor");
 
                 // Deliberately keep the motor component disabled across the
                 // pool cycle. Unity delivers neither a second OnDisable nor
