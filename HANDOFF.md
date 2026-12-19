@@ -1,3 +1,9 @@
+## 2026-12-20 — Iron-sight shoulder at a terrain tree
+
+[PR #348](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/348) merged as ffa74ba65c890a0f0e67d6ceaf0ca2d99b32833a from 44965fb4fe3ed5317be9708ffad89d2b4ce1dc33 on 5d0055d4e29b1584719f135b46d00dcfffcbb11d. Verified clean fast-forward, matching canonical main, tree 1ba489a8b2c63e65f669cae121dce5e3ab2ca574 and three files identical to the tested source. Four PR checks, branch sync and all seven main push workflows passed.
+
+Iron sights keep the shoulder clearance correction. The scope pose, touch gains and landing transition are unchanged. Unity 6000.3.26f1 headless Play Mode with AARIS_FOREST_FIRE=iron verified a shot, hold, yaw and release after a native drop. Oversized steps fell from four to zero at both 30 and 60 simulated Hz. Maximum steps fell from 0.7518 to 0.4667 m and 0.6845 to 0.2333 m respectively. Landing stayed in bounds. A separate temporary 60 Hz run toggled aim eight times, with 206 contacts and zero oversized steps. Removed that variant. Also passed 236 combat feel, 167 core, 122 mobile HUD and 30 Python checks, mobile hotpaths and the two Android symbol compiles against Editor references. Device touch, frame delivery and GPU cost remain unverified. Check open mobile pacing and touch branches before further changes.
+
 ## 2026-12-19 — Hip-fire camera jumps at a terrain tree
 
 [PR #347](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/347) merged as 5d0055d4e29b1584719f135b46d00dcfffcbb11d from b6366529b339826e6c9e1108f5544e1be8b1cd9c on 01935bb05a9971f496da3458b531e15534645870. Fast-forwarded the selected checkout. Local HEAD, canonical main, tree 91b6a16af9368b75e43a1f3ed6d73ed3a36fdb7e and all four files matched the tested source with clean Git status. Four PR checks, branch sync and 7 main push workflows passed.
