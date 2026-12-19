@@ -1,3 +1,11 @@
+## 2026-12-20 — Pending optional imports under Android frame pressure
+
+[PR #356](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/356) merged as f7069b281fca06e76813836c5df73e9ccb28a305 from 2c6c43da9f275da4a81d7a34c5f321b51114785c on b8375b631a15a8f160132b3de21fc3bcaf6e1e18. All five PR, one branch and seven main workflows passed. Clean selected checkout fast-forwarded to the canonical main SHA. The verified tree ff72b62043ad53dac504502cd6b81f1920e13180 matched the two tested files.
+
+The new replay failed on the parent when an 8 GB profile admitted a third optional import after pressure began with two requests still pending. Track parallel optional requests in EarlyUpdate and protect completion on recovery. During healthy frames, imports remain parallel. Replays cover 500 pending frames, repeated pressure changes, scene and model completion on different frames, new match reset and one poll per outstanding handle per frame. Passed 38157 Android streaming checks and 606 each for non-Android and Editor, 122216 mobile diagnostics assertions, 180 targeted Python tests, 19 separate evidence-auditor tests and the mobile hotpath guard. Android release and development symbols compiled against Unity Editor references. No APK or device frame measurements.
+
+This selectively advances the optional model portion of #262. Its old branch contains overlapping changes and should not be merged wholesale. Next check essential startup audio, weapon and loot imports without delaying the critical requests.
+
 ## 2026-12-20 — Match recovery and input across flight and landing
 
 [PR #349](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/349) merged as b8375b631a15a8f160132b3de21fc3bcaf6e1e18 from e9f770f364e83cbe5dfddf070ac09e7625012dbc on 7a16691f54b6064975b4af964d7bf42ee97d8532. Preserved the original c35a49c7b76f48241c289f20c2367db70f719269 and integrated current main. Three PR, two branch and six main workflows passed. The selected checkout was clean after fast-forward with canonical main and tree 0508893603c09b980771272fae49a4f4469999f2. Verified all 33 changed paths since #348 against the combined QA copy.
