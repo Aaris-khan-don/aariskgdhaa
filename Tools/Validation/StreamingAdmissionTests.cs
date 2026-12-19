@@ -1813,6 +1813,97 @@ internal static class StreamingAdmissionTests
         }
     }
 
+    private static void MidImportPressure()
+    {
+        Configure(8192, "Adreno 730");
+        var first = Load("rig");
+        var last = Load("vehicle");
+        Check(first != null && last != null, "Healthy imports were serialized");
+        for (int f = 2; f <= 501; f++)
+        {
+            Frame(f);
+            if (f == 3) first.isDone = true;
+            bool pressure = f <= 4 || f >= 498;
+            if (pressure) AarisMobileStreamingFrameGate.MarkSeverePressure();
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            if (pressure)
+            {
+                Check(Load() == null && Resources.requests == 2,
+                    "New import overlapped pre-pressure requests");
+                Check(!AarisMobileStreamingFrameGate.CanProbePlacement(
+                    AarisMobileStreamingFrameGate.Work.GroundLoot) &&
+                    !AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame() &&
+                    !AarisMobileStreamingFrameGate.TryClaimVehicleRetirement(),
+                    "Optional work ignored a pending import");
+            }
+            else Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&
+                AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+                "An old import kept throttling recovered frames");
+            Check(last.reads == f - 1 && first.reads == Math.Min(2, f - 1),
+                "Pending import polled repeatedly or completed request retained");
+        }
+        last.isDone = true;
+        Frame(502);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null && !AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame(),
+            "Recovery overlapped the final import integration");
+        Frame(503);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() != null && Load() != null && last.reads == 501,
+            "Parallel imports did not resume after integration");
+
+        Configure(8192, "Adreno 730");
+        first = Load();
+        first.isDone = true;
+        Frame(2);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(!AarisMobileStreamingFrameGate.PaceOptionalWork &&
+            AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+            "Healthy completion throttled optional work");
+        Frame(3);
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() != null && first.reads == 1, "Pressure inherited a finished request");
+
+        Configure(8192, "Adreno 730");
+        var scene = new AsyncOperation();
+        AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
+        last = Load();
+        Frame(2);
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null, "Mixed requests lost the pressure fence");
+        scene.isDone = true;
+        Frame(3);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null && last.reads == 2, "District completion masked the remaining import");
+        last.isDone = true;
+        Frame(4);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null, "Import completion after district recovery was missed");
+        Frame(5);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() != null && Load() != null, "Mixed completions latched pacing");
+
+        Configure(8192, "Adreno 730");
+        first = Load();
+        first.isDone = true;
+        Frame(2);
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null, "First pressured frame missed an import completion");
+        Frame(3);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        last = Load();
+        Check(last != null, "First completion suppressed future loads");
+        Configure(8192, "Adreno 730");
+        Frame(2);
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() != null && last.reads == 0, "Old match retained a pending import");
+        Console.WriteLine("MID_IMPORT_PRESSURE_PASS pendingFrames=500");
+    }
+
     private static void MidLoadPressure()
     {
         Configure(8192, "Adreno 730");
@@ -2860,6 +2951,7 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Pause retained district hold");
         ReceiverRetirementAdmission();
         VehicleRetirementFence();
+        MidImportPressure();
         PlacementAndPolling(); Hardware(); ImportFence(); EssentialAudioFence(); MidLoadPressure(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); RequiredDistrictProgress(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else
