@@ -1,3 +1,13 @@
+## 2026-12-19 — Compact radar during sustained gunfire
+
+[PR #342](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/342) merged as 15a6c68fd271d8ffbeca58d77f188380158d3680 from d2a07e17376860ba611dc29851baf99472408f45 on 11290333c10a97fd473c16dc85ec3b02375f1de7. The selected Codespace fast-forwarded cleanly to the tested tree 3d22b0b28f75a21aadd014572189f3fdc429639b. All five files matched the Play Mode project byte for byte. Both PR workflows, branch sync and five main push workflows passed.
+
+The compact radar previously picked the top six sounds and then hid gunshots, leaving no icons for nearby footsteps and vehicles when six shots outranked them. It now skips gunfire before ranking radar icons. The independent shot bearings, detailed HUD and expiry handling are preserved. The open full map uses a separate reusable six-event buffer in compact mode.
+
+Unity 6000.3.26f1 headless Play Mode alternated six distant and nearby gunshots with steps at 20 m and a vehicle at 30 m. Both cues were missing on 17 of 34 redraws before and 0 of 34 after. Full map markers still held all six nearby shots. The focused run passed 27 checks and the three-match suite passed 396. Android defines compiled against Editor references. Passed 18 Python tests, mobile hotpath checks, 853,358 controlled runtime assertions and 164 enemy cue assertions. A temporary mixed-queue sweep covered 12,000 windows.
+
+The calibrated recorder found zero GC.Alloc events on 32 warmed synchronous compact redraws on both revisions. This narrows the #340 investigation but does not attribute the wider LateUpdate events. Next isolate other tactical HUD activation and deferred canvas work during travel/combat. No APK, phone touch, GPU or device frame-time measurements.
+
 ## 2026-12-19 — Runway lobby and saved outfits
 
 [PR #341](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/341) merged as 11290333c10a97fd473c16dc85ec3b02375f1de7 from 7d1a802ed17043bef927b405c2f91ca0ca5db39a on c0a4c29eb3b66baa25b3196b5d71776b26e79180. The selected Codespace advanced by clean fast-forward to the tested tree c0b0282c63aabdb83051e003946cebb88db64263. All 19 Unity asset and script files matched the Play Mode test copy. All 2,020 LFS files were materialized. Four PR and seven main push workflows passed.
