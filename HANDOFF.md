@@ -1,3 +1,13 @@
+## 2026-12-19 — Fire release and rival model pacing merged
+
+[PR #330](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/330) merged as 7c254412b3e2e1118cf3c69b7034af6ab525e3c0. [PR #331](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/331) merged as 51ac3da043e0a65eebb4fc2f9be2230f63581488. The selected checkout advanced cleanly by fast-forward for both merges. Remote main, local HEAD, the tested Git tree and all six changed files matched. All five and seven respective main push workflows passed.
+
+#330 shares native lift validation between Fire and free look, ignores canceled native Fire drag travel and skips unchanged HUD updates. Unity 6000.3.26f1 headless Play Mode passed 120 mobile HUD and 396 tactical cases. The fixed forest route recorded zero jumps over 120 and 232 obstructed frames at 30 and 60 Hz. Separate simulated pointer tests covered 90 release combinations and 600 stable frames.
+
+#331 limits the detailed model builds in TickRival to one per match frame after existing budget checks. In a temporary instrumented 100-rival run, five calls took 9.82 ms combined in one frame. One model per frame reduced that burst, with visible proxies, simulation and physical receivers still independent. The production limiter replay and 11 rival distance tests passed. Short Play Mode confirmed retirement and restoration of hit receivers and the five-renderer model. Two 30-second uninstrumented combat runs recorded 1,801 and 1,800 loaded intervals with p95 of 16.741 and 16.730 ms. The first BotWake warmup intervals were 32.95 and 23.76 ms. Android symbols compiled with Roslyn and Editor references. No Android Player build or device test.
+
+Pending investigation: one 175.55 ms warmup interval eight frames after the QA setup burst had no work or activity flags and 904 bytes allocated. It did not repeat. The first run streamed CanalMarket, the second EasternPort. Do not assume causality from asynchronous durations. Correlate district starts/completions to frame indices and repeat the same route before changing streaming. Benchmark actual Android rendering and input latency separately.
+
 ## 2026-12-19 — Fire release and HUD checks in progress
 
 [PR #330](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/330) at 83f6c158ce110405f982e453642604adbc05b969 builds on merged #329. Both PR workflows passed. The isolated candidate passed 90 simulated native pointer releases, 600 steady HUD frames, three orphan recovery tests, the runtime native work fixture and Android/non-Android streaming fixtures. Unity 6000.3.26f1 compiled the candidate and is importing the project for the mobile HUD run. Pending Play Mode and forest sweep validation before merge and checkout sync.
