@@ -16,6 +16,7 @@ namespace Aaris.MapReview
         private AarisBattleHUD.Action kind;
         private Image background, symbol;
         private bool dragAim, iconPressed;
+        private bool? lastSelected, lastArmed;
         private RectTransform bounds;
         // Fire and Jump are hold actions: multiple fingers may overlap.
         // The action remains held until the LAST finger releases, unlike
@@ -53,6 +54,10 @@ namespace Aaris.MapReview
 
         internal void SetSelected(bool selected)
         {
+            // A second button can keep Fire selected after this thumb lifts.
+            // Track the local press separately so its icon still springs back.
+            if (lastSelected == selected && iconPressed == HasPointers) return;
+            lastSelected = selected;
             Color tint = selected || HasPointers ? Selected :
                 kind == AarisBattleHUD.Action.Fire ? AarisMobileHudStyle.Warm : Normal;
             if (background != null && background.color != tint) background.color = tint;
@@ -68,9 +73,12 @@ namespace Aaris.MapReview
 
         internal void ShowFireSymbol(bool armed)
         {
+            if (lastArmed == armed) return;
             Sprite desired = AarisMobileHudStyle.SpriteFor(armed ?
                 AarisMobileHudStyle.Icon.Fire : AarisMobileHudStyle.Icon.Fist);
             if (symbol.sprite != desired) symbol.sprite = desired;
+            if (desired != null) lastArmed = armed;
+            else lastArmed = null;
         }
 
         public void OnPointerDown(PointerEventData eventData)
@@ -129,12 +137,33 @@ namespace Aaris.MapReview
             // the last sample. Count only new, coherent travel by this owner.
             if (dragAim && owner != null && aimPositionKnown &&
                 eventData.pointerId == aimPointerId && heldPointers.Contains(aimPointerId))
-            {
-                Vector2 remaining = eventData.position - lastAimPosition;
-                if (remaining.sqrMagnitude > 0f && Vector2.Dot(remaining, eventData.delta) > 0f)
-                    owner.ForwardLookDelta(remaining);
-            }
+                FinishFireDrag(eventData);
             ReleasePointer(eventData.pointerId);
+        }
+
+        private void FinishFireDrag(PointerEventData eventData)
+        {
+            // Legacy uGUI sends PointerUp for both Ended and Canceled.
+            // Only this module maps pointer IDs directly to native fingers.
+            if (eventData.pointerId >= 0 && EventSystem.current != null &&
+                EventSystem.current.currentInputModule is StandaloneInputModule)
+            {
+                int count = Input.touchCount;
+                for (int i = 0; i < count; i++)
+                {
+                    Touch touch = Input.GetTouch(i);
+                    if (touch.fingerId != eventData.pointerId) continue;
+                    if (AarisThirdPersonPlayer.TryFinishLook(touch, lastAimPosition, out Vector2 delta))
+                        owner.ForwardLookDelta(delta);
+                    return;
+                }
+                if (count > 0) return;
+            }
+
+            // Mouse, synthetic pointers and other modules have no native phase.
+            Vector2 remaining = eventData.position - lastAimPosition;
+            if (remaining.sqrMagnitude > 0f && Vector2.Dot(remaining, eventData.delta) > 0f)
+                owner.ForwardLookDelta(remaining);
         }
 
         private void ReleasePointer(int pointerId)
