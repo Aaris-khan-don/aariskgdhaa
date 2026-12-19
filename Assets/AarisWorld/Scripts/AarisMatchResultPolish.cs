@@ -85,6 +85,9 @@ namespace Aaris.MapReview
             if (group == null) group = card.gameObject.AddComponent<CanvasGroup>();
             PresentationComplete = false;
             group.alpha = 0f;
+            // A transparent CanvasGroup can still accept a combat tap.
+            // The full-screen shade underneath keeps swallowing touches.
+            group.blocksRaycasts = group.interactable = false;
             started = Time.unscaledTime;
             ApplySafeArea(0f);
         }
@@ -135,6 +138,8 @@ namespace Aaris.MapReview
                 }
             }
             ApplySafeArea(eased);
+            if (!PresentationComplete && t >= 1f)
+                group.blocksRaycasts = group.interactable = true;
             PresentationComplete = t >= 1f;
         }
 

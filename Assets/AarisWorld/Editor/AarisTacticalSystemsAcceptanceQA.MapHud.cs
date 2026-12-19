@@ -337,6 +337,8 @@ namespace Aaris.MapReview.Editor
             return false;
         }
 
+        private static bool leavingMatch;
+
         private static void MapHudRestart()
         {
             if (!capturedRestartHud)
@@ -352,6 +354,45 @@ namespace Aaris.MapReview.Editor
                 RequestScreenshot("map-hud-after-play-again");
                 return;
             }
+            if (!leavingMatch)
+            {
+                var map = ((RectTransform)Read(awareness, "mapButton")).GetComponent<Button>();
+                var page = (RectTransform)Read(awareness, "mapPage");
+                var prompt = (RectTransform)Read(awareness, "leavePage");
+                var confirm = prompt.Find("Confirm leave").GetComponent<Button>();
+                Tap(map);
+                Call(awareness, "HandleBack");
+                Check(!MapBlocksInput() && !prompt.gameObject.activeInHierarchy,
+                    "Back closes the map without requesting an exit");
+                Call(awareness, "HandleBack");
+                Check(MapBlocksInput() && prompt.gameObject.activeInHierarchy && !matchEnd.IsFinished,
+                    "Back during play requires confirmation");
+                Call(awareness, "HandleBack");
+                Check(!MapBlocksInput() && !prompt.gameObject.activeInHierarchy, "Back cancels the prompt");
+                Tap(map);
+                Tap(page.Find("Leave match").GetComponent<Button>());
+                battle.SetFireHeld(true);
+                inventory.ToggleAim();
+                Check(MapBlocksInput() && !battle.FireHeld && !inventory.Aiming && Time.timeScale > 0f,
+                    "Leave confirmation blocks combat input while the match stays live");
+                Tap(prompt.Find("Stay").GetComponent<Button>());
+                confirm.onClick.Invoke(); // Delayed pointer from the dismissed prompt.
+                Check(!matchEnd.IsFinished && !MapBlocksInput() && !AudioListener.pause,
+                    "Keep playing rejects a stale confirmation");
+                Tap(map);
+                Tap(page.Find("Leave match").GetComponent<Button>());
+                Tap(confirm);
+                confirm.onClick.Invoke();
+                Check(matchEnd.IsFinished && Time.timeScale == 0f && AudioListener.pause && !health.IsDead &&
+                    GameObject.Find("Defeat Screen") == null, "Confirmed departure ends the round without a death");
+                leavingMatch = true;
+                phaseStarted = Time.unscaledTime;
+                return;
+            }
+            Require(Time.unscaledTime - phaseStarted < 60f, "LEAVE_MATCH_TIMEOUT");
+            if (motor != null || GameObject.Find("Start match") == null) return;
+            Check(launchLoads == 3 && worldUnloads == 3 && Time.timeScale > 0f && !AudioListener.pause,
+                "A single confirmed departure restores the active lobby after the third match");
             Finish(true, "");
         }
 

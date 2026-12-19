@@ -4,6 +4,9 @@ Android **0.3.0 / code 6** adds bounded building physics, a read-only terrain CP
 
 A saved 2 km × 2 km Unity URP island with a visible 1.78 m human reference player.
 Use **Unity 6000.3.26f1 / URP 17.3**. Open `Assets/AarisWorld/Scenes/AarisMatchLoading.unity` for the same lobby used on a cold launch. Open `Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity` directly for world inspection.
+
+Drag the lobby character to rotate it, choose an outfit with the arrows and press **Start match**. Tap **Eject** to jump and use a fresh tap on **Open** to deploy your parachute. Once flight controls appear, use **Back** or **Esc** to request a return to the lobby. After landing you can also use **Map → Leave match**. The round keeps running until you confirm. [Match flow and Editor checks](Docs/ANDROID_WORLD_ENTRY_AND_RESIDENCY.md#lobby-checks)
+
 Clone with Git LFS and fetch the actual assets before opening or building.
 The scene, player prefab, materials, terrain trees and road meshes are already saved in the repository. **No Unity Cloud pre-method, export method or scene-generation command is required.** Open the scene or build the checked-in project normally.
 

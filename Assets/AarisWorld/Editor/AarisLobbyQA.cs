@@ -13,15 +13,19 @@ using Object = UnityEngine.Object;
 namespace Aaris.MapReview.Editor
 {
     // Dedicated batch Play Mode. Exercise the same three controls that ship,
-    // then visit the actual island and return via the production result screen.
+    // then visit the actual island and return via the result or map controls.
     public static class AarisLobbyQA
     {
         const string Key = "Aaris.LobbyQA";
         const string Pref = "aaris.hero.outfit.v1";
         static int lastFrame, step, afterFrame, loads;
         static long fullIndices;
+        static int selectedLook;
         static bool failed;
         static string pending;
+        static float ejectedAt;
+        static bool ExitViaMap => Environment.GetEnvironmentVariable("AARIS_LOBBY_EXIT_VIA_MAP") == "1";
+        static bool ExitInFlight => Environment.GetEnvironmentVariable("AARIS_LOBBY_EXIT_IN_FLIGHT") == "1";
         static string Folder => Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR");
 
         internal static void PressStartIfReady()
@@ -40,6 +44,8 @@ namespace Aaris.MapReview.Editor
             Directory.CreateDirectory(Folder);
             for (int i = 0; i < SceneManager.sceneCount; i++)
                 Check(!SceneManager.GetSceneAt(i).isDirty, "Unsaved scene");
+            foreach (var view in Resources.FindObjectsOfTypeAll<SceneView>())
+                if (view != null) view.Close();
             AarisTacticalSystemsAcceptanceQA.ConfigureLandscapeGameView();
             EditorSceneManager.OpenScene(AarisMatchLoading.LaunchScenePath);
             SessionState.SetBool(Key + "saved", PlayerPrefs.HasKey(Pref));
@@ -115,7 +121,7 @@ namespace Aaris.MapReview.Editor
                 if (pending != null)
                 {
                     if (!File.Exists(pending) || new FileInfo(pending).Length < 1024) return;
-                    CheckBackdrop(pending);
+                    if (step <= 4) CheckBackdrop(pending);
                     pending = null;
                 }
                 Advance();
@@ -156,18 +162,143 @@ namespace Aaris.MapReview.Editor
 
         static void Click(Button b)
         {
+            Canvas.ForceUpdateCanvases();
             var pos = RectTransformUtility.WorldToScreenPoint(null, b.transform.position);
             var pointer = new PointerEventData(EventSystem.current) { position = pos };
             var hits = new System.Collections.Generic.List<RaycastResult>();
             EventSystem.current.RaycastAll(pointer, hits);
             Check(Screen.safeArea.Contains(pos) && hits.Count > 0 && hits[0].gameObject.GetComponentInParent<Button>() == b,
-                "Button unreachable " + b.name);
+                $"Button unreachable {b.name} at {pos}, first hit {(hits.Count > 0 ? hits[0].gameObject.name : "none")}");
+            ExecuteEvents.Execute(b.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+            ExecuteEvents.Execute(b.gameObject, pointer, ExecuteEvents.pointerUpHandler);
             ExecuteEvents.Execute(b.gameObject, pointer, ExecuteEvents.pointerClickHandler);
+        }
+
+        static void CheckInterruptedDrag(GameObject turn, Transform actor)
+        {
+            var first = new PointerEventData(EventSystem.current) { pointerId = 11, delta = Vector2.right * 90f };
+            var second = new PointerEventData(EventSystem.current) { pointerId = 12, delta = Vector2.left * 90f };
+            var before = actor.rotation;
+            ExecuteEvents.Execute(turn, first, ExecuteEvents.beginDragHandler);
+            ExecuteEvents.Execute(turn, second, ExecuteEvents.beginDragHandler);
+            ExecuteEvents.Execute(turn, second, ExecuteEvents.dragHandler);
+            Check(Quaternion.Angle(before, actor.rotation) < .01f, "Second finger stole the active rotation");
+            ExecuteEvents.Execute(turn, first, ExecuteEvents.endDragHandler);
+            ExecuteEvents.Execute(turn, second, ExecuteEvents.dragHandler);
+            bool transferred = Quaternion.Angle(before, actor.rotation) > 10f;
+            ExecuteEvents.Execute(turn, second, ExecuteEvents.endDragHandler);
+
+            ExecuteEvents.Execute(turn, first, ExecuteEvents.beginDragHandler);
+            turn.SendMessage("OnApplicationPause", true, SendMessageOptions.DontRequireReceiver);
+            turn.SendMessage("OnApplicationPause", false, SendMessageOptions.DontRequireReceiver);
+            before = actor.rotation;
+            ExecuteEvents.Execute(turn, first, ExecuteEvents.dragHandler);
+            bool ignoredStale = Quaternion.Angle(before, actor.rotation) < .01f;
+            before = actor.rotation;
+            ExecuteEvents.Execute(turn, second, ExecuteEvents.beginDragHandler);
+            ExecuteEvents.Execute(turn, second, ExecuteEvents.dragHandler);
+            bool recovered = Quaternion.Angle(before, actor.rotation) > 10f;
+            ExecuteEvents.Execute(turn, second, ExecuteEvents.endDragHandler);
+            Debug.Log($"AARIS_LOBBY_DRAG transfer={transferred} ignoredStale={ignoredStale} recovered={recovered}");
+            Check(transferred && ignoredStale && recovered, "Interrupted lobby rotation did not recover");
+            before = actor.rotation;
+            ExecuteEvents.Execute(turn, first, ExecuteEvents.beginDragHandler);
+            turn.SendMessage("OnApplicationFocus", false);
+            turn.SendMessage("OnApplicationFocus", true);
+            ExecuteEvents.Execute(turn, first, ExecuteEvents.dragHandler);
+            Check(Quaternion.Angle(before, actor.rotation) < .01f, "Lost focus retained a drag");
+            ExecuteEvents.Execute(turn, second, ExecuteEvents.beginDragHandler);
+            ExecuteEvents.Execute(turn, second, ExecuteEvents.cancelHandler);
+            ExecuteEvents.Execute(turn, second, ExecuteEvents.dragHandler);
+            Check(Quaternion.Angle(before, actor.rotation) < .01f, "Cancelled drag rotated the hero");
+        }
+
+        static void CheckScore(string name, string maximum)
+        {
+            var counter = GameObject.Find(name).GetComponent<Text>();
+            string live = counter.text;
+            // Exercise the actual font, Canvas scale and mesh even on a run
+            // where the player hasn't made any eliminations.
+            counter.text = maximum;
+            Canvas.ForceUpdateCanvases();
+            var glyphs = counter.cachedTextGenerator;
+            Debug.Log($"AARIS_LOBBY_SCORE {name} live={live} maximum={maximum} vertices={glyphs.vertexCount} " +
+                $"lines={glyphs.lineCount} preferred={counter.preferredWidth} width={counter.rectTransform.rect.width}");
+            Check(glyphs.lineCount == 1 && counter.preferredWidth <= counter.rectTransform.rect.width &&
+                glyphs.vertexCount >= 4 * maximum.Length, "Clipped score " + name);
+            counter.text = live;
+        }
+
+        static void ExitLiveMatch()
+        {
+            var drop = Object.FindFirstObjectByType<AarisOfflineDrop>();
+            if (step == 9)
+            {
+                if (Time.time - ejectedAt < .45f) return;
+                Check(drop.IsFreefall, "A single tap also opened the canopy");
+                Click(ButtonNamed("Open parachute"));
+                Check(drop.IsUnderCanopy, "Parachute touch did not deploy");
+                if (ExitInFlight)
+                {
+                    drop.GetComponent<AarisTacticalAwareness>().SendMessage("HandleBack");
+                    afterFrame = Time.frameCount + 6;
+                    step = 15;
+                    return;
+                }
+                // As in the tactical suite, use a temporary landing surface.
+                // No scene data is saved by this batch Editor.
+                var floor = new GameObject("QA landing support", typeof(BoxCollider));
+                floor.transform.position = drop.transform.position + Vector3.down * 9f;
+                floor.GetComponent<BoxCollider>().size = new Vector3(80f, .5f, 80f);
+                Physics.SyncTransforms();
+                step++;
+                return;
+            }
+            if (step == 10)
+            {
+                if (!drop.HasLanded || !AarisTacticalAwareness.IsVisible) return;
+                Click(ButtonNamed("Open map"));
+                pending = Path.Combine(Folder, "map.png");
+                Check(!File.Exists(pending), "Use a new output path");
+                ScreenCapture.CaptureScreenshot(pending);
+                step++;
+                afterFrame = Time.frameCount + 3;
+                return;
+            }
+            if (step == 11)
+            {
+                Click(ButtonNamed("Leave match"));
+                pending = Path.Combine(Folder, "leave.png");
+                Check(!File.Exists(pending), "Use a new output path");
+                ScreenCapture.CaptureScreenshot(pending);
+                afterFrame = Time.frameCount + 3;
+                step++;
+                return;
+            }
+            if (step == 12)
+            {
+                CheckScore("ALIVE count", "101");
+                CheckScore("KILLS count", "100");
+                Click(ButtonNamed("Stay"));
+                step++;
+                return;
+            }
+            // A newly enabled canvas needs a render before the next raycast.
+            if (step == 13) { Click(ButtonNamed("Open map")); step++; return; }
+            if (step == 14) { Click(ButtonNamed("Leave match")); step++; return; }
+            if (ExitInFlight)
+                Check(drop.IsUnderCanopy && GameObject.Find("Drop Canvas") == null,
+                    "Flight controls still own the leave prompt");
+            Click(ButtonNamed("Confirm leave"));
+            Check(GameObject.Find("Returning to lobby") != null, "Departure was not accepted");
+            Debug.Log(ExitInFlight ? "AARIS_LOBBY_AIR_RETURN" : "AARIS_LOBBY_MAP_RETURN");
+            step = 8;
         }
 
         static void Advance()
         {
             var path = SceneManager.GetActiveScene().path;
+            if (step >= 9) { ExitLiveMatch(); return; }
             if (step == 6)
             {
                 if (path != AarisMatchLoading.WorldScenePath) return;
@@ -177,18 +308,45 @@ namespace Aaris.MapReview.Editor
                 var end = motor.GetComponent<AarisOfflineMatchEnd>();
                 if (coat == null || end == null) return;
                 Check(loads == 1 && GameObject.Find("Aaris Lobby") == null, "Duplicate world or retained preview");
-                Check(coat.GetComponent<SkinnedMeshRenderer>().sharedMesh.GetIndexCount(0) < fullIndices,
-                    "Selected jacket missing on player");
+                var equipped = typeof(AarisVanguardCoat).GetProperty("Equipped",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                Check(equipped != null && Convert.ToInt32(equipped.GetValue(coat)) == selectedLook,
+                    "World player has a different outfit from the lobby");
+                Check((coat.GetComponent<SkinnedMeshRenderer>().sharedMesh.GetIndexCount(0) < fullIndices) ==
+                    (selectedLook == 1), "Incorrect player jacket cut");
+                if (ExitViaMap || ExitInFlight)
+                {
+                    if (GameObject.Find("Eject") == null) return;
+                    Click(ButtonNamed("Eject"));
+                    Check(motor.GetComponent<AarisOfflineDrop>().IsFreefall, "Eject touch did not enter freefall");
+                    Check(coat.GetComponent<SkinnedMeshRenderer>().enabled == (selectedLook != 2),
+                        "Eject restored the wrong garment");
+                    ejectedAt = Time.time;
+                    step = 9;
+                    return;
+                }
                 Debug.Log("AARIS_LOBBY_WORLD_SELECTED");
                 end.WinMatch();
+                var result = ButtonNamed("Play Again");
+                Check(!result.IsInteractable(), "Invisible result accepted a combat tap");
+                result.onClick.Invoke();
+                Check(result.interactable, "A queued callback started an early restart");
+                Check(!motor.GetComponent<AarisOfflineDrop>().isActiveAndEnabled &&
+                    GameObject.Find("Drop Canvas") == null, "Flight HUD retained input on the result");
                 afterFrame = Time.frameCount + 4;
                 step++;
                 return;
             }
             if (step == 7)
             {
+                var result = ButtonNamed("Play Again");
+                var card = result.GetComponentInParent<AarisMatchResultPolish>();
+                if (card == null || !card.PresentationComplete) return;
+                Check(result.IsInteractable(), "Completed result cannot return to the lobby");
                 Debug.Log("AARIS_LOBBY_RETURN");
-                Click(ButtonNamed("Play Again"));
+                Click(result);
+                result.onClick.Invoke();
+                Check(!result.interactable, "Return started more than once");
                 step++;
                 return;
             }
@@ -214,8 +372,10 @@ namespace Aaris.MapReview.Editor
             long indices = skin.sharedMesh.GetIndexCount(0);
             if (step == 8)
             {
-                Check(Time.timeScale > 0f && !AudioListener.pause && loads == 1 && indices < fullIndices &&
-                    PlayerPrefs.GetInt(Pref) == 1, "Round trip lost outfit or pause state");
+                Check(Time.timeScale > 0f && !AudioListener.pause && loads == 1 &&
+                    (indices < fullIndices) == (selectedLook == 1) && skin.enabled == (selectedLook != 2) &&
+                    PlayerPrefs.GetInt(Pref) == selectedLook, "Round trip lost outfit or pause state");
+                Debug.Log("AARIS_LOBBY_ROUND_TRIP look=" + selectedLook);
                 Finish(true);
                 return;
             }
@@ -245,12 +405,15 @@ namespace Aaris.MapReview.Editor
             ExecuteEvents.Execute(turn, drag, ExecuteEvents.dragHandler);
             ExecuteEvents.Execute(turn, drag, ExecuteEvents.endDragHandler);
             Check(Quaternion.Angle(initial, preview.transform.rotation) > 20f, "Drag failed to rotate the hero");
+            CheckInterruptedDrag(turn, preview.transform);
             Click(ButtonNamed("Next outfit"));
             Check(PlayerPrefs.GetInt(Pref) == 0, "Next did not wrap");
             Click(ButtonNamed("Previous outfit"));
             Check(PlayerPrefs.GetInt(Pref) == 3, "Previous did not wrap");
+            selectedLook = int.Parse(Environment.GetEnvironmentVariable("AARIS_LOBBY_LOOK") ?? "1");
+            Check(selectedLook >= 0 && selectedLook < 4, "Look must be 0 to 3");
             Click(ButtonNamed("Next outfit"));
-            Click(ButtonNamed("Next outfit"));
+            for (int i = 0; i < selectedLook; i++) Click(ButtonNamed("Next outfit"));
             step++;
         }
 
