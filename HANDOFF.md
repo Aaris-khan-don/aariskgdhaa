@@ -1,3 +1,14 @@
+## 2026-12-19 — Green grass and stable distant foliage
+
+[PR #335](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/335) merged as a18ee58a7d9589c110628634d9d82d27c7894180 from 36ca02c0a058f725b371357fa4e906ee983474e0 on top of #334. The selected checkout was fast-forwarded and verified against main.
+
+Adjusted two-sided grass lighting and live blade colour, grass terrain tints, tree texture filtering, crown wind, angled billboard overlap and detached leaf visibility. Native meshes and placements are unchanged. The repeatable batch camera methods are documented in Docs/AARIS_FOLIAGE_REACTIONS.md.
+
+Unity 6000.3.26f1 compiled 216 tree, 36 terrain detail and 6 falling leaf variants across OpenGL Core, GLES3 and Vulkan. Native landing checks admitted 31 of 32 sampled paths, matching the established result. Editor camera comparisons at 125 and 210 m reduced three-frame reversals from 64 to 34 in 108 frames. Dark pixels in the fixed grass-and-ground foreground went from 6.21% to 0.64%. Elevated views were also checked. Two tree compiler processes exited abnormally during shutdown after successful compilation. A final run with the test controlling Editor shutdown exited cleanly. The camera and contact checks exited cleanly.
+
+No APK was built. Physical Android camera motion, frame time and sustained thermal performance still need device testing.
+
+
 ## 2026-12-19 — Android district loads during pressure and recovery
 
 [PR #334](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/334) merged as 864af8732ac75329e161a6babc159f20f718a06d from 47fe3b1420198d18a6a21e9232fdc9c02f1ec095. All five PR and seven main push workflows passed. The selected checkout advanced cleanly from 3505a681471fa371fedc786ca0ab851f7a40c406 by fast-forward. The merged tree and both files matched the tested sources.
