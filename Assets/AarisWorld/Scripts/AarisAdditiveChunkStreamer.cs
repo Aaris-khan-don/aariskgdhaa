@@ -317,10 +317,18 @@ namespace Aaris.MapReview
             float loadTail = Mathf.Max(observedLoadSeconds * 1.35f, observedLoadTailSeconds);
             float leadSeconds = Mathf.Max(lookaheadSeconds, Math.Min(maxLoadAwareLeadSeconds,
                 loadTail + pollSeconds + transitionCooldownSeconds));
-            float stepX = sampledVelocity.x * leadSeconds, stepZ = sampledVelocity.y * leadSeconds;
-            // A scheduling poll can land between observation ticks. Guard
-            // against applying a velocity from before an intervening teleport.
-            float travelLimit = teleportRejectSpeed * (now - previousSampleAt);
+            // IO completion and admission retries can offset polling from
+            // movement samples. Use fresh travel after the policy's minimum
+            // interval so a stop or reversal cannot warm the old route.
+            float age = now - previousSampleAt;
+            float vx = sampledVelocity.x, vz = sampledVelocity.y;
+            if (age >= 0.05f)
+                AarisChunkStreamingPolicy.SampleVelocity(current.x, current.z,
+                    previousSample.x, previousSample.z, age, maxPredictedSpeed,
+                    teleportRejectSpeed, out vx, out vz);
+            float stepX = vx * leadSeconds, stepZ = vz * leadSeconds;
+            // Even a shorter interval can contain a teleport.
+            float travelLimit = teleportRejectSpeed * age;
             float sinceX = current.x - previousSample.x, sinceZ = current.z - previousSample.z;
             if (!(sinceX * sinceX + sinceZ * sinceZ <= travelLimit * travelLimit))
                 stepX = stepZ = 0f;

@@ -576,6 +576,41 @@ internal static class AdditiveChunkStreamingTests
     }
 #endif
 
+    private static void CheckTurnDuringCooldown()
+    {
+        // Native completion offsets polling from movement samples. At 1.36 s
+        // the latest periodic velocity still points east from the 1.25 s sample.
+        foreach (float x in new[] { 5f, 8f, 11f })
+        {
+            ResetScene();
+            var target = new Transform();
+            const string next = "Assets/CellAfterTurn.unity";
+            var manager = MakeMultiple(target,
+                new AarisAdditiveChunkStreamer.Chunk {
+                    scenePath = Path, center = new Vector2(0, 0), halfExtents = new Vector2(20, 20)
+                },
+                new AarisAdditiveChunkStreamer.Chunk {
+                    scenePath = next, center = new Vector2(148, 0), halfExtents = new Vector2(20, 20)
+                });
+            Frame(manager, target, 1f, 0f);
+            SceneManager.Finish();
+            Frame(manager, target, 1.10f, 3f);
+            Frame(manager, target, 1.25f, 8f);
+            Frame(manager, target, 1.36f, x);
+            if (x > 8f)
+                Check(SceneManager.loadCount == 2 && SceneManager.pendingPath == next,
+                    "continuing toward a district preserves lookahead");
+            else
+            {
+                Check(SceneManager.loadCount == 1,
+                    "reversing or stopping during cooldown must not load the abandoned route");
+                Frame(manager, target, 1.65f, 40f);
+                Check(SceneManager.loadCount == 2 && SceneManager.pendingPath == next,
+                    "actual entry after a turn still loads required detail");
+            }
+        }
+    }
+
     private static void CheckDrivingPrefetch()
     {
         // Both endpoints miss the curved corner, but the swept road passes it.
@@ -629,6 +664,7 @@ internal static class AdditiveChunkStreamingTests
         CheckUnavailableScene();
         CheckCameraPrefetch();
         CheckDrivingPrefetch();
+        CheckTurnDuringCooldown();
 #if UNITY_ANDROID && !UNITY_EDITOR
         CheckOverloadedDistrict();
         CheckRequiredTransitionRetries();
