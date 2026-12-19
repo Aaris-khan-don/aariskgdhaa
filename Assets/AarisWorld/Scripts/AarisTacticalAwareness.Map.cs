@@ -21,6 +21,7 @@ namespace Aaris.MapReview
         private readonly Image[] attackerBearings = new Image[2];
         private readonly Image[] overviewAttackers = new Image[2];
         private Image overviewBounty;
+        private readonly AarisTacticalSoundEvent[] overviewEvents = new AarisTacticalSoundEvent[SoundDisplayCount];
         private readonly Image[] overviewSounds = new Image[SoundDisplayCount];
         private readonly BagWeapon[] bagWeapons = new BagWeapon[2];
         private readonly Text[] bagValues = new Text[7];
@@ -498,11 +499,16 @@ namespace Aaris.MapReview
             PlaceOverview(overviewPin, hasWaypoint, waypoint);
             PlaceOverview(overviewDrop, hasAirdrop, airdropPosition);
 
+            // The full map still shows shots. Only rank its separate list
+            // while open, and reuse the detailed HUD list when available.
+            bool detailed = AarisMobileHudStyle.DetailedHud;
+            var events = detailed ? visibleSounds : overviewEvents;
+            int count = detailed ? visibleSoundCount : sounds.CopyVisible(playerPosition, Time.time, events);
             for (int i = 0; i < SoundDisplayCount; i++)
             {
-                var sound = visibleSounds[i];
+                var sound = events[i];
                 Image marker = overviewSounds[i];
-                bool live = i < visibleSoundCount && sound.ExpiresAt > Time.time;
+                bool live = i < count && sound.ExpiresAt > Time.time;
                 PlaceOverview(marker, live, sound.Position);
                 if (!live) continue;
                 Sprite sprite = SoundSprite(sound.Kind);

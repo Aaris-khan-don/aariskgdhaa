@@ -438,8 +438,8 @@ namespace Aaris.MapReview
         private void DrawSounds(float heading, float now)
         {
             Vector3 listener = transform.position;
-            visibleSoundCount = sounds.CopyVisible(listener, now, visibleSounds);
             bool detailed = AarisMobileHudStyle.DetailedHud;
+            visibleSoundCount = sounds.CopyVisible(listener, now, visibleSounds, includeGunfire: detailed);
             Vector2 safeSize = detailed ? safeRoot.rect.size : Vector2.zero;
             for (int i = 0; i < SoundDisplayCount; i++)
             {
@@ -448,12 +448,6 @@ namespace Aaris.MapReview
                 if (detailed && i < EdgeDisplayCount) SetActive(edgeSounds[i].gameObject, visible);
                 if (!visible) continue;
                 AarisTacticalSoundEvent sound = visibleSounds[i];
-                if (!detailed && sound.Kind == AarisTacticalSoundKind.Gunfire)
-                {
-                    // Compact gunfire cues use the two threat arrows on the map rim.
-                    SetActive(radarSounds[i].gameObject, false);
-                    continue;
-                }
                 Vector3 delta = sound.Position - listener;
                 delta.y = 0f;
                 float distance = delta.magnitude;

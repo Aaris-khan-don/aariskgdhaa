@@ -724,6 +724,20 @@ internal static class RuntimeNativeWorkTests
         Check(Math.Abs(q.ShotAt(0).ExpiresAt - 1.75f) < .0001f, "Burst expiry failed");
         q.ResetForNewMatch();
         for (int i = 0; i < q.ShotSlots; i++) Check(q.ShotAt(i).ExpiresAt == 0, "Shot leaked across restart");
+
+        q.TryPush(AarisTacticalSoundKind.Footstep, new Vector3(20,0,0), zero, 101, false, 1f);
+        q.TryPush(AarisTacticalSoundKind.Vehicle, new Vector3(30,0,0), zero, 102, false, 1f);
+        for (int i = 1; i <= 6; i++) q.TryPush(fire, new Vector3(i,0,0), zero, i, false, 1f);
+        Check(q.CopyVisible(zero,1.1f,visible, includeGunfire: false) == 2 &&
+            visible[0].SourceId == 101 && visible[1].SourceId == 102 && visible[2].ExpiresAt == 0,
+            "Compact radar lost steps or engines to hidden gunfire");
+        Check(q.ShotAt(0).SourceId == 6 && q.Count == 8 &&
+            q.CopyVisible(zero,1.1f,visible) == 6 && visible[5].Kind == fire,
+            "Filtering compact icons changed the shot shortlist or full map");
+        Check(q.CopyVisible(zero,2f,visible, includeGunfire: false) == 0 &&
+            visible[0].ExpiresAt == 0 && q.Count == 6, "Expired radar entries left stale icons");
+        Check(q.CopyVisible(zero,2.5f,visible, includeGunfire: false) == 0 && q.Count == 0,
+            "Filtered shots stopped aging out");
     }
 
     private static void FocusTransfer()
