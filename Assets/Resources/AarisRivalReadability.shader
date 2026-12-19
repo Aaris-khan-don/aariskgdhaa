@@ -67,21 +67,19 @@ Shader "Aaris/Rival Distant Readability"
                 // Vertex occlusion only attenuates fill light. Retain direct
                 // sun and the existing silhouette at grazing angles.
                 output.positionCS = RivalPositionCS(input.positionOS.xyz);
-                // Olive multiplication used to collapse the blue fabric into
-                // the same tones as shaded leaves at only a few pixels wide.
-                // Recover cool skylight on cloth and keep gear darker. Use
-                // depth and lens scale already available to the vertex stage.
-                // The flight material has a white base and keeps its colours.
-                half rangeFade = (half)saturate((output.positionCS.w - 90.0) * (1.0 / 110.0));
-                // At 2x only a few samples cover a torso. Preserve strong
-                // light/dark separation there and bring out fabric at 4x/6x.
-                half lens = (half)saturate((UNITY_MATRIX_P._m11 - 3.5) * .18);
-                half contrast = rangeFade * (.72h + .28h * lens) * saturate((1.0h - _BaseColor.r) * 1.6h);
-                half cloth = saturate(fabric * 1.6h - .6h);
-                half textile = saturate((.94h - input.tint.r) * 3.0h);
-                half3 paint = lerp(_BaseColor.rgb, _BaseColor.rgb * .50h +
-                    half3(.0h, .008h, .045h + .23h * lens) * cloth, contrast * textile);
-                output.light = paint * pigment * (indirect * input.tint.a + sky +
+                // On a sub-pixel shoulder, averaging olive with the grass
+                // erased the torso. Keep a sand-coloured shoulder and helmet
+                // above a charcoal vest. Use sole-relative height, so zoom
+                // doesn't recolour the same rival. White-base flight gear
+                // bypasses the gradient. Lighting, depth and fog still apply.
+                half rangeFade = (half)saturate((output.positionCS.w - 72.0) / 108.0);
+                half contrast = rangeFade * saturate((1.0h - _BaseColor.r) * 1.6h);
+                half y = (half)input.positionOS.y;
+                half shoulder = saturate((y - 1.32h) * 9.0h);
+                half3 canvas = half3(.84h, .67h, .425h) * lerp(half3(1,1,1), palette, .35h * fabric);
+                half3 fatigues = pigment * half3(.021h, .028h, .038h);
+                half3 paint = lerp(_BaseColor.rgb * pigment, lerp(fatigues, canvas, shoulder), contrast);
+                output.light = paint * (indirect * input.tint.a + sky +
                     sun.color * sun.distanceAttenuation * (diffuse * .58h + rim * _RimStrength));
                 output.fog = ComputeFogFactor(output.positionCS.z);
                 return output;

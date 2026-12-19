@@ -61,7 +61,11 @@ class AndroidAudioBootTest(unittest.TestCase):
         self.assertIn("essentialAudioCompletionFrame = -1;", gate)
         harness = (ROOT / "Tools/Validation/StreamingAdmissionTests.cs").read_text()
         self.assertIn("private static void EssentialAudioFence()", harness)
-        self.assertIn("ImportFence(); EssentialAudioFence(); AdditiveSceneFence();", harness)
+        # Verify the actual Android entry point, including the pressure
+        # transition between the essential clip and additive scene tests.
+        android = harness.split("public static void Main()", 1)[1].split("#else", 1)[0]
+        self.assertRegex(android, r"ImportFence\(\);\s+EssentialAudioFence\(\);\s+"
+                                  r"MidLoadPressure\(\);\s+AdditiveSceneFence\(\);")
 
     def test_optional_loads_are_staggered_after_base(self):
         body = SOURCE.split("private IEnumerator LoadOptionalFoleyAcrossFrames()", 1)[1].split("#endif", 1)[0]

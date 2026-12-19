@@ -10,6 +10,18 @@ namespace Aaris.MapReview
     {
         internal const float DamageNumberSeconds = .78f;
 
+        // The third-person camera can see a fighter standing between the
+        // lens and the shooter. The barrel must never turn back to hit them.
+        // Use the view heading, not the hips, which lag during a quick flick.
+        internal static bool InFrontOfShooter(Vector3 view, Vector3 fromShooter) =>
+            view.x * fromShooter.x + view.z * fromShooter.z > 0f;
+
+        // A five-degree hip cone alone admits a body 13 m to the side at
+        // 150 m. Keep generous close-range thumb assistance, but bound how
+        // far off the sight ray a non-direct distant shot can be corrected.
+        internal static bool WithinAssistRadius(float squared, float along) =>
+            squared - along * along <= 1.6f * 1.6f;
+
         internal static Color DamageNumberColor(bool headshot, float damage)
         {
             if (headshot) return new Color(1f, .08f, .065f, 1f);

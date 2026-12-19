@@ -120,8 +120,15 @@ namespace Aaris.MapReview
         // Leave the reticle clear while retaining the same wall sweep.
         private const float HipShoulderOffset = 0.55f;
         private const float AdsShoulderOffset = 0.60f;
-        private const float AdsFollowDistance = 2.2f;
+        private const float AdsFollowDistance = 1.55f;
         private const float CameraAimReferenceDistance = 40f;
+        // Both offsets stay inside the player's capsule. The centre of the
+        // optic follows the stance eye, including a steep uphill/downhill aim.
+        private const float OpticForward = .12f, OpticRight = .06f;
+        private Vector3 opticFocus;
+        private Quaternion priorOrbit = Quaternion.identity;
+        private Vector3 priorPivot;
+        private bool usingOptic;
         // Camera recoil is a transient presentation offset, not a permanent
         // mutation of the player's base aim. Automatic fire can accumulate
         // climb while the same spring settles smoothly between bursts.
@@ -145,6 +152,32 @@ namespace Aaris.MapReview
                 AarisMobileStreamingFrameGate.ProtectInteraction(
                     AarisMobileStreamingFrameGate.FrameActivity.Scope, 2);
 #endif
+            if (nextFov > 0f && weaponAimFov <= 0f)
+            {
+                usingOptic = weaponInventory != null && weaponInventory.ActiveScopePower > 0;
+                opticFocus = new Vector3(HipShoulderOffset, 0f, CameraAimReferenceDistance);
+                if (usingOptic && followCamera != null)
+                {
+                    // Measure depth once while raising the sight. Preserve the
+                    // point beneath the reticle as the view crosses the shoulder.
+                    // No target reference, steering or repeated tracking ray.
+                    Transform view = followCamera.transform;
+                    var sight = new Ray(view.position, view.forward);
+                    float reach = Mathf.Max(CameraAimReferenceDistance,
+                        weaponInventory.Current.Spec.rangeMetres) + followDistance;
+                    // Use the last rendered arm, even when a wall pushed it
+                    // inward or the previous scope was still being lowered.
+                    // A fixed 40 m convergence shifts a 480 m shot by >5 m.
+                    Vector3 point = Physics.Raycast(sight, out RaycastHit hit, reach, WorldMask,
+                        QueryTriggerInteraction.Ignore) ? hit.point : sight.GetPoint(reach);
+                    Vector3 local = Quaternion.Inverse(priorOrbit) * (point - priorPivot);
+                    if (local.z > 0f)
+                    {
+                        local.z = Mathf.Max(3f, local.z);
+                        opticFocus = local;
+                    }
+                }
+            }
             weaponAimFov = nextFov;
             if (nextFov <= 0f)
             {
@@ -565,17 +598,33 @@ namespace Aaris.MapReview
             return new Vector2(pixels.x * (86.4f * fraction), pixels.y * (72f * fraction));
         }
 
+        // Input (including a fire-button drag) arrives before Update commits
+        // the lens change. Use the FOV this frame will display. Sampling last
+        // frame's angle makes a drag jump during a 6x raise at low frame rates.
+        private float SwipeLookScale(float dt)
+        {
+            if (followCamera == null || normalCameraFovTangent <= 0f) return 1f;
+            float current = followCamera.fieldOfView;
+            bool aiming = weaponAimFov > 0f;
+            float target = aiming ? weaponAimFov : normalCameraFov;
+            if (!aiming && current >= target) return 1f;
+            float previewVelocity = lensVelocity;
+            float rendered = StepLens(current, target, aiming, dt, ref previewVelocity);
+            return Mathf.Min(1f, Mathf.Tan(rendered * .5f * Mathf.Deg2Rad) / normalCameraFovTangent);
+        }
+
         private void Look(Vector2 delta)
         {
             // Match the airborne camera's device-independent drag response.
             // Keep the serialized sensitivity as a user-tunable multiplier.
             // Upward touch movement looks up in both gameplay phases.
-            Vector2 turn = SwipeDegrees(delta, Screen.height) *
-                (lookSensitivity / 0.12f * AimLookScale);
-            float yawStep = turn.x;
-            float pitchStep = turn.y;
+            Vector2 turn = SwipeDegrees(delta, Screen.height) * (lookSensitivity / 0.12f);
+            float scale = SwipeLookScale(Mathf.Clamp(Time.deltaTime, 0f, .15f));
+            float yawStep = turn.x * scale;
+            float pitchStep = turn.y * scale;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (yawStep * yawStep + pitchStep * pitchStep >= 36f)
+            // Protect an equally fast on-screen turn at every magnification.
+            if (turn.sqrMagnitude >= 36f)
                 AarisMobileStreamingFrameGate.ProtectInteraction(
                     AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
 #endif
@@ -1009,24 +1058,27 @@ namespace Aaris.MapReview
             if (followCamera != null)
             {
                 float currentFov = followCamera.fieldOfView;
-                float fovError = targetFov - currentFov;
-                // Avoid a native camera property write forever after the
-                // sprint / ADS blend has visually converged. Snap its last
-                // tiny fraction so subsequent steady frames do no work.
-                if (Mathf.Abs(fovError) > 0.001f)
-                {
-                    // Keep the last step below a tenth of a percent of the
-                    // lens angle so a high-power scope has no final jump.
-                    if (Mathf.Abs(fovError) <= 0.1f && Mathf.Abs(fovError) <= targetFov * .001f)
-                    {
-                        lensVelocity = 0f;
-                        followCamera.fieldOfView = targetFov;
-                    }
-                    else followCamera.fieldOfView = AarisCombatFeel.AdvanceLens(
-                        currentFov, targetFov, weaponAimFov > 0f, dt, ref lensVelocity);
-                }
-                else lensVelocity = 0f;
+                float nextFov = StepLens(currentFov, targetFov, weaponAimFov > 0f, dt, ref lensVelocity);
+                if (nextFov != currentFov) followCamera.fieldOfView = nextFov;
             }
+        }
+
+        private static float StepLens(float currentFov, float targetFov, bool aiming,
+            float dt, ref float velocity)
+        {
+            float fovError = targetFov - currentFov;
+            if (Mathf.Abs(fovError) > 0.001f)
+            {
+                // Keep the final step below a tenth of a percent even at 6x.
+                if (Mathf.Abs(fovError) <= 0.1f && Mathf.Abs(fovError) <= targetFov * .001f)
+                {
+                    velocity = 0f;
+                    return targetFov;
+                }
+                return AarisCombatFeel.AdvanceLens(currentFov, targetFov, aiming, dt, ref velocity);
+            }
+            velocity = 0f;
+            return currentFov;
         }
 
         private static Quaternion TravelFacing(Vector3 resolvedPlanarVelocity, Quaternion heading, bool reverse)
@@ -1342,7 +1394,7 @@ namespace Aaris.MapReview
             float hideDistance = magnifiedAds ? 1.15f : 0.85f;
             float restoreDistance = magnifiedAds ? 1.35f : 1.25f;
             float boundary = playerVisualsHiddenForCamera ? restoreDistance : hideDistance;
-            bool hide = magnifiedAds ||
+            bool hide = magnifiedAds || (usingOptic && weaponAimFov > 0f) ||
                 (cameraPosition - pivot).sqrMagnitude < boundary * boundary;
             if (hide == playerVisualsHiddenForCamera) return;
             int mask = followCamera.cullingMask;
@@ -1373,6 +1425,8 @@ namespace Aaris.MapReview
             cameraTravel = Vector3.zero;
             centeredUntil = treeRecoveryUntil = 0f;
             weaponCameraBlend = 0f;
+            usingOptic = false;
+            lensVelocity = 0f;
             wallContact = default;
             aerialCameraHandoffUntil = -10f;
         }
@@ -1483,13 +1537,18 @@ namespace Aaris.MapReview
             Vector3 sightLine = orbit * Vector3.forward;
             distance = UpwardOrbitDistance(distance, sightLine.y);
             Vector3 wanted = shoulder - sightLine * distance;
-            // The old half-metre look target converged through the player's
-            // back. Share one shoulder origin for position and distant focus
-            // in both hip-fire and ADS, leaving the centre reticle forward.
-            // This remains the sole third-person aim camera; no extra render
-            // target, FPP mode or change to camera/muzzle hit checks is added.
             Vector3 aimReference = shoulder +
                 sightLine * CameraAimReferenceDistance;
+            if (usingOptic)
+            {
+                // Let the existing position spring carry the whole raise.
+                // Cascading the shoulder blend and that spring would leave
+                // the camera behind the actor after the lens has zoomed.
+                if (weaponAimFov > 0f)
+                    wanted = pivot + sightLine * OpticForward + shoulderAxis * OpticRight;
+                aimReference = pivot + orbit * opticFocus;
+                if (weaponAimFov <= 0f && weaponCameraBlend == 0f) usingOptic = false;
+            }
             // The follow spring must not integrate a whole multi-second Android
             // app hitch in one rendered frame. Use the same bounded delta as
             // stance/character presentation; instant camera handoffs still
@@ -1547,6 +1606,8 @@ namespace Aaris.MapReview
             Quaternion rotation = Quaternion.LookRotation(aimReference - next, Vector3.up);
             if (landingHandoff)
                 rotation = Quaternion.Slerp(followCamera.transform.rotation, rotation, 1f - Mathf.Exp(-17f * recoilDt));
+            priorOrbit = orbit;
+            priorPivot = pivot;
             followCamera.transform.SetPositionAndRotation(next, rotation);
         }
         private void LateUpdate()
@@ -1605,6 +1666,8 @@ namespace Aaris.MapReview
             if (followCamera != null) followCamera.fieldOfView = normalCameraFov;
             weaponAimFov = -1f;
             weaponCameraBlend = 0f;
+            usingOptic = false;
+            lensVelocity = 0f;
             ResetWeaponPresentation();
             lastMouse = Input.mousePosition;
             // Start the normal locomotion immediately. Only the shared camera
@@ -1623,6 +1686,8 @@ namespace Aaris.MapReview
             ResetWeaponPresentation();
             weaponAimFov = -1f;
             weaponCameraBlend = 0f;
+            usingOptic = false;
+            lensVelocity = 0f;
             if (followCamera != null &&
                 !Mathf.Approximately(followCamera.fieldOfView, normalCameraFov))
                 followCamera.fieldOfView = normalCameraFov;
@@ -1675,6 +1740,8 @@ namespace Aaris.MapReview
             if (followCamera != null) followCamera.fieldOfView = normalCameraFov;
             weaponAimFov = -1f;
             weaponCameraBlend = 0f;
+            usingOptic = false;
+            lensVelocity = 0f;
             cameraVelocity = Vector3.zero;
             ClearInput(); PlaceCamera(true);
         }

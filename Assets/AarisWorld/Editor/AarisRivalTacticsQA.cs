@@ -454,11 +454,14 @@ namespace Aaris.MapReview.Editor
             blocker.transform.localScale = new Vector3(5f, 4f, .5f);
             blocker.GetComponent<MeshRenderer>().sharedMaterial = coverMaterial;
             camera.farClipPlane = 600f;
-            camera.backgroundColor = new Color(.32f, .43f, .26f);
+            Quaternion facing = target.transform.rotation;
+            Color background = camera.backgroundColor;
             try
             {
                 for (int tier = 2; tier <= 6; tier += 2)
                 {
+                    camera.backgroundColor = new Color(.32f, .43f, .26f);
+                    target.transform.rotation = facing;
                     float range = tier == 2 ? 240f : tier == 4 ? 360f : 480f;
                     string stem = "rival-" + tier + "x-" + range.ToString("F0");
                     camera.fieldOfView = 2f * Mathf.Rad2Deg *
@@ -487,10 +490,34 @@ namespace Aaris.MapReview.Editor
                     target.SetActive(false);
                     Color32[] solid = CapturePng(camera, stem + "-solid.png", false);
                     Check(ChangedPixels(hidden, solid) == 0, stem + " actual pixels fully occluded by solid cover");
+                    blocker.SetActive(false);
+                    // One palette has to work against shaded trees and pale
+                    // open terrain, including a much narrower side profile.
+                    for (int side = 0; side < 2; ++side)
+                    {
+                        string pose = stem + (side == 0 ? "-shade" : "-sand");
+                        camera.backgroundColor = side == 0 ? new Color(.13f,.18f,.14f) : new Color(.72f,.65f,.52f);
+                        target.transform.rotation = Quaternion.Euler(0f, side == 0 ? 48f : 90f, 0f) * facing;
+                        target.SetActive(false);
+                        Color32[] clear = CapturePng(camera, pose + "-clear.png", false);
+                        target.SetActive(true);
+                        Color32[] body = CapturePng(camera, pose + "-body.png", false);
+                        int strong = 0, total = 0;
+                        for (int i = 0; i < body.Length; i++)
+                        {
+                            int delta = (54 * (body[i].r - clear[i].r) + 183 * (body[i].g - clear[i].g) +
+                                19 * (body[i].b - clear[i].b)) / 256;
+                            total += Math.Abs(delta);
+                            if (Math.Abs(delta) >= 20) strong++;
+                        }
+                        Check(strong >= 2, pose + " luma-contrast>=20 pixels=" + strong + " total=" + total);
+                    }
                 }
             }
             finally
             {
+                target.transform.rotation = facing;
+                camera.backgroundColor = background;
                 target.SetActive(true);
                 Object.DestroyImmediate(blocker);
             }
@@ -1017,6 +1044,11 @@ namespace Aaris.MapReview.Editor
                     "An expired investigation enforces a fresh listening delay");
                 target.transform.position = Origin + Vector3.forward * 60f;
                 box.enabled = false; Physics.SyncTransforms();
+                var support = new GameObject("Retreat floor").AddComponent<BoxCollider>();
+                support.transform.SetParent(root.transform);
+                support.transform.position = Origin + Vector3.down * .1f;
+                support.size = new Vector3(13f, .2f, 13f);
+                Physics.SyncTransforms();
                 Set(bot, "carriedGun", null);
                 Check(!selection(), "Unarmed actor cannot reserve distant player threat slot");
                 var retreat = Bound<Func<float, Vector3, float, bool, bool, bool>>(bot, "TryBreakContact");
@@ -1045,6 +1077,31 @@ namespace Aaris.MapReview.Editor
                     "An exposed shotgun reload still needs space");
                 Check(retreat(16f, Vector3.forward, 2f, true, false),
                     "A point blank collision still triggers separation");
+                // Block the favoured diagonal halfway to the first support
+                // sample. Its endpoint alone would still look free.
+                box.enabled = true;
+                wall.transform.position = Origin + new Vector3(-.77f, 1f, -1.03f);
+                box.size = new Vector3(.42f, 2f, .24f);
+                Physics.SyncTransforms();
+                Check(retreat(21f, Vector3.forward, 2f, true, false) &&
+                    ((Vector3)Field(Bot, "breakawayHeading").GetValue(bot)).x > .5f,
+                    "A real wall across the preferred path sends the retreat down the clear lane");
+                wall.transform.position = Origin + new Vector3(0f, 1f, -1.03f);
+                box.size = new Vector3(4f, 2f, .24f);
+                Physics.SyncTransforms();
+                Check(!retreat(26f, Vector3.forward, 2f, true, false) &&
+                    (float)Field(Bot, "cornerHoldUntil").GetValue(bot) > 26f,
+                    "A trapped rival faces the player without pushing either blocked lane");
+                box.enabled = false;
+                support.size = new Vector3(7f, .2f, 5f);
+                Physics.SyncTransforms();
+                Check(retreat(27f, Vector3.forward, 2f, true, false) &&
+                    (float)Field(Bot, "breakawayUntil").GetValue(bot) < 27.7f,
+                    "A short supported lane gets a brake before the edge");
+                support.enabled = false;
+                Physics.SyncTransforms();
+                Check(!retreat(32f, Vector3.forward, 2f, true, false),
+                    "A missing landing on both sides cancels a blind retreat");
             }
             finally { Object.DestroyImmediate(root); }
         }

@@ -1565,8 +1565,14 @@ namespace Aaris.MapReview.Editor
                     throw new InvalidOperationException("REAL_SCOPE_SHOT_NOT_DAMAGING_" + guns[i] +
                         " fired=" + fired + " ammo=" + inventory.Current.Magazine +
                         " hp=" + victimHp.CurrentHealth);
-                VerifyFixtureOutgoingHud(hud, preparedDamageNumbers, popupIndex,
-                    Mathf.Max(1, spec.pellets), "SCOPE_" + guns[i]);
+                // This fixture has exactly one victim. Even a multi-pellet
+                // shot must display one label for its actual total HP loss.
+                int displayedLoss = Mathf.Max(1, Mathf.CeilToInt(before - victimHp.CurrentHealth - .0001f));
+                VerifyFixtureOutgoingHud(hud, preparedDamageNumbers, popupIndex, 1,
+                    "SCOPE_" + guns[i], displayedLoss.ToString(CultureInfo.InvariantCulture));
+                Note("SHOT " + guns[i] + " pellets=" + spec.pellets + " lost=" +
+                    (before - victimHp.CurrentHealth).ToString("F3", CultureInfo.InvariantCulture) +
+                    " shown=" + preparedDamageNumbers[popupIndex].text);
                 Note("PASS " + guns[i] + " scope=" + spec.scopePower +
                     " Red-Lock, " + expected[i] + ", physical bullet, " +
                     (CompactHud ? "reused compact hit marker and damage labels" : "HUD damage popup"));

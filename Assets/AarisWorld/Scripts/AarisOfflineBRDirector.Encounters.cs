@@ -156,15 +156,34 @@ namespace Aaris.MapReview
             return true;
         }
 
-        private static bool CanDodge(Vector3 feet, Vector3 side)
+        private bool CanDodge(Vector3 feet, Vector3 side)
         {
-            Vector3 at = feet + Vector3.up * .9f;
-            const float travel = 1.8f;
-            return !Physics.SphereCast(at, .22f, side, out _, travel,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
-                Physics.Raycast(at + side * travel, Vector3.down, out RaycastHit ground, 1.55f,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
-                ground.normal.y > .75f && ground.point.y <= feet.y + .42f;
+            // A chest-height ray can miss a barrier at the knees or head.
+            // Check both steps of the dodge before committing to a side.
+            Vector3 stride = side * .9f;
+            return ClearRetreatStep(feet, feet + stride, out Vector3 first) &&
+                ClearRetreatStep(first, first + stride, out _);
+        }
+
+        // Probe only when a close, visible threat triggers a retreat. The
+        // controller still resolves the real movement and any later changes.
+        // Check the intermediate landing separately so a cliff or balcony
+        // gap cannot be mistaken for a clear sprint to a distant floor.
+        private bool ClearRetreatStep(Vector3 from, Vector3 candidate, out Vector3 to)
+        {
+            if (!TryGroundedCoverPoint(candidate, out to)) return false;
+            Vector3 step = to - from;
+            if (owner != null && owner.WouldCrossInactiveCover(from, step, includeActive: true))
+                return false;
+            return !Physics.CapsuleCast(from + Vector3.up * .46f, from + Vector3.up * 1.45f,
+                .29f, step.normalized, step.magnitude, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+        }
+
+        private float RetreatDuration(Vector3 from, Vector3 heading)
+        {
+            if (!ClearRetreatStep(from, from + heading * 2.35f, out Vector3 first)) return 0f;
+            return ClearRetreatStep(first, first + heading * 2.8f, out _) ? 1.35f : .58f;
         }
 
         internal enum Approach { Push, Patient, Balanced, Cautious }
@@ -256,6 +275,10 @@ namespace Aaris.MapReview
             private Vector3 bearing, origin, lastSound, soundTravel;
             private float side, startedAt, heardAt, travelAt, lateralHold;
             private bool blocked, heard, checkingOtherSide, bothBlocked;
+
+            // A player crossing the line of sight is already closing one
+            // lane. Cut to the other side while the sighting is fresh.
+            internal float RetreatSide(float fallback) => lateralHold > 0f && side != 0f ? -side : fallback;
 
             internal void Observe(Vector3 feet, Vector3 current, Vector3 previous, float seconds)
             {

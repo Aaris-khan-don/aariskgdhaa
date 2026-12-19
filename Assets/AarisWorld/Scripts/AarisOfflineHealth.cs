@@ -175,10 +175,8 @@ namespace Aaris.MapReview
             ResolveDamage(amount, attacker, false, false, blastOrigin, AarisDamageKind.Explosion);
         }
 
-        internal void ApplyImpactDamage(float amount, GameObject attacker, Vector3 impactOrigin)
-        {
+        internal float ApplyImpactDamage(float amount, GameObject attacker, Vector3 impactOrigin) =>
             ResolveDamage(amount, attacker, false, false, impactOrigin, AarisDamageKind.Impact);
-        }
 
         public void ApplyHitDamage(float amount, GameObject attacker, bool headshot)
         {
