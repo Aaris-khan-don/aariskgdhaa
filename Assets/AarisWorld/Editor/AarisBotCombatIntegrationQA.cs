@@ -6,6 +6,7 @@ using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Animations;
 using UnityEngine.Playables;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -817,6 +818,7 @@ namespace Aaris.MapReview.Editor
         private static void VerifyNearRivalRendererCulling(StringBuilder report)
         {
             var root = new GameObject("Temporary rival render-only culling QA");
+            PlayableGraph graph = default;
             try
             {
                 var botNode = new GameObject("Behind-camera combatant");
@@ -845,7 +847,9 @@ namespace Aaris.MapReview.Editor
                     BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
                 Check(body != null && (bool)body.GetValue(bot) && ((Behaviour)bot).enabled,
                     "near hidden rival remains a live targetable actor", report);
-                var graph = PlayableGraph.Create("QA restarted hidden graph");
+                graph = PlayableGraph.Create("QA restarted hidden graph");
+                var output = AnimationPlayableOutput.Create(graph, "QA rival animator", animator);
+                output.SetSourcePlayable(AnimationMixerPlayable.Create(graph, 1));
                 graph.Play();
                 Set(bot, "graph", graph);
                 Set(bot, "hasAnimations", true);
@@ -861,6 +865,10 @@ namespace Aaris.MapReview.Editor
             finally
             {
                 Object.DestroyImmediate(root);
+                // Edit-mode fixtures can skip the rival's normal OnDestroy.
+                // Release the graph even when an assertion failed before
+                // ownership reached the temporary rival.
+                if (graph.IsValid()) graph.Destroy();
             }
         }
 
