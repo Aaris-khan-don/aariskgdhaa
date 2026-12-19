@@ -52,6 +52,46 @@ These are hard work limits, not handset timing measurements. There is no claim
 of zero GPU/CPU cost, a guaranteed FPS gain, or a fixed percentage reduction in
 power consumption.
 
+## Foliage visibility
+
+Each detached card uses the same visible size, aspect ratio and coverage in
+the colour and depth passes. Below 12 projected square pixels it is culled.
+From 12 to 24 square pixels the filtered silhouette fades in. This estimate
+uses the card before tumble so each turn through an edge-on pose does not
+toggle visibility. The physical size still governs contact.
+
+For standing trees the mesh and billboard share a crown wave. Its amplitude
+falls smoothly from 72 to 160 m. The horizontal atlas cap only contributes at
+higher viewing elevations. The colour atlases preserve alpha coverage and
+use trilinear filtering with species-specific bias. Live grass uses an upward
+lighting frame on both sides of each blade. Dry seed heads retain their
+warmer pigment and the root colour still blends toward the sampled ground.
+
+### Repeatable camera checks
+
+Run a graphics-enabled Editor in batch mode with a clean, disposable project
+copy. Use the same graphics API and quality settings for both revisions.
+Pass one of these methods to `-executeMethod` and use `-quit`.
+
+| Method | Sampling |
+| --- | --- |
+| `Aaris.MapReview.Editor.AarisFoliageStabilityQA.Run` | Six trees near the camera, then 72, 125 and 210 m. Move the projection by one output pixel over eight intervals with the wind fixed. Inspect six detail models at four angles. |
+| `Aaris.MapReview.Editor.AarisFoliageStabilityQA.RunWind` | Keep the camera fixed at each tree distance. Step the wind clock through 25 samples over 0.8 seconds. |
+
+The `AARIS_FOLIAGE_STABILITY_READBACKS` log entry points to the first frame
+of each sequence and `metrics.csv`. The tree level is a forced LOD. For ground
+details the same column gives viewing angle in degrees. Counts accumulate per
+sequence. An isolated pixel differs from its four direct neighbours, including
+one-pixel holes. A reversal switches between foreground and background and
+back again in three frames. Inspect these counts alongside total silhouette
+coverage so that removing foliage cannot masquerade as an improvement.
+
+The RGB means and dark count exclude blue background fringes. Divide
+`dark` by `solid` for the fraction with all three channels below 55 on the
+eight-bit readback. These measurements describe the controlled views.
+Check the actual terrain, LOD transitions and frame pacing separately on a
+phone.
+
 ## Main implementation files
 
 | File | Responsibility |
