@@ -15,6 +15,17 @@ namespace Aaris.MapReview
         internal static AarisThirdPersonPlayer InputPlayer => instance != null ? instance.player : null;
         internal static bool HasDueFireInput => instance != null &&
             instance.actions != null && instance.actions.HasDueFireInput;
+        internal static bool HasHeldButton
+        {
+            get
+            {
+                if (instance == null) return false;
+                foreach (var button in instance.buttons)
+                    if (button != null && button.HasPointers) return true;
+                return false;
+            }
+        }
+
         internal static bool OwnsFireDrag(int id)
         {
             if (instance == null || instance.actions == null || !instance.actions.FireHeld) return false;

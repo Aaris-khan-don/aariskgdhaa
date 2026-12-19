@@ -36,6 +36,9 @@ namespace Aaris.MapReview
         private int frameCount, nextFrameIndex, stallsOver50, stallsOver100;
         private float maxFrameMs, nextReportAt, gestureStartedAt, gestureReadyAt;
         private int gestureFingers;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private readonly Touch[] gestureStartTouches = new Touch[4];
+#endif
         private bool gestureConsumed, overlayVisible, recording, writerFailed;
         private string csvPath, display = "";
         private GUIStyle overlayStyle;
@@ -668,6 +671,7 @@ namespace Aaris.MapReview
 
         private void OnApplicationPause(bool paused)
         {
+            if (paused) gestureFingers = 0;
             if (!capturing) return;
             if (paused)
             {
@@ -691,20 +695,53 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             int fingers = Input.touchCount;
             int gesture = fingers == 3 || fingers == 4 ? fingers : 0;
-            if (gesture == 0)
+            // Never turn a sustained Fire/Jump chord or camera drag into
+            // diagnostic UI or disk logging. Require release before rearming.
+            if (fingers < 3)
             {
                 gestureFingers = 0;
                 gestureConsumed = false;
                 return;
             }
-            if (gesture != gestureFingers)
+            if (gestureConsumed) return;
+            if (gesture == 0 || AarisBattleHUD.HasHeldButton)
+            {
+                gestureConsumed = true;
+                return;
+            }
+            bool starting = gesture != gestureFingers;
+            float tolerance = Screen.height * .02f;
+            for (int i = 0; i < gesture; i++)
+            {
+                Touch touch = Input.GetTouch(i);
+                if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
+                {
+                    gestureConsumed = true;
+                    return;
+                }
+                if (starting)
+                {
+                    gestureStartTouches[i] = touch;
+                    continue;
+                }
+                // The touch array can reorder. Measure displacement from
+                // the original hold so even a slow swipe cancels it.
+                int slot = 0;
+                while (slot < gesture && gestureStartTouches[slot].fingerId != touch.fingerId) slot++;
+                if (slot == gesture || touch.phase == TouchPhase.Began ||
+                    (touch.position - gestureStartTouches[slot].position).sqrMagnitude > tolerance * tolerance)
+                {
+                    gestureConsumed = true;
+                    return;
+                }
+            }
+            if (starting)
             {
                 gestureFingers = gesture;
                 gestureStartedAt = Time.unscaledTime;
-                gestureConsumed = false;
                 return;
             }
-            if (gestureConsumed || Time.unscaledTime < gestureReadyAt ||
+            if (Time.unscaledTime < gestureReadyAt ||
                 Time.unscaledTime - gestureStartedAt < GestureHoldSeconds)
                 return;
             gestureConsumed = true;

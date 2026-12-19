@@ -1972,8 +1972,74 @@ static class MobileDiagnosticsTests
         Require(!governor.Fast, "A failed trial kept repeating in the same match");
     }
 
+    private sealed class GestureFixture
+    {
+        enum KeyCode { F8, F9 }
+        enum TouchPhase { Began, Moved, Stationary, Ended, Canceled }
+        struct Point
+        {
+            public float x;
+            public float sqrMagnitude => x * x;
+            public static Point operator -(Point a, Point b) => new Point { x = a.x - b.x };
+        }
+        struct Touch { public int fingerId; public Point position; public TouchPhase phase; }
+        static class AarisBattleHUD { public static bool HasHeldButton; }
+        static class Input
+        {
+            public static int touchCount;
+            public static bool GetKeyDown(KeyCode key) => false;
+            public static Touch[] samples = new Touch[4];
+            public static Touch GetTouch(int i) => samples[i];
+        }
+        const float GestureHoldSeconds = 1.2f, GestureReleaseSeconds = .6f;
+        readonly Touch[] gestureStartTouches = new Touch[4];
+        bool overlayVisible, recording, gestureConsumed;
+        float gestureReadyAt, gestureStartedAt;
+        int gestureFingers;
+        void SetOverlay(bool value) => overlayVisible = value;
+        void SetLogging(bool value) => recording = value;
+        void HandleControls() { /* CONTROLS */ }
+
+        void Frame(int count, float now)
+        {
+            Input.touchCount = count;
+            Time.unscaledTime = now;
+            HandleControls();
+        }
+
+        public static void Test()
+        {
+            var g = new GestureFixture();
+            for (int i = 0; i < 4; i++)
+                Input.samples[i] = new Touch { fingerId = i, phase = TouchPhase.Stationary };
+            AarisBattleHUD.HasHeldButton = true;
+            g.Frame(3, 0); g.Frame(3, 1.3f);
+            Require(!g.overlayVisible, "Three-finger Fire opened diagnostics");
+            g.Frame(4, 2); g.Frame(4, 3.3f);
+            Require(!g.recording, "Four-finger Fire started CSV");
+            AarisBattleHUD.HasHeldButton = false;
+            g.Frame(0, 4); g.Frame(3, 5);
+            Input.samples[0].position.x += Screen.height * .03f;
+            g.Frame(3, 6.3f);
+            Require(!g.overlayVisible, "Aiming drag opened diagnostics");
+            g.Frame(0, 7); g.Frame(3, 8);
+            Input.samples[1].fingerId = 15;
+            g.Frame(3, 9.3f);
+            Require(!g.overlayVisible, "Replacement contact inherited a hold");
+            g.Frame(0, 10); g.Frame(3, 11);
+            Array.Reverse(Input.samples, 0, 3);
+            g.Frame(3, 12); Require(!g.overlayVisible, "Early overlay");
+            g.Frame(3, 12.3f); g.Frame(3, 14);
+            Require(g.overlayVisible, "Stable reordered hold must toggle once");
+            g.Frame(0, 15); g.Frame(4, 16); g.Frame(4, 17.3f);
+            g.Frame(3, 18); g.Frame(3, 19.4f);
+            Require(g.recording && g.overlayVisible, "Releasing CSV also toggled overlay");
+        }
+    }
+
     public static void Main()
     {
+        GestureFixture.Test();
         TestGroundCadence();
         TestSparseGroundStalls();
         WorldFrameFixture.Test();
