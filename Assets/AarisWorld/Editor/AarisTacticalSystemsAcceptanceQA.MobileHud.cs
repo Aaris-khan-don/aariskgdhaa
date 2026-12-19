@@ -31,6 +31,51 @@ namespace Aaris.MapReview.Editor
         private static Vector3 mobileCarOrigin;
         private static AarisVehicleHUD mobileVehicleHud;
 
+        private static void VerifyCompactSoundTurnover()
+        {
+            var icons = (Image[])Read(awareness, "radarSounds");
+            var queue = Read(awareness, "sounds");
+            var draw = (Action<float, float>)Delegate.CreateDelegate(typeof(Action<float, float>),
+                awareness, awareness.GetType().GetMethod("DrawSounds", Members));
+            Vector3 here = motor.transform.position;
+            float now = Time.time;
+            Call(queue, "ResetForNewMatch");
+            Require(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep,
+                here + Vector3.right * 20f, -71001) &&
+                AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Vehicle,
+                here + Vector3.forward * 30f, -71002), "COMPACT_SOUND_SETUP");
+            long events = 0;
+            int missing = 0;
+            using (var meter = new AarisCombatSoakAllocationScope())
+            {
+                // Alternate six far and six near reports from the same sources.
+                // Warm both paths first. Measure just the synchronous redraw.
+                for (int pass = 0; pass < 34; pass++)
+                {
+                    float range = pass % 2 == 0 ? 165f : 2f;
+                    for (int i = 0; i < 6; i++)
+                        Require(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire,
+                            here + Vector3.right * (range + i), -71100 - i), "COMPACT_SHOT_SETUP");
+                    if (pass >= 2) meter.Start();
+                    draw(0f, now);
+                    if (pass >= 2) events += meter.Stop().events;
+                    int shown = 0;
+                    foreach (var icon in icons) if (icon.gameObject.activeSelf) shown++;
+                    if (shown != 2) missing++;
+                }
+            }
+            Debug.Log("COMPACT_SOUND_TURNOVER missing=" + missing + " events=" + events);
+            Check(missing == 0, "Steps and engines keep their radar slots during gunfire");
+            Check(events == 0, "Warmed compact cue redraws avoid managed allocations");
+            Call(awareness, "DrawOverview", here, 0f);
+            var markers = (Image[])Read(awareness, "overviewSounds");
+            var shot = (Sprite)Call(awareness, "SoundSprite", AarisTacticalSoundKind.Gunfire);
+            Check(shot != null && Array.TrueForAll(markers, mark => mark.gameObject.activeSelf && mark.sprite == shot),
+                "The full map still shows all six higher-priority shots");
+            Call(queue, "ResetForNewMatch");
+            draw(0f, now);
+        }
+
         private static void VerifyCompactMatchHud()
         {
             if (compactHudStep >= 2)
@@ -100,6 +145,7 @@ namespace Aaris.MapReview.Editor
             Tap(map);
             Check(MapBlocksInput() && mapPage.gameObject.activeInHierarchy,
                 "The minimap still opens the full map");
+            if (HeadlessSimulation) VerifyCompactSoundTurnover();
             Tap(mapPage.Find("CLOSE").GetComponent<Button>());
             Check(!MapBlocksInput(), "Closing the map restores controls");
             RequestScreenshot("compact-match-hud");

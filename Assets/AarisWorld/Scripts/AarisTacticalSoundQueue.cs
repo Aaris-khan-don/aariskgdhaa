@@ -104,7 +104,8 @@ namespace Aaris.MapReview
 
         // Highest-salience cues win the fixed display budget. No array sort,
         // comparator delegate, list, LINQ, world search or per-update strings.
-        internal int CopyVisible(Vector3 listener, float now, AarisTacticalSoundEvent[] output)
+        internal int CopyVisible(Vector3 listener, float now, AarisTacticalSoundEvent[] output,
+            bool includeGunfire = true)
         {
             if (output == null || !Finite(listener) || !Finite(now)) return 0;
             int used = 0;
@@ -114,6 +115,9 @@ namespace Aaris.MapReview
                 if (item.ExpiresAt == 0f) continue;
                 if (now >= item.ExpiresAt)
                 { entries[i] = default; count--; continue; }
+                // The compact radar has separate bearings for shots. Skip them
+                // before ranking so they cannot evict a drawable step or engine.
+                if (!includeGunfire && item.Kind == AarisTacticalSoundKind.Gunfire) continue;
                 float distanceSquared = (item.Position - listener).sqrMagnitude;
                 if (distanceSquared > item.Range * item.Range) continue;
                 float priority = Score(item, distanceSquared);
