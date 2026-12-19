@@ -1527,13 +1527,23 @@ namespace Aaris.MapReview.Editor
                 Check(gun.TryFire(camera, player) && gun.Magazine == 28 && health[1].CurrentHealth == rearHealth,
                     "Camera-only rear overlap spends one round without shooting backwards", report);
                 Quaternion savedFacing = player.transform.rotation;
+                // This fixture parents its camera to the capsule. Keep the
+                // new world-space sight direction while turning only the hips.
+                Vector3 flickEye = camera.transform.position;
+                Quaternion flickLook = camera.transform.rotation;
                 player.transform.forward = Vector3.back;
+                camera.transform.SetPositionAndRotation(flickEye, flickLook);
                 bots[1].transform.position = isolated + Vector3.back * .46f;
                 Physics.SyncTransforms();
+                var rearRay = new Ray(isolated + Vector3.up * 1.3f, player.transform.forward);
+                Check(Vector3.Dot(camera.transform.forward, rearRay.direction) < -.99f &&
+                    bots[1].GetComponent<CharacterController>().Raycast(rearRay, out _, .24f),
+                    "Rear contact is physically inside the old muzzle path and opposite the sight", report);
                 Set(gun, "nextFire", 0f);
                 Check(gun.TryFire(camera, player) && gun.Magazine == 27 && health[1].CurrentHealth == rearHealth,
                     "A flick cannot damage the rear contact while the hips finish turning", report);
                 player.transform.rotation = savedFacing;
+                camera.transform.SetPositionAndRotation(flickEye, flickLook);
                 bots[1].transform.position = isolated + new Vector3(3.15f, 0f, 38f);
                 Physics.SyncTransforms();
                 Check(!(bool)acquire.Invoke(null, hipArgs),
