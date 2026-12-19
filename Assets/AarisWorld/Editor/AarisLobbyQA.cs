@@ -100,6 +100,7 @@ namespace Aaris.MapReview.Editor
                 if (pending != null)
                 {
                     if (!File.Exists(pending) || new FileInfo(pending).Length < 1024) return;
+                    CheckBackdrop(pending);
                     pending = null;
                 }
                 Advance();
@@ -109,6 +110,26 @@ namespace Aaris.MapReview.Editor
                 Debug.LogError("AARIS_LOBBY_ERROR " + error);
                 Finish(false);
             }
+        }
+
+        static void CheckBackdrop(string path)
+        {
+            var frame = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            try
+            {
+                Check(frame.LoadImage(File.ReadAllBytes(path)), "Unreadable lobby capture");
+                // Inspect an open section of the sky away from UI and the
+                // character. A missing depth pass can leave a valid black PNG.
+                int lit = 0;
+                for (int y = 0; y < 9; y++)
+                    for (int x = 0; x < 9; x++)
+                    {
+                        Color sky = frame.GetPixelBilinear(.26f + x * .015f, .44f + y * .025f);
+                        if (sky.r > .35f && sky.g > .18f && sky.b < sky.r) lit++;
+                    }
+                Check(lit > 15, "Runway sunset missing");
+            }
+            finally { Object.Destroy(frame); }
         }
 
         static Button ButtonNamed(string name)
@@ -182,7 +203,12 @@ namespace Aaris.MapReview.Editor
                 Finish(true);
                 return;
             }
-            if (step == 0) fullIndices = indices;
+            if (step == 0 && fullIndices == 0)
+            {
+                fullIndices = indices;
+                afterFrame = Time.frameCount + 5;
+                return;
+            }
             if (step < 4)
             {
                 Check(skin.enabled == (step != 2) && (step == 2 || (indices < fullIndices) == (step == 1)),

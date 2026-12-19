@@ -42,25 +42,25 @@ namespace Aaris.MapReview
         internal void Open(Camera camera, UnityAction start)
         {
             view = camera;
-            view.orthographic = true;
+            view.orthographic = false;
             view.nearClipPlane = .05f;
             view.farClipPlane = 10f;
             view.cullingMask = 1; // The launch scene contains only the default-layer stage.
             RenderSettings.fog = false;
             RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(.61f, .70f, .81f);
+            RenderSettings.ambientLight = new Color(.47f, .56f, .68f);
             var key = new GameObject("Runway key light").AddComponent<Light>();
             key.transform.SetParent(transform, false);
-            key.transform.rotation = Quaternion.Euler(27f, 32f, 0f);
+            key.transform.rotation = Quaternion.Euler(27f, 42f, 0f);
             key.type = LightType.Directional;
             key.shadows = LightShadows.None;
-            key.color = new Color(1f, .9f, .78f);
-            key.intensity = 1.45f;
+            key.color = new Color(1f, .87f, .74f);
+            key.intensity = 1.48f;
 
             selection = AarisOutfits.Current;
             var actor = new GameObject("Outfit preview");
             actor.transform.SetParent(transform, false);
-            actor.transform.rotation = Quaternion.Euler(0f, 165f, 0f);
+            actor.transform.rotation = Quaternion.Euler(0f, 162f, 0f);
             hero = AarisCharacterVisual.CreateLobbyPreview(actor);
             AarisBattleHUD.CreateEventSystemIfMissing(transform);
             BuildControls(start);
@@ -108,13 +108,15 @@ namespace Aaris.MapReview
 
             // Pixel-space centre and boot line stay inside asymmetric cutouts.
             float aspect = width / (float)height;
-            float pixelsPerMetre = 275f * scale;
-            float feet = lastArea.yMin + lastArea.height * .117f;
-            view.orthographicSize = height * .5f / pixelsPerMetre;
+            const float distance = 4f;
+            float pixelsPerMetre = 261f * scale;
+            float feet = lastArea.yMin + lastArea.height * .132f;
+            view.fieldOfView = 2f * Mathf.Atan(height * .5f / (distance * pixelsPerMetre)) * Mathf.Rad2Deg;
             hero.transform.localPosition = new Vector3((lastArea.center.x - width * .5f) / pixelsPerMetre,
-                (feet - height * .5f) / pixelsPerMetre, 4f);
+                (feet - height * .5f) / pixelsPerMetre, distance);
             if (hangar == null) return;
-            hangar.localScale = new Vector3(width / pixelsPerMetre, height / pixelsPerMetre, 1f);
+            float panelScale = hangar.localPosition.z / (distance * pixelsPerMetre);
+            hangar.localScale = new Vector3(width * panelScale, height * panelScale, 1f);
             float artAspect = finish.mainTexture.width / (float)finish.mainTexture.height;
             var crop = new Vector2(Mathf.Min(1f, aspect / artAspect), Mathf.Min(1f, artAspect / aspect));
             finish.mainTextureScale = crop;
@@ -156,7 +158,7 @@ namespace Aaris.MapReview
 
             StartButton = Control("Start match", Art.Start, Vector2.right, new Vector2(-164, 77),
                 new Vector2(266, 86), start);
-            var caption = Label(StartButton.transform, "START", 46, new Vector2(-16, 1), 185, 72,
+            var caption = Label(StartButton.transform, "START", 46, new Vector2(-22, 1), 185, 72,
                 new Color32(18, 25, 31, 255));
             caption.fontStyle = FontStyle.BoldAndItalic;
             AarisHudGlyphs.ApplyCanvasShader(overlay.transform);

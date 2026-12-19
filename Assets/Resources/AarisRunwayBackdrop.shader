@@ -7,9 +7,13 @@ Shader "Aaris/Lobby/Runway"
     }
     SubShader
     {
-        Tags { "RenderPipeline"="UniversalPipeline" "Queue"="Geometry+100" "RenderType"="Opaque" }
+        // Draw behind the opaque character after the primed depth pass.
+        // An opaque forward-only backdrop fails the renderer's Equal test.
+        Tags { "RenderPipeline"="UniversalPipeline" "Queue"="Transparent-100" "RenderType"="Transparent" }
         Pass
         {
+            Tags { "LightMode"="UniversalForward" }
+            ZTest LEqual
             Cull Off
             ZWrite Off
             HLSLPROGRAM
@@ -40,8 +44,8 @@ Shader "Aaris/Lobby/Runway"
                 half3 sky = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv).rgb;
                 // Ground the actor without another render target or shadow map.
                 float2 p = (i.frame - _Foot.xy) * float2(_Foot.z, 1) * _Foot.w;
-                float2 contact = p * float2(4.3, 26);
-                float2 cast = (p - float2(.09, -.017)) * float2(2.7, 14);
+                float2 contact = (p - float2(.0, -.012)) * float2(3.6, 25);
+                float2 cast = (p - float2(.075, -.03)) * float2(2.7, 14);
                 half shadow = saturate(1 - dot(contact, contact));
                 half penumbra = saturate(1 - dot(cast, cast));
                 float2 edge = i.frame * 2 - 1;
