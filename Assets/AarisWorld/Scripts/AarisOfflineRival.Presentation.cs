@@ -831,6 +831,7 @@ namespace Aaris.MapReview
             root.layer = hitReceiver != null && hitReceiver.QueryCollider != null
                 ? hitReceiver.QueryCollider.gameObject.layer : gameObject.layer;
             rivalTriggerGrip = new GameObject("Trigger grip").transform; rivalTriggerGrip.SetParent(root.transform, false);
+            rivalTriggerGrip.localPosition = new Vector3(.015f, -.045f, -.045f);
             rivalSupportGrip = new GameObject("Support grip").transform; rivalSupportGrip.SetParent(root.transform, false);
             root.SetActive(false);
         }
@@ -1248,31 +1249,32 @@ namespace Aaris.MapReview
             }
             if (!rivalHeldWeapon.gameObject.activeSelf) rivalHeldWeapon.gameObject.SetActive(true);
             Vector3 forward = transform.forward;
+            Vector3 chest = rivalChest.position;
             if (canSee && target != null)
             {
                 Vector3 aimPoint = targetCapsule != null ? target.TransformPoint(targetCapsule.center) :
                     target.position + Vector3.up * 1.07f;
-                Vector3 toward = aimPoint - rivalChest.position;
+                Vector3 toward = aimPoint - chest;
                 if (toward.sqrMagnitude > .01f) forward = toward.normalized;
             }
             float movingLower = canSee ? 0f : Mathf.InverseLerp(.4f, 5.5f, rivalActualSpeed);
             Quaternion aim = Quaternion.LookRotation(forward, Vector3.up) * Quaternion.Euler(12f * movingLower, 0f, 0f);
-            Vector3 receiver = rivalChest.position + aim * new Vector3(.10f, -.09f - .035f * movingLower, .14f);
+            Vector3 receiver = chest + aim * new Vector3(.10f, -.09f - .035f * movingLower, .14f);
             rivalHeldWeapon.SetPositionAndRotation(receiver, aim);
-            rivalTriggerGrip.localPosition = new Vector3(.015f, -.045f, -.045f);
             float supportZ = carriedGun.category == "Pistol" ? -.025f : Mathf.Clamp(carriedGun.presentationLengthMetres * .38f, .20f, .43f);
             rivalSupportGrip.localPosition = new Vector3(-.04f, -.035f, supportZ);
-            // Fit both grips to the actual segment lengths before solving.
-            // No independently translated elbow or stretched bone can appear.
-            Vector3 shoulder = rivalRightArm.position;
-            float reach = Vector3.Distance(shoulder, rivalRightForearm.position) + Vector3.Distance(rivalRightForearm.position, rivalRightHand.position) - .025f;
-            Vector3 toTrigger = rivalTriggerGrip.position - shoulder;
-            if (toTrigger.magnitude > reach)
-                rivalHeldWeapon.position -= toTrigger.normalized * Mathf.Min(.18f, toTrigger.magnitude - reach);
-            for (int i = 0; i < 3; i++)
+            // Only the weapon moves during the fit. Sample each animated arm
+            // once per pose, but read the grips again after moving the weapon.
+            Vector3 rightShoulder = rivalRightArm.position, leftShoulder = rivalLeftArm.position;
+            float rightReach = GripReach(rightShoulder, rivalRightForearm.position, rivalRightHand.position);
+            float leftReach = GripReach(leftShoulder, rivalLeftForearm.position, rivalLeftHand.position);
+            Vector3 toTrigger = rivalTriggerGrip.position - rightShoulder;
+            float triggerDistance = toTrigger.magnitude;
+            if (triggerDistance > rightReach)
+                rivalHeldWeapon.position -= toTrigger.normalized * Mathf.Min(.18f, triggerDistance - rightReach);
+            for (int i = 0; i < 3 && supportZ > .10f; i++)
             {
-                float leftReach = Vector3.Distance(rivalLeftArm.position, rivalLeftForearm.position) + Vector3.Distance(rivalLeftForearm.position, rivalLeftHand.position) - .025f;
-                if (Vector3.Distance(rivalLeftArm.position, rivalSupportGrip.position) <= leftReach || supportZ <= .10f) break;
+                if (Vector3.Distance(leftShoulder, rivalSupportGrip.position) <= leftReach) break;
                 supportZ -= .055f; rivalSupportGrip.localPosition = new Vector3(-.04f, -.035f, supportZ);
             }
             // Both palms must lie inside their measured arm reach. Resolve
@@ -1280,40 +1282,48 @@ namespace Aaris.MapReview
             // leave the support hand floating beside a short imported arm.
             for (int fit = 0; fit < 3; fit++)
             {
-                FitRivalGripReach(rivalRightArm, rivalRightForearm, rivalRightHand, rivalTriggerGrip);
-                FitRivalGripReach(rivalLeftArm, rivalLeftForearm, rivalLeftHand, rivalSupportGrip);
+                bool moved = FitRivalGripReach(rightShoulder, rightReach, rivalTriggerGrip.position);
+                moved |= FitRivalGripReach(leftShoulder, leftReach, rivalSupportGrip.position);
+                if (!moved) break;
             }
-            SolveRivalLimb(rivalRightArm, rivalRightForearm, rivalRightHand, rivalTriggerGrip.position, transform.right * .35f - Vector3.up);
-            SolveRivalLimb(rivalLeftArm, rivalLeftForearm, rivalLeftHand, rivalSupportGrip.position, -transform.right * .3f - Vector3.up);
-            if ((rivalRightHand.position - rivalTriggerGrip.position).sqrMagnitude > .000004f)
-                SolveRivalLimb(rivalRightArm, rivalRightForearm, rivalRightHand, rivalTriggerGrip.position, transform.right * .35f - Vector3.up);
-            if ((rivalLeftHand.position - rivalSupportGrip.position).sqrMagnitude > .000004f)
-                SolveRivalLimb(rivalLeftArm, rivalLeftForearm, rivalLeftHand, rivalSupportGrip.position, -transform.right * .3f - Vector3.up);
+            Vector3 trigger = rivalTriggerGrip.position, support = rivalSupportGrip.position;
+            Vector3 right = transform.right;
+            Vector3 rightHint = right * .35f - Vector3.up, leftHint = -right * .3f - Vector3.up;
+            SolveRivalLimb(rivalRightArm, rivalRightForearm, rivalRightHand, trigger, rightHint);
+            SolveRivalLimb(rivalLeftArm, rivalLeftForearm, rivalLeftHand, support, leftHint);
+            if ((rivalRightHand.position - trigger).sqrMagnitude > .000004f)
+                SolveRivalLimb(rivalRightArm, rivalRightForearm, rivalRightHand, trigger, rightHint);
+            if ((rivalLeftHand.position - support).sqrMagnitude > .000004f)
+                SolveRivalLimb(rivalLeftArm, rivalLeftForearm, rivalLeftHand, support, leftHint);
             rivalRightHand.rotation = Quaternion.Slerp(rivalRightHand.rotation,
                 aim * Quaternion.Inverse(Quaternion.Euler(carriedGun.handRotation)), .88f);
             if (rivalLeftMiddle != null && rivalLeftThumb != null)
             {
-                Vector3 finger = rivalLeftMiddle.position - rivalLeftHand.position;
-                Vector3 thumb = Vector3.ProjectOnPlane(rivalLeftThumb.position - rivalLeftHand.position, finger);
+                rivalLeftHand.GetPositionAndRotation(out Vector3 palm, out Quaternion hand);
+                Vector3 finger = rivalLeftMiddle.position - palm;
+                Vector3 thumb = Vector3.ProjectOnPlane(rivalLeftThumb.position - palm, finger);
                 if (finger.sqrMagnitude > .0001f && thumb.sqrMagnitude > .0001f)
                 {
-                    Quaternion basis = Quaternion.LookRotation(finger, thumb);
-                    Quaternion a = Quaternion.LookRotation(rivalHeldWeapon.right, rivalHeldWeapon.forward) * Quaternion.Inverse(basis) * rivalLeftHand.rotation;
-                    Quaternion b = Quaternion.LookRotation(-rivalHeldWeapon.right, rivalHeldWeapon.forward) * Quaternion.Inverse(basis) * rivalLeftHand.rotation;
-                    rivalLeftHand.rotation = Quaternion.Angle(rivalLeftHand.rotation, a) < Quaternion.Angle(rivalLeftHand.rotation, b) ? a : b;
+                    Quaternion inverse = Quaternion.Inverse(Quaternion.LookRotation(finger, thumb));
+                    Vector3 across = rivalHeldWeapon.right, barrel = rivalHeldWeapon.forward;
+                    Quaternion a = Quaternion.LookRotation(across, barrel) * inverse * hand;
+                    Quaternion b = Quaternion.LookRotation(-across, barrel) * inverse * hand;
+                    rivalLeftHand.rotation = Quaternion.Angle(hand, a) < Quaternion.Angle(hand, b) ? a : b;
                 }
             }
             DrawRivalHeldWeapon();
         }
 
-        private void FitRivalGripReach(Transform upper, Transform lower, Transform hand, Transform grip)
+        private static float GripReach(Vector3 shoulder, Vector3 elbow, Vector3 hand) =>
+            Vector3.Distance(shoulder, elbow) + Vector3.Distance(elbow, hand) - .025f;
+
+        private bool FitRivalGripReach(Vector3 shoulder, float reach, Vector3 grip)
         {
-            float reach = Vector3.Distance(upper.position, lower.position) +
-                Vector3.Distance(lower.position, hand.position) - .025f;
-            Vector3 delta = grip.position - upper.position;
+            Vector3 delta = grip - shoulder;
             float distance = delta.magnitude;
-            if (distance > reach && distance > .001f)
-                rivalHeldWeapon.position -= delta * ((distance - reach) / distance);
+            if (!(distance > reach && distance > .001f)) return false;
+            rivalHeldWeapon.position -= delta * ((distance - reach) / distance);
+            return true;
         }
 
         private void DrawRivalHeldWeapon()
@@ -1363,18 +1373,20 @@ namespace Aaris.MapReview
         {
             if (upper == null || lower == null || end == null) return;
             Vector3 start = upper.position;
-            float a = Vector3.Distance(start, lower.position), b = Vector3.Distance(lower.position, end.position);
+            Vector3 joint = lower.position;
+            float a = Vector3.Distance(start, joint), b = Vector3.Distance(joint, end.position);
             Vector3 direction = goal - start; float rawDistance = direction.magnitude;
             if (a < .03f || b < .03f || rawDistance < .02f) return;
             direction /= rawDistance;
             float distance = Mathf.Clamp(rawDistance, Mathf.Abs(a - b) + .005f, a + b - .008f);
             float along = (a * a - b * b + distance * distance) / (2f * distance);
             Vector3 pole = Vector3.ProjectOnPlane(bendHint, direction);
-            if (pole.sqrMagnitude < .00001f) pole = Vector3.ProjectOnPlane(lower.position - start, direction);
+            if (pole.sqrMagnitude < .00001f) pole = Vector3.ProjectOnPlane(joint - start, direction);
             if (pole.sqrMagnitude < .00001f) return;
             Vector3 bend = start + direction * along + pole.normalized * Mathf.Sqrt(Mathf.Max(0f, a * a - along * along));
-            upper.rotation = Quaternion.FromToRotation(lower.position - start, bend - start) * upper.rotation;
-            lower.rotation = Quaternion.FromToRotation(end.position - lower.position, start + direction * distance - lower.position) * lower.rotation;
+            upper.rotation = Quaternion.FromToRotation(joint - start, bend - start) * upper.rotation;
+            joint = lower.position;
+            lower.rotation = Quaternion.FromToRotation(end.position - joint, start + direction * distance - joint) * lower.rotation;
         }
 
         private void UpdateRivalFootContacts()
