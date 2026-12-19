@@ -29,7 +29,20 @@ player backend.
 
 The hangar is an original generated backdrop in `Assets/Resources/AarisRunway.jpg`. Its single unlit pass draws behind the 3D character. The idle preview uses the same local hero and tailoring as gameplay. Only the preview retains the alternate UV buffer. The two arrows update `aaris.hero.outfit.v1` in PlayerPrefs. Starting a match or pausing the app flushes pending changes.
 
-Run `Aaris.MapReview.Editor.AarisLobbyQA.Run` with Unity in a dedicated graphics-enabled batch Editor, with `AARIS_TACTICAL_QA_DIR` pointing to a fresh directory under `/tmp`. Omit `-quit` as the probe exits after Play Mode. It checks the four rendered outfits, the sunset, button raycasts, drag rotation, wrapping, duplicate Start callbacks, the player's jacket in the world, and return from a simulated victory. Set both `AARIS_COMPACT_HUD_QA=1` and `AARIS_MAP_HUD_WIDE=1` for 1600×720 instead of 1280×720.
+The load bar follows Unity's island scene progress. **Preparing flight** uses a moving indicator while the aircraft is being prepared. If the scene cannot be queued or completes without leaving the launch scene, use **Retry** or **Back to lobby**. The game never starts a second scene request while the first is pending.
+
+During play, **Back** or **Esc** closes an open map, bag or confirmation. With those closed it opens **Leave match?** once flight controls are ready. After landing the map also has a **Leave match** button. **Keep playing** dismisses the prompt. The simulation, automatic ejection and emergency parachute deployment continue while the prompt owns input. **Leave** returns to the lobby without recording a defeat. The result button accepts taps once the reveal finishes.
+
+Run `Aaris.MapReview.Editor.AarisLobbyQA.Run` in a dedicated graphics-enabled batch Editor with `AARIS_TACTICAL_QA_DIR` pointing to a fresh directory under `/tmp`. Omit `-quit` as the probe exits after Play Mode. It checks the four rendered outfits, the sunset, button raycasts, interrupted drags, wrapping, duplicate Start callbacks, the equipped jacket, and restored audio and time. The default run simulates a victory and tests early and duplicate return callbacks.
+
+| Optional Editor setting | Coverage |
+| --- | --- |
+| `AARIS_LOBBY_LOOK=0` through `3` | Select the outfit for the round trip. The default is 1. |
+| `AARIS_COMPACT_HUD_QA=1` and `AARIS_MAP_HUD_WIDE=1` | Use a 1600×720 Game View instead of 1280×720. |
+| `AARIS_LOBBY_EXIT_VIA_MAP=1` | Press Eject and Open, land on a temporary collider, check both three-digit scores, cancel departure, then confirm through the map. |
+| `AARIS_LOBBY_EXIT_IN_FLIGHT=1` | Request a return under canopy via the Back handler and press the confirmation button. This takes precedence over the map route. |
+
+The tactical acceptance suite also exercises held Eject touches, competing fingers, backgrounding with a prompt open and rejected callbacks. Use `AARIS_MAP_HUD_QA=1`, `AARIS_MAP_HUD_ONLY=1`, `AARIS_MOBILE_HUD_QA=1` and `AARIS_COMPACT_HUD_QA=0` for a three-match run that exits through the map in the last round. Editor pointer events and calls to the Back handler do not verify Android gesture delivery.
 
 For software OpenGL, `AARIS_LOBBY_SKIP_ISLAND_DRAW=1` masks the world camera only during the match portion of this Editor test. The lobby still renders and the actual scene, match components and result UI run. This mode gives no evidence of island rendering or phone frame time.
 

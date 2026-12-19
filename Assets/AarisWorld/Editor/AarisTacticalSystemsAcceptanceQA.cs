@@ -9,6 +9,7 @@ using Unity.Profiling;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
@@ -580,7 +581,7 @@ namespace Aaris.MapReview.Editor
             }
             ObserveFreshCompoundGeneration();
             naturalGroundPosition = (Vector3)Read(drop, "preFlightGroundPosition");
-            drop.OnAction();
+            CheckEjectRelease(dropHud);
             Check(drop.IsFreefall && flightStick.gameObject.activeInHierarchy,
                 "Real plane action enters freefall and shows movement in match " + report.matchesObserved);
             previousDropHeight = motor.transform.position.y;
@@ -588,12 +589,48 @@ namespace Aaris.MapReview.Editor
             phase = 1;
         }
 
+        private static void CheckEjectRelease(AarisOfflineDropHud hud)
+        {
+            var eject = hud.GetComponentInChildren<Button>();
+            Require(eject != null && eject.IsInteractable(), "EJECT_BUTTON_UNAVAILABLE");
+            Call(awareness, "HandleBack");
+            eject.onClick.Invoke();
+            Check(MapBlocksInput() && !hud.gameObject.activeInHierarchy &&
+                drop.Phase == AarisOfflineDrop.DropPhase.InPlane && !AarisTacticalAwareness.IsVisible,
+                "Back during flight blocks a queued EJECT without enabling the ground HUD");
+            Call(awareness, "HandleBack");
+            Check(!MapBlocksInput() && eject.isActiveAndEnabled, "Cancelling restores the aircraft action");
+            var held = new PointerEventData(EventSystem.current) { pointerId = 21 };
+            ExecuteEvents.Execute(eject.gameObject, held, ExecuteEvents.pointerDownHandler);
+            if (report.matchesObserved == 1)
+            {
+                var other = new PointerEventData(EventSystem.current) { pointerId = 22 };
+                ExecuteEvents.Execute(eject.gameObject, other, ExecuteEvents.pointerDownHandler);
+                ExecuteEvents.Execute(eject.gameObject, other, ExecuteEvents.pointerUpHandler);
+                ExecuteEvents.Execute(eject.gameObject, other, ExecuteEvents.pointerClickHandler);
+            }
+            else drop.OnAction(); // Ejection while a touch is still held over the old action.
+            Check(drop.IsFreefall, "Eject command advances exactly one phase");
+            ExecuteEvents.Execute(eject.gameObject, held, ExecuteEvents.pointerUpHandler);
+            ExecuteEvents.Execute(eject.gameObject, held, ExecuteEvents.pointerClickHandler);
+            Check(!(bool)Read(drop, "canopyRequested"), "An old EJECT press cannot queue OPEN");
+            Call(awareness, "HandleBack");
+            drop.OnAction();
+            Check(MapBlocksInput() && !(bool)Read(drop, "canopyRequested") && drop.IsFreefall,
+                "The leave dialog cannot deploy the parachute");
+            Call(awareness, "OnApplicationPause", true);
+            Call(awareness, "OnApplicationPause", false);
+            Check(!MapBlocksInput() && hud.gameObject.activeInHierarchy,
+                "A suspended confirmation releases the flight controls on resume");
+        }
+
         private static void Freefall()
         {
             if (PresentationDuringFreefall()) return;
             if (Time.time - phaseStarted < .55f) return;
             Check(motor.transform.position.y < previousDropHeight - .2f, "Freefall advances through native movement frames");
-            drop.OnAction();
+            Check(drop.IsFreefall, "Parachute stays packed until a fresh OPEN press");
+            Tap(((AarisOfflineDropHud)Read(drop, "hud")).GetComponentInChildren<Button>());
             Check(drop.IsUnderCanopy, "Parachute action accepted after real airborne interval");
             phaseStarted = Time.time;
             phase = 2;

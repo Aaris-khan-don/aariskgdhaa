@@ -53,6 +53,7 @@ namespace Aaris.MapReview
         private int retiredVisualFrame = -1;
 #endif
         private bool planeReady;
+        private bool exitPromptOpen;
         private Transform[] propellers;
         private Renderer[] initialPlayerRenderers;
         private bool[] previousRendererStates;
@@ -416,7 +417,7 @@ namespace Aaris.MapReview
                 AdvanceDepartingAircraft(dt);
                 return;
             }
-            ReadLookInput();
+            if (!exitPromptOpen) ReadLookInput();
             if (phase == DropPhase.InPlane)
             {
                 Vector3 previousAircraftPosition = FlightPosition;
@@ -457,7 +458,8 @@ namespace Aaris.MapReview
                     sampledGroundClearance = reliableHeight ? height : float.PositiveInfinity;
                     sampledHighView = UseHighView(sampledHighView, sampledGroundClearance);
                 }
-                if (Input.GetKeyDown(KeyCode.Space) && phase == DropPhase.Freefall) canopyRequested = true;
+                if (!exitPromptOpen && Input.GetKeyDown(KeyCode.Space) && phase == DropPhase.Freefall)
+                    canopyRequested = true;
                 if (phase == DropPhase.Freefall)
                 {
                     if (sampleHeight && (!reliableHeight || height <= autoDeployHeight))
@@ -697,6 +699,7 @@ namespace Aaris.MapReview
 
         private Vector2 MovementIntent()
         {
+            if (exitPromptOpen) return Vector2.zero;
             Vector2 keyboard = new Vector2(
                 (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) -
                 (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f),
@@ -1014,9 +1017,20 @@ namespace Aaris.MapReview
             return true;
         }
 
+        internal void SetExitPrompt(bool open)
+        {
+            if (!isActiveAndEnabled || HasLanded || exitPromptOpen == open) return;
+            // Cancel active touches but keep the flight simulation, automatic
+            // ejection and safety deployment running behind the prompt.
+            exitPromptOpen = open;
+            lookFinger = -1;
+            previousMouse = Input.mousePosition;
+            if (hud != null) hud.gameObject.SetActive(!open);
+        }
+
         public void OnAction()
         {
-            if (Time.timeScale <= 0f) return;
+            if (!isActiveAndEnabled || exitPromptOpen || Time.timeScale <= 0f) return;
             if (phase == DropPhase.InPlane) Eject();
             else if (phase == DropPhase.Freefall)
             {
@@ -1310,6 +1324,7 @@ namespace Aaris.MapReview
 
         private void RestoreFootControls()
         {
+            exitPromptOpen = false;
             // An aborted flight or a freefall landing may never have opened it.
             if (preparedCanopy != null) { Destroy(preparedCanopy); preparedCanopy = null; }
             controlsSuspended = false;
@@ -1344,6 +1359,18 @@ namespace Aaris.MapReview
             lookFinger = -1;
         }
 
+        internal void StopForResult()
+        {
+            if (HasLanded || !isActiveAndEnabled) return;
+            // A failed setup or a result can arrive during boarding. Do not
+            // let the pending rig/plane work put a new HUD over the result.
+            StopAllCoroutines();
+            if (hud != null) hud.gameObject.SetActive(false);
+            lookFinger = -1;
+            controlsSuspended = false; // This is not an abort back to the walking spawn.
+            enabled = false;
+        }
+
         private void OnDisable()
         {
             EndBoarding();
@@ -1372,7 +1399,7 @@ namespace Aaris.MapReview
         private AarisOfflineDrop owner;
         private Canvas canvas;
         private RectTransform safe;
-        private Button action;
+        private Button ejectAction, openAction;
         private RectTransform actionHitRect, stickHitRect;
         private Text actionLabel, altitude, flightStatus, actionAltitude;
         private Rect previousSafeArea;
@@ -1427,8 +1454,7 @@ namespace Aaris.MapReview
             safe.offsetMin = safe.offsetMax = Vector2.zero;
             ApplySafeArea();
 
-            var buttonRoot = new GameObject("Action", typeof(RectTransform), typeof(Image),
-                typeof(Button));
+            var buttonRoot = new GameObject("Action", typeof(RectTransform), typeof(Image));
             buttonRoot.transform.SetParent(safe, false);
             RectTransform buttonRect = buttonRoot.GetComponent<RectTransform>();
             actionHitRect = buttonRect;
@@ -1440,9 +1466,11 @@ namespace Aaris.MapReview
             var direction = AarisMobileHudStyle.Symbol(buttonRoot.transform, AarisHudGlyphs.VehicleChevrons,
                 new Vector2(0f, -17f), Vector2.one * 30f, new Color(1f, .76f, .28f));
             direction.rectTransform.localRotation = Quaternion.Euler(0f, 0f, 180f);
-            action = buttonRoot.GetComponent<Button>();
-            action.targetGraphic = actionImage;
-            action.onClick.AddListener(() => { if (owner != null) owner.OnAction(); });
+            // Share the art, but not the press target. A finger held across
+            // automatic ejection (or another thumb's tap) must never queue OPEN.
+            actionImage.raycastTarget = false;
+            ejectAction = BindAction(actionImage, AarisOfflineDrop.DropPhase.InPlane);
+            openAction = BindAction(actionImage, AarisOfflineDrop.DropPhase.Freefall);
             actionLabel = Label(buttonRoot.transform, "EJECT", 20, TextAnchor.MiddleCenter);
             actionLabel.fontStyle = FontStyle.Bold;
             actionLabel.rectTransform.sizeDelta = new Vector2(96f, 30f);
@@ -1494,6 +1522,22 @@ namespace Aaris.MapReview
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
         }
 
+        private Button BindAction(Image face, AarisOfflineDrop.DropPhase phase)
+        {
+            var hit = AarisMobileHudStyle.Graphic(face.transform,
+                phase == AarisOfflineDrop.DropPhase.InPlane ? "Eject" : "Open parachute",
+                Vector2.zero, Vector2.zero, Vector2.zero, null, Color.clear);
+            Stretch(hit.rectTransform);
+            hit.raycastTarget = true;
+            var button = AarisMobileHudStyle.BindButton(hit, () =>
+            {
+                if (owner != null && owner.isActiveAndEnabled && owner.Phase == phase)
+                    owner.OnAction();
+            });
+            button.targetGraphic = face;
+            return button;
+        }
+
         private void ApplySafeArea()
         {
             Rect area = Screen.safeArea;
@@ -1522,7 +1566,10 @@ namespace Aaris.MapReview
         }
         public void SetAction(string label, bool visible)
         {
-            if (action != null) action.gameObject.SetActive(visible);
+            bool inPlane = owner != null && owner.Phase == AarisOfflineDrop.DropPhase.InPlane;
+            ejectAction.gameObject.SetActive(visible && inPlane);
+            openAction.gameObject.SetActive(visible && !inPlane);
+            actionHitRect.gameObject.SetActive(visible);
             if (actionLabel != null) actionLabel.text = label;
         }
         internal void ShowAerialMovement() => stick.gameObject.SetActive(true);
@@ -1541,7 +1588,7 @@ namespace Aaris.MapReview
             lastTelemetryPhase = phase;
             if (actionAltitude != null)
             {
-                if (action.gameObject.activeSelf)
+                if (actionHitRect.gameObject.activeSelf)
                     actionAltitude.text = altitudeMetres + " m";
                 return;
             }

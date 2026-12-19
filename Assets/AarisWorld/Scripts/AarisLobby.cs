@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.EventSystems;
@@ -274,22 +275,58 @@ namespace Aaris.MapReview
         }
     }
 
-    internal sealed class AarisLobbyTurntable : MonoBehaviour, IDragHandler, IBeginDragHandler, IEndDragHandler
+    internal sealed class AarisLobbyTurntable : MonoBehaviour, IDragHandler, IBeginDragHandler,
+        IEndDragHandler, ICancelHandler
     {
         internal Transform Actor;
-        private int pointer = int.MinValue;
+        // Only contacts whose drag actually began on the preview can own it.
+        // A second thumb may already be moving when the first one lifts.
+        private readonly List<int> drags = new List<int>(2);
+
         public void OnBeginDrag(PointerEventData e)
         {
-            if (pointer == int.MinValue) pointer = e.pointerId;
+            if (e.button == PointerEventData.InputButton.Left && !drags.Contains(e.pointerId))
+                drags.Add(e.pointerId);
         }
 
         public void OnDrag(PointerEventData e)
         {
-            if (Actor == null || pointer != e.pointerId) return;
+            if (Actor == null || drags.Count == 0 || drags[0] != e.pointerId) return;
             Actor.Rotate(Vector3.up, -e.delta.x * 310f / AarisLobby.SafeArea.height, Space.World);
         }
 
-        public void OnEndDrag(PointerEventData e) { if (e.pointerId == pointer) pointer = int.MinValue; }
-        private void OnApplicationFocus(bool focused) { if (!focused) pointer = int.MinValue; }
+        public void OnEndDrag(PointerEventData e) => drags.Remove(e.pointerId);
+        public void OnCancel(BaseEventData e) => drags.Clear();
+        private void OnApplicationFocus(bool focused) { if (!focused) drags.Clear(); }
+        private void OnApplicationPause(bool paused) { if (paused) drags.Clear(); }
+        private void OnDisable() => drags.Clear();
+
+        private void LateUpdate()
+        {
+            if (drags.Count == 0) return;
+            var system = EventSystem.current;
+            if (system == null || system.currentInputModule == null)
+            {
+                drags.Clear();
+                return;
+            }
+            // A system gesture can swallow EndDrag. Only the classic module
+            // uses the same touch IDs as Input.GetTouch.
+            if (!(system.currentInputModule is StandaloneInputModule)) return;
+            for (int i = drags.Count - 1; i >= 0; i--)
+                if (!StillDragging(drags[i])) drags.RemoveAt(i);
+        }
+
+        private static bool StillDragging(int id)
+        {
+            if (id == PointerInputModule.kMouseLeftId) return Input.GetMouseButton(0);
+            for (int i = 0; i < Input.touchCount; i++)
+            {
+                var touch = Input.GetTouch(i);
+                if (touch.fingerId == id)
+                    return touch.phase == TouchPhase.Moved || touch.phase == TouchPhase.Stationary;
+            }
+            return false;
+        }
     }
 }

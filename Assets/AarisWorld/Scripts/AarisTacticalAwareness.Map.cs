@@ -1,12 +1,13 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace Aaris.MapReview
 {
     public sealed partial class AarisTacticalAwareness
     {
-        private enum Panel { None, Map, Bag }
+        private enum Panel { None, Map, Bag, Leave }
 
         private const int VehicleMarkerCount = 10;
         private static readonly Color MapInk = new Color(.91f, .95f, .98f);
@@ -44,6 +45,10 @@ namespace Aaris.MapReview
         private RectTransform mapButton, bagButton, overlaySafe, mapPage, bagPage, overview;
         private RawImage overviewTerrain;
         private Canvas overlayCanvas;
+        private Image overlayShade;
+        private RectTransform leavePage;
+        private Text leaveMessage;
+        private const string LeaveNotice = "The match is still live. Leaving ends this round.";
         private AarisWeaponInventory panelInventory;
         private AarisOfflineTacticalHUD panelSupplies;
         private AarisVehicleSession panelVehicle;
@@ -116,13 +121,64 @@ namespace Aaris.MapReview
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(960f, 540f);
             scaler.matchWidthOrHeight = .5f;
-            overlayObject.GetComponent<Image>().color = new Color(.026f, .041f, .06f);
+            overlayShade = overlayObject.GetComponent<Image>();
+            overlayShade.color = new Color(.026f, .041f, .06f);
             overlaySafe = Rect(overlayObject.transform, "Panel safe area", Vector2.zero, Vector2.zero, Vector2.zero);
             Stretch(overlaySafe);
             BuildOverview(CreatePage("Island map", "MAP"));
             BuildBag(CreatePage("Inventory", "BAG"));
+            if (gameObject.scene.path == AarisMatchLoading.WorldScenePath &&
+                SceneUtility.GetBuildIndexByScenePath(AarisMatchLoading.LaunchScenePath) >= 0)
+                BuildLeaveControls();
             AarisHudGlyphs.ApplyCanvasShader(overlayObject.transform);
             overlayObject.SetActive(false);
+        }
+
+        private void BuildLeaveControls()
+        {
+            var center = Vector2.one * .5f;
+            var slate = new Color(.11f, .21f, .28f);
+            var amber = new Color(1f, .76f, .24f);
+            var ink = new Color(.045f, .06f, .085f);
+            Choice(mapPage, "Leave match", "LEAVE MATCH", Vector2.up,
+                new Vector2(185f, -34f), new Vector2(148f, 48f), slate, Color.white,
+                () => SetPanel(Panel.Leave));
+
+            leavePage = Rect(overlaySafe, "Leave confirmation", center, new Vector2(510f, 220f), Vector2.zero);
+            var panel = leavePage.gameObject.AddComponent<Image>();
+            panel.color = new Color(.045f, .084f, .12f);
+            panel.raycastTarget = false;
+            AarisMobileHudStyle.Graphic(leavePage, "Accent", new Vector2(.5f, 1f),
+                new Vector2(0f, -2f), new Vector2(510f, 4f), null, amber);
+            var title = Label(leavePage, "Question", center, new Vector2(470f, 48f), new Vector2(0f, 55f), 30);
+            title.fontStyle = FontStyle.Bold;
+            title.text = "LEAVE MATCH?";
+            leaveMessage = Label(leavePage, "Notice", center, new Vector2(470f, 46f), Vector2.zero, 18);
+            leaveMessage.color = new Color(.78f, .87f, .92f);
+            Choice(leavePage, "Confirm leave", "LEAVE", center, new Vector2(-116f, -61f),
+                new Vector2(214f, 56f), slate, Color.white, ConfirmLeave);
+            Choice(leavePage, "Stay", "KEEP PLAYING", center, new Vector2(116f, -61f),
+                new Vector2(214f, 56f), amber, ink, () => SetPanel(Panel.None));
+            leavePage.gameObject.SetActive(false);
+        }
+
+        private static void Choice(Transform parent, string name, string caption, Vector2 anchor,
+            Vector2 offset, Vector2 size, Color fill, Color ink, UnityEngine.Events.UnityAction click)
+        {
+            var hit = AarisMobileHudStyle.Graphic(parent, name, anchor, offset, size, null, fill);
+            hit.raycastTarget = true;
+            AarisMobileHudStyle.BindButton(hit, click);
+            var label = AarisMobileHudStyle.Number(hit.transform, "Caption", Vector2.zero, size, 17);
+            label.text = caption;
+            label.color = ink;
+        }
+
+        private void ConfirmLeave()
+        {
+            if (openPanel != Panel.Leave || !CanOpenPanel(Panel.Leave)) return;
+            if (matchEnd == null) matchEnd = GetComponent<AarisOfflineMatchEnd>();
+            if (matchEnd == null || !matchEnd.TryLeaveToLobby())
+                leaveMessage.text = "Lobby unavailable. Keep playing or try again.";
         }
 
         private RectTransform CreatePage(string name, string title)
@@ -288,18 +344,26 @@ namespace Aaris.MapReview
             return marker;
         }
 
-        private bool CanOpenPanel() =>
+        private bool CanOpenPanel(Panel panel) =>
             isActiveAndEnabled && Time.timeScale > 0f && (health == null || !health.IsDead) &&
-            (matchEnd == null || !matchEnd.IsFinished) && (drop == null || drop.HasLanded);
+            (matchEnd == null || !matchEnd.IsFinished) &&
+            (drop == null || drop.HasLanded || (panel == Panel.Leave && drop.RouteReady));
+
+        private void HandleBack()
+        {
+            if (openPanel != Panel.None) SetPanel(Panel.None);
+            else if (leavePage != null) SetPanel(Panel.Leave);
+        }
 
         private void Update()
         {
-            if (openPanel != Panel.None && (!CanOpenPanel() || Input.GetKeyDown(KeyCode.Escape)))
+            if (Input.GetKeyDown(KeyCode.Escape)) { HandleBack(); return; }
+            if (openPanel != Panel.None && !CanOpenPanel(openPanel))
             {
                 SetPanel(Panel.None);
                 return;
             }
-            if (!CanOpenPanel()) return;
+            if (openPanel == Panel.Leave || !CanOpenPanel(Panel.Map)) return;
             if (Input.GetKeyDown(KeyCode.Tab)) SetPanel(openPanel == Panel.Bag ? Panel.None : Panel.Bag);
             if (Input.GetKeyDown(KeyCode.F1)) SetPanel(openPanel == Panel.Map ? Panel.None : Panel.Map);
         }
@@ -309,7 +373,9 @@ namespace Aaris.MapReview
             if (panel == openPanel || overlayCanvas == null) return;
             if (panel != Panel.None)
             {
-                if (!CanOpenPanel()) return;
+                if (drop == null) drop = GetComponent<AarisOfflineDrop>();
+                if (!CanOpenPanel(panel) || openPanel == Panel.Leave) return;
+                if (panel == Panel.Leave && leavePage == null) return;
                 if (panelVehicle == null) panelVehicle = GetComponent<AarisVehicleSession>();
                 if (panel == Panel.Bag && panelVehicle != null && panelVehicle.IsDriving) return;
 
@@ -324,10 +390,18 @@ namespace Aaris.MapReview
                     if (panelVehicle != null) panelVehicle.CancelDrivingInput();
                 }
             }
+            if (drop != null && !drop.HasLanded)
+                drop.SetExitPrompt(panel == Panel.Leave);
             openPanel = panel;
             SetActive(overlayCanvas.gameObject, panel != Panel.None);
             SetActive(mapPage.gameObject, panel == Panel.Map);
             SetActive(bagPage.gameObject, panel == Panel.Bag);
+            if (leavePage != null)
+            {
+                overlayShade.color = new Color(.026f, .041f, .06f, panel == Panel.Leave ? .62f : 1f);
+                SetActive(leavePage.gameObject, panel == Panel.Leave);
+                if (panel == Panel.Leave) leaveMessage.text = LeaveNotice;
+            }
             if (panel == Panel.Bag) DrawBag();
             nextHudAt = 0f;
         }
@@ -397,7 +471,7 @@ namespace Aaris.MapReview
 
         private void DrawMaps(float heading)
         {
-            SetActive(bagButton.gameObject, CanOpenPanel() && (panelVehicle == null || !panelVehicle.IsDriving));
+            SetActive(bagButton.gameObject, CanOpenPanel(Panel.Bag) && (panelVehicle == null || !panelVehicle.IsDriving));
             Vector3 playerPosition = transform.position;
             Transform actor = panelVehicle != null && panelVehicle.DrivenCar != null
                 ? panelVehicle.DrivenCar.transform : transform;

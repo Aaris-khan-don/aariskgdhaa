@@ -42,6 +42,11 @@ namespace Aaris.MapReview
         {
             if (pausedForDefeat) return;
             CreateResultScreen(winner, titleOverride);
+            StopGameplay();
+        }
+
+        private void StopGameplay()
+        {
             previousTimeScale = Time.timeScale;
             previousAudioPause = AudioListener.pause;
             Time.timeScale = 0f;
@@ -50,6 +55,7 @@ namespace Aaris.MapReview
 
             // Update still runs at timeScale 0. Stop systems that can
             // accept input or stream loot using unscaled time.
+            if (TryGetComponent<AarisOfflineDrop>(out var flight)) flight.StopForResult();
             Disable(GetComponent<AarisThirdPersonPlayer>());
             Disable(GetComponent<AarisBattleActions>());
             Disable(GetComponent<AarisWeaponInventory>());
@@ -70,9 +76,9 @@ namespace Aaris.MapReview
             if (behaviour != null) behaviour.enabled = false;
         }
 
-        private void CreateResultScreen(bool winner, string titleOverride)
+        private GameObject CreateScreen(string name, out GameObject shade)
         {
-            var overlay = new GameObject(winner ? "Victory Screen" : "Defeat Screen", typeof(RectTransform),
+            var overlay = new GameObject(name, typeof(RectTransform),
                 typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             overlay.transform.SetParent(transform, false);
             var canvas = overlay.GetComponent<Canvas>();
@@ -84,11 +90,16 @@ namespace Aaris.MapReview
             scaler.matchWidthOrHeight = .5f;
 
             // The full-screen graphic prevents touches reaching a lower HUD.
-            var shade = new GameObject("Shade", typeof(RectTransform), typeof(Image));
+            shade = new GameObject("Shade", typeof(RectTransform), typeof(Image));
             shade.transform.SetParent(overlay.transform, false);
             Fill(shade.GetComponent<RectTransform>());
             shade.GetComponent<Image>().color = new Color(.04f, .06f, .08f, .92f);
+            return overlay;
+        }
 
+        private void CreateResultScreen(bool winner, string titleOverride)
+        {
+            var overlay = CreateScreen(winner ? "Victory Screen" : "Defeat Screen", out var shade);
             var title = MakeText(shade.transform,
                 titleOverride ?? (winner ? "VICTORY" : "DEFEATED"), 42);
             title.rectTransform.sizeDelta = new Vector2(
@@ -140,9 +151,35 @@ namespace Aaris.MapReview
 
         private void Restart()
         {
-            if (!restartButton.interactable) return;
+            if (!restartButton.IsInteractable()) return;
             restartButton.interactable = false;
             restartLabel.text = "LOADING";
+            if (TryLoadNextScene(requireLobby: false))
+            {
+                ResetForNewMatch();
+                return;
+            }
+            restartLabel.text = "RETRY";
+            restartButton.interactable = true;
+        }
+
+        internal bool TryLeaveToLobby()
+        {
+            // A stale confirmation must never dismiss a result or restart
+            // the island. Keep playing if the lobby could not be queued.
+            if (!isActiveAndEnabled || IsFinished || health == null || health.IsDead ||
+                Time.timeScale <= 0f || !TryLoadNextScene(requireLobby: true)) return false;
+            StopGameplay();
+            var overlay = CreateScreen("Returning to lobby", out var shade);
+            var label = MakeText(shade.transform, "RETURNING TO LOBBY", 26);
+            Fill(label.rectTransform);
+            AarisHudGlyphs.ApplyCanvasShader(overlay.transform);
+            ResetForNewMatch();
+            return true;
+        }
+
+        private bool TryLoadNextScene(bool requireLobby)
+        {
             try
             {
                 var current = gameObject.scene;
@@ -153,20 +190,17 @@ namespace Aaris.MapReview
                 {
                     int launch = SceneUtility.GetBuildIndexByScenePath(AarisMatchLoading.LaunchScenePath);
                     if (launch >= 0) nextScene = launch;
+                    else if (requireLobby) return false;
                 }
-                if (nextScene >= 0 && SceneManager.LoadSceneAsync(nextScene, LoadSceneMode.Single) != null)
-                {
-                    ResetForNewMatch();
-                    return;
-                }
+                else if (requireLobby) return false;
+                return nextScene >= 0 && SceneManager.LoadSceneAsync(nextScene, LoadSceneMode.Single) != null;
             }
             catch (Exception error) when (error is ArgumentException || error is UnityException ||
                 error is InvalidOperationException)
             {
-                Debug.LogWarning("Aaris match restart failed: " + error.GetType().Name);
+                Debug.LogWarning("Aaris scene transition failed: " + error.GetType().Name);
+                return false;
             }
-            restartLabel.text = "RETRY";
-            restartButton.interactable = true;
         }
 
         private void ResetForNewMatch()

@@ -336,7 +336,14 @@ namespace Aaris.MapReview
                     (matchEnd == null || !matchEnd.IsFinished) && (drop == null || drop.HasLanded);
                 bool justShown = show && !canvas.enabled;
                 SetBaseVisibility(show);
-                if (!show) { SetPanel(Panel.None); return; }
+                if (!show)
+                {
+                    // A player can leave a live flight before the ground HUD
+                    // becomes visible. Only the confirmation owns input then.
+                    if (openPanel == Panel.Leave && CanOpenPanel(Panel.Leave)) RefreshSafeArea();
+                    else SetPanel(Panel.None);
+                    return;
+                }
                 RefreshSafeArea();
                 if (detailed) RefreshCompassLayout();
                 float heading = CameraHeading();
@@ -836,8 +843,9 @@ namespace Aaris.MapReview
         // Its left edge is 6 units beyond the map's touch target.
         private void BuildScore()
         {
-            var row = Rect(radarRoot, "Match score", Vector2.one, new Vector2(146f, 25f),
-                new Vector2(79f, AarisMobileHudStyle.DetailedHud ? -66f : -13f));
+            const float cellWidth = 88f;
+            var row = Rect(radarRoot, "Match score", Vector2.one, new Vector2(cellWidth * 2f, 25f),
+                new Vector2(cellWidth + 6f, AarisMobileHudStyle.DetailedHud ? -66f : -13f));
             var plate = row.gameObject.AddComponent<Image>();
             plate.raycastTarget = false;
             plate.color = new Color(.035f, .065f, .088f, .83f);
@@ -845,19 +853,22 @@ namespace Aaris.MapReview
                 Vector2.zero).gameObject.AddComponent<Image>();
             divider.color = new Color(1f, 1f, 1f, .32f);
             divider.raycastTarget = false;
-            aliveValue = ScoreCell(row, "ALIVE", -36.5f, AarisMobileHudStyle.Mint);
-            killsValue = ScoreCell(row, "KILLS", 36.5f, AarisMobileHudStyle.Warm);
+            aliveValue = ScoreCell(row, "ALIVE", -cellWidth * .5f, AarisMobileHudStyle.Mint);
+            killsValue = ScoreCell(row, "KILLS", cellWidth * .5f, AarisMobileHudStyle.Warm);
         }
 
         private static Text ScoreCell(RectTransform row, string name, float x, Color tint)
         {
-            Text caption = Label(row, name, Vector2.one * .5f, new Vector2(35f, 21f),
-                new Vector2(x - 13f, 0f), 11);
+            Text caption = Label(row, name, Vector2.one * .5f, new Vector2(39f, 21f),
+                new Vector2(x - 20f, 0f), 11);
             caption.text = name;
             caption.color = tint;
             caption.fontStyle = FontStyle.Bold;
-            Text value = Label(row, name + " count", Vector2.one * .5f, new Vector2(30f, 23f),
-                new Vector2(x + 17f, 0f), 15);
+            // 101 players and up to 100 eliminations. At 720p the bold
+            // digits can occupy 31.5 units before pixel rounding.
+            Text value = Label(row, name + " count", Vector2.one * .5f, new Vector2(38f, 23f),
+                new Vector2(x + 21f, 0f), 15);
+            value.horizontalOverflow = HorizontalWrapMode.Overflow;
             value.fontStyle = FontStyle.Bold;
             value.text = "–";
             return value;
