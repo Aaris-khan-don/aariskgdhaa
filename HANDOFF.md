@@ -1,3 +1,9 @@
+## 2026-12-19 — Mobile combat and hillside testing
+
+[PR #329](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/329) is ready for checks at 45246d0b65097092918b8dddb069ae446b5ca1f1 against 9aa567e7b9ea642d2bf856d13174efa6513e16e4. The occupied-car, swipe, stance, canopy framing and foliage changes passed the 295 source checks, 32 vehicle/gesture cases, 3,749 stance assertions, 118 HUD checks, 396 tactical checks and 2,592 real terrain measurements. The Linux Editor combat run with 100 rivals completed 1,800 loaded frames. Android player C# compilation succeeded for 19 assemblies in a temporary compiler environment. No APK or handset test.
+
+Confirm current PR checks, remaining camera and foliage views, compare normal-speed setup against the accelerated setup, then merge and safely fast-forward the selected checkout.
+
 ## 2026-12-18 — Mobile combat and hillside audit in progress
 
 Work continues on `codex/aris-touch-impact-landing` at 177693595b120453cf78db772a809f504132fdd4 from 9aa567e7b9ea642d2bf856d13174efa6513e16e4. Earlier candidates passed 32 vehicle and swipe cases, 396 tactical checks, 118 mobile HUD checks, 25 standalone C# fixtures, and forest camera sweeps at 30 and 60 Hz. The new map harness found leg, sleeve and coat penetration in motion that static portraits missed. The last complete sweep cleared four of five routes. The 17 degree route still had three outliers. The latest idle rifle, knee and drape adjustments await a full rerun. The session was interrupted during a separate seven-ramp graphics check. Recheck those photos and the new drop and foliage views before merge. No Android package or handset results.
