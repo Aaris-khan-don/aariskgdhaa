@@ -2437,7 +2437,7 @@ namespace Aaris.MapReview
             return new Color(dedicated.r, dedicated.g, dedicated.b, original.a);
         }
 
-        private static void PaintVerifiedBodySlots(GameObject model,
+        private static void PaintVerifiedBodySlots(List<Renderer> renderers,
             AarisVehicleRecord record)
         {
             Color paint = BodyPaintColours[StablePaintVariant(record.point.id, record.type.id)];
@@ -2449,12 +2449,10 @@ namespace Aaris.MapReview
                 case "GT": metallic = .31f; smoothness = .59f; coat = .51f; break;
                 case "Utility": metallic = .17f; smoothness = .58f; coat = .42f; break;
             }
-            var renderers = validationRenderers ?? (validationRenderers = new List<Renderer>(48));
             var materials = validationMaterials ?? (validationMaterials = new List<Material>(8));
             try
             {
                 var block = paintBlock ?? (paintBlock = new MaterialPropertyBlock());
-                model.GetComponentsInChildren<Renderer>(true, renderers);
                 foreach (var renderer in renderers)
                 {
                     if (renderer == null) continue;
@@ -2490,7 +2488,6 @@ namespace Aaris.MapReview
             }
             finally
             {
-                renderers.Clear();
                 materials.Clear();
                 paintBlock?.Clear();
             }
@@ -2909,8 +2906,16 @@ namespace Aaris.MapReview
             // Scratch buffers must release references after vehicle construction.
             buildMaterialSlots.Clear();
             buildColliders.Clear();
-            buildRenderers.Clear();
-            PaintVerifiedBodySlots(mesh, record);
+            // Material conversion changes slots, not the hierarchy. Reuse
+            // the validated renderers but read their current materials.
+            try
+            {
+                PaintVerifiedBodySlots(renderers, record);
+            }
+            finally
+            {
+                buildRenderers.Clear();
+            }
             // Inspect the model in chassis space; world-space AABBs change
             // when the authored road marker is rotated 45/90/135 degrees.
             if (!TryGetVisualBoundsLocal(root.transform, out Bounds bounds))

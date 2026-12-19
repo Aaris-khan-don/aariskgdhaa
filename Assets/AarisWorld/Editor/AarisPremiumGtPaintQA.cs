@@ -169,7 +169,9 @@ namespace Aaris.MapReview.Editor
                             fitted.center.x, fitted.min.y, fitted.center.z);
                         string point = PointIdForVariant(stableHash, i);
                         object record = NewRecord(recordType, "GT", point);
-                        paint.Invoke(null, new[] { (object)car, record });
+                        var renderers = new List<Renderer>();
+                        car.GetComponentsInChildren<Renderer>(true, renderers);
+                        paint.Invoke(null, new object[] { renderers, record });
                         Color tint = ActualPaintBlock(car);
                         foreach (Color prev in swatches)
                             if (Vector3.Distance(new Vector3(tint.r,tint.g,tint.b),

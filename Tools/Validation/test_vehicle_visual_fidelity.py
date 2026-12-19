@@ -158,7 +158,7 @@ class VehicleVisualFidelity(unittest.TestCase):
             "private void Update()", 1)[0]
         self.assertIn("motor.RestoreStreamedDamage(record.damage01);", builder)
         self.assertIn("motor.ConfigureBodyWear(mesh.transform, BodyPaintColours[", builder)
-        self.assertLess(builder.index("PaintVerifiedBodySlots(mesh, record);"),
+        self.assertLess(builder.index("PaintVerifiedBodySlots(renderers, record);"),
                         builder.index("motor.ConfigureBodyWear("))
         self.assertLess(builder.index("motor.RestoreStreamedDamage("),
                         builder.index("motor.ConfigureBodyWear("))

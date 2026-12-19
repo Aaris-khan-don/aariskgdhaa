@@ -55,7 +55,8 @@ class PremiumPaintSeparation(unittest.TestCase):
     def test_native_visual_qa_invokes_actual_runtime_paint(self):
         self.assertIn('GetMethod(\n                "PaintVerifiedBodySlots", StaticPrivate)',EDITOR)
         self.assertIn('"StablePaintVariant", StaticPrivate',EDITOR)
-        self.assertIn("paint.Invoke(null, new[] { (object)car, record });",EDITOR)
+        self.assertIn("car.GetComponentsInChildren<Renderer>(true, renderers);",EDITOR)
+        self.assertIn("paint.Invoke(null, new object[] { renderers, record });",EDITOR)
         self.assertIn("r.GetPropertyBlock(block, i);",EDITOR)
         self.assertIn("for (int i = 0; i < 8; i++)",EDITOR)
         self.assertIn('AARIS_GT_EIGHT_REAL_PAINT_QA_PASS',EDITOR)

@@ -44,7 +44,7 @@ class VehiclePaintAndFallback(unittest.TestCase):
         build = WORLD.split("private bool Build(", 1)[1].split("private void Update()", 1)[0]
         for failure in ("renderer check", "visual bounds", "model orientation", "model scale", "wheel attachment"):
             self.assertIn(f'FallBackToVerifiedModel(typeIndex, "{failure}")', build)
-        self.assertLess(build.index("PaintVerifiedBodySlots(mesh, record)"), build.index("TryGetVisualBoundsLocal(root.transform, out Bounds bounds)"))
+        self.assertLess(build.index("PaintVerifiedBodySlots(renderers, record)"), build.index("TryGetVisualBoundsLocal(root.transform, out Bounds bounds)"))
 
     def test_urp_body_paint_assets_exist(self):
         assets = list((ROOT / "Assets/Resources/AarisVehicles/Authored").glob("PBR_*/*body_pbr.mat"))

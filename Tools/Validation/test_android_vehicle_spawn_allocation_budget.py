@@ -22,8 +22,18 @@ class AndroidVehicleSpawnAllocationBudget(unittest.TestCase):
         self.assertNotIn("mesh.GetComponentsInChildren<Renderer>(true)", build)
         self.assertGreaterEqual(build.count("buildColliders.Clear();"), 2)
         self.assertGreaterEqual(build.count("buildRenderers.Clear();"), 2)
-        self.assertLess(build.index("buildRenderers.Clear();\n            PaintVerifiedBodySlots"),
-                        build.index("PaintVerifiedBodySlots(mesh, record);"))
+        scan = "mesh.GetComponentsInChildren<Renderer>(true, buildRenderers);"
+        self.assertEqual(build.count(scan), 1)
+        self.assertIn("var renderers = buildRenderers;", build)
+        call = build.index("PaintVerifiedBodySlots(renderers, record);")
+        self.assertLess(build.index("ApplyAuthoredMaterials(renderers);"), call)
+        self.assertNotIn("buildRenderers.Clear()", build[build.index("ApplyAuthoredMaterials(renderers);"):call])
+        self.assertRegex(build[call:], r"^[^;]+;\s*}\s*finally\s*{\s*buildRenderers\.Clear\(\);")
+        paint = SOURCE.split("private static void PaintVerifiedBodySlots(", 1)[1].split(
+            "private void FallBackToVerifiedModel(", 1)[0]
+        self.assertNotIn("GetComponentsInChildren", paint)
+        self.assertIn("renderer.GetSharedMaterials(materials);", paint)
+        self.assertIn("materials.Clear();", paint)
 
     def test_palette_array_cache_does_not_clone_materials(self):
         build = SOURCE.split("private bool Build(AarisVehicleRecord", 1)[1].split(
@@ -42,7 +52,7 @@ class AndroidVehicleSpawnAllocationBudget(unittest.TestCase):
                       "private const int MaximumNearbyVehicles = 10;",
                       "if (!HasRenderableVehicleBody(renderers))",
                       "ApplyAuthoredMaterials(renderers);",
-                      "PaintVerifiedBodySlots(mesh, record);"):
+                      "PaintVerifiedBodySlots(renderers, record);"):
             self.assertIn(token, SOURCE)
         self.assertIn("HasRenderableVehicleBody(IReadOnlyList<Renderer> renderers)", SOURCE)
         self.assertIn("ApplyAuthoredMaterials(IReadOnlyList<Renderer> renderers)", SOURCE)
