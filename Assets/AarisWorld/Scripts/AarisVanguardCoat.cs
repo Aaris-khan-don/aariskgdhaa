@@ -100,7 +100,7 @@ namespace Aaris.MapReview
                 target = tile == Navy ? Crimson : tile == Crimson ? Gold :
                     tile == NavyInset ? Leather : tile;
             else if (choice == AarisOutfit.Frostline)
-                target = tile == Navy ? Stitch : tile == Crimson ? Navy :
+                target = tile == Navy ? Silver : tile == Crimson ? Navy :
                     tile == Silver ? Gold : tile;
             return uv + new Vector2(((target % 4) - (tile % 4)) * .25f,
                 ((target / 4) - (tile / 4)) * .5f);
@@ -127,7 +127,7 @@ namespace Aaris.MapReview
             if(upperChest!=null)bones[Chest]=upperChest;
             Vector3 hp=Local(hips.position), cp=Local(chest.position), np=Local(bones[Neck].position);
             Vector3 la=Local(bones[LeftArm].position),ra=Local(bones[RightArm].position);
-            float shoulder=Mathf.Max(la.y,ra.y), waist=hp.y+.043f;
+            float waist=hp.y+.043f;
             float knee=(Local(bones[LeftShin].position).y+Local(bones[RightShin].position).y)*.5f;
             tailLength=Mathf.Clamp(waist-knee+.025f,.46f,.57f);
             Vector3 wc=new Vector3(hp.x,waist,hp.z);
@@ -179,19 +179,21 @@ namespace Aaris.MapReview
             for(int r=0;r<heights.Length-1;r++)
                 mesh.ShellQuad(centres[r],xr[r]-.006f,zr[r]-.006f,centres[r+1],xr[r+1]-.006f,zr[r+1]-.006f,
                     -22f,22f,ws[r],ws[r+1],Obsidian,8);
-            Vector3 zipBottom=wc+new Vector3(0,.055f,.119f);
-            Vector3 zipTop=np+new Vector3(0,-.015f,.089f);
-            mesh.RibbonLocal(zipBottom,zipTop,.003f,Weight(Hips),Weight(Chest),Silver);
-            // Narrow sculpted lapels and a small crimson inset, with metallic piping.
-            for(int side=-1;side<=1;side+=2)
+            // A single straight zipper and flat lapels cut through the convex
+            // chest at rest. Follow each fitted ring with the same skin weights
+            // as the coat so the trim stays on the fabric when the torso turns.
+            for (int r = 0; r < heights.Length - 1; r++)
             {
-                Vector3 a=wc+new Vector3(side*.051f,.070f,.114f);
-                Vector3 b=new Vector3(cp.x+side*.072f,waist+span*.65f,cp.z+.143f);
-                Vector3 d=new Vector3(cp.x+side*.151f,shoulder-.047f,cp.z+.112f);
-                Vector3 n=np+new Vector3(side*.064f,.008f,.079f);
-                mesh.QuadLocal(a,b,d,n,Weight(Spine),Weight(Chest),Weight(Chest),Weight(Chest),Obsidian);
-                mesh.RibbonLocal(a,b,.0034f,Weight(Spine),Weight(Chest),Crimson);
-                mesh.RibbonLocal(b,n,.0034f,Weight(Chest),Weight(Chest),Silver);
+                mesh.ShellQuad(centres[r], xr[r]-.003f, zr[r]-.003f,
+                    centres[r+1], xr[r+1]-.003f, zr[r+1]-.003f,
+                    -1.1f, 1.1f, ws[r], ws[r+1], Silver);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float edge = side * 28f;
+                    mesh.ShellQuad(centres[r], xr[r]+.002f, zr[r]+.002f,
+                        centres[r+1], xr[r+1]+.002f, zr[r+1]+.002f,
+                        edge-1.35f, edge+1.35f, ws[r], ws[r+1], Crimson);
+                }
             }
             if(!BuildFittedNeckline(mesh,animator,Vector3.Lerp(centres[7],centres[8],.75f),
                 Mathf.Lerp(xr[7],xr[8],.75f),Mathf.Lerp(zr[7],zr[8],.75f)))

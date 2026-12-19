@@ -2660,6 +2660,19 @@ namespace Aaris.MapReview
             return Mathf.Clamp(travelAngle * 0.50f, -44f, 44f) * backwardFade;
         }
 
+        // Project the fitted sole centres, including the toe offset, onto
+        // the floor. The runway keeps both shadows under a rotating hero.
+        internal bool TryGetLobbyFootprints(out Vector3 left, out Vector3 right)
+        {
+            left = right = default;
+            if (!IsLobbyPreview || !leftHeroSole.valid || !rightHeroSole.valid ||
+                leftFootBone == null || rightFootBone == null) return false;
+            left = leftFootBone.TransformPoint(leftHeroSole.centre);
+            right = rightFootBone.TransformPoint(rightHeroSole.centre);
+            left.y = right.y = transform.position.y;
+            return true;
+        }
+
         private void LateUpdate()
         {
             if (presentationPaused || visual == null || controller == null) return;
@@ -2672,8 +2685,11 @@ namespace Aaris.MapReview
                     PolishUnarmedPosture(0f, 1f, 0f, 0f);
                     // Anchor the lower boot at the runway plane. An inactive
                     // CharacterController never reports a grounded state.
-                    float sole = Mathf.Min(leftFootBone.position.y, rightFootBone.position.y)
-                        - TacticalUprightAnkleClearanceMetres;
+                    float sole = leftHeroSole.valid && rightHeroSole.valid ?
+                        Mathf.Min(leftFootBone.TransformPoint(leftHeroSole.centre).y,
+                            rightFootBone.TransformPoint(rightHeroSole.centre).y) :
+                        Mathf.Min(leftFootBone.position.y, rightFootBone.position.y) -
+                            TacticalUprightAnkleClearanceMetres;
                     visual.transform.position += Vector3.up * (transform.position.y - sole);
                 }
                 return;

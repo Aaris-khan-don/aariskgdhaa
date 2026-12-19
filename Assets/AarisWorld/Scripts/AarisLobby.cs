@@ -10,6 +10,7 @@ namespace Aaris.MapReview
 {
     // Entirely scene-local. No gameplay prefab, second camera, audio listener
     // or persistent preview object survives the handoff to AarisMatchLoading.
+    [DefaultExecutionOrder(240)]
     internal sealed class AarisLobby : MonoBehaviour
     {
         private static readonly Vector2 Centre = new Vector2(.5f, .5f);
@@ -22,6 +23,8 @@ namespace Aaris.MapReview
         private AarisOutfit selection;
         private Transform hangar;
         private Canvas canvas;
+        private static readonly int Boots = Shader.PropertyToID("_Boots");
+        private Vector4 lastBoots;
         private Mesh backdrop;
         private Material finish;
         private Rect lastArea;
@@ -123,6 +126,17 @@ namespace Aaris.MapReview
             finish.mainTextureOffset = (Vector2.one - crop) * .5f;
             finish.SetVector("_Foot", new Vector4(lastArea.center.x / width, feet / height, aspect,
                 height / (600f * scale)));
+        }
+
+        private void LateUpdate()
+        {
+            if (finish == null || !hero.TryGetLobbyFootprints(out Vector3 left, out Vector3 right)) return;
+            Vector3 a = view.WorldToViewportPoint(left);
+            Vector3 b = view.WorldToViewportPoint(right);
+            var boots = new Vector4(a.x, a.y, b.x, b.y);
+            if ((lastBoots - boots).sqrMagnitude < .000001f) return;
+            finish.SetVector(Boots, boots);
+            lastBoots = boots;
         }
 
         private void BuildControls(UnityAction start)
