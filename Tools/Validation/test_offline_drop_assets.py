@@ -75,12 +75,16 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("private void LateUpdate()", stick)
         self.assertIn("if (finger == int.MinValue) return;", stick)
         self.assertIn("system.currentInputModule is StandaloneInputModule", stick)
-        self.assertIn("if (!IsPointerPhysicallyHeld(finger)) ResetStick();", stick)
-        self.assertIn("pointerId == PointerInputModule.kMouseLeftId", stick)
-        self.assertIn("Input.GetMouseButton(0)", stick)
-        self.assertIn("Input.GetTouch(i)", stick)
-        self.assertIn("touch.phase != TouchPhase.Ended", stick)
-        self.assertIn("touch.phase != TouchPhase.Canceled", stick)
+        self.assertIn("if (!AarisHudButton.IsPointerPhysicallyHeld(finger, pressFrame)) ResetStick();", stick)
+        self.assertIn("pressFrame = Time.frameCount;", stick)
+        self.assertIn("data.useDragThreshold = false;", stick)
+        shared = (SCRIPTS / "AarisHudButton.cs").read_text("utf-8")
+        self.assertIn("pointerId == PointerInputModule.kMouseLeftId", shared)
+        self.assertIn("Input.GetMouseButton(0)", shared)
+        self.assertIn("Input.GetTouch(i)", shared)
+        self.assertIn("ContinuesPress(touch.phase, pressedFrame, Time.frameCount)", shared)
+        self.assertIn("phase == TouchPhase.Moved || phase == TouchPhase.Stationary", shared)
+        self.assertIn("phase == TouchPhase.Began && pressedFrame == frame", shared)
         self.assertIn("private void OnDisable() => ResetStick();", stick)
         self.assertIn("if (paused) ResetStick();", stick)
         self.assertIn("if (!focused) ResetStick();", stick)
@@ -90,13 +94,16 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         # Model the pointer ownership contract across common interrupted
         # gesture sequences at any frame rate. Cancelled/ended/absent touch
         # is never treated as continued steering.
-        def physically_held(pointer, mouse, touches):
+        def physically_held(pointer, mouse, touches, pressed_now=False):
             if pointer == -1:
                 return mouse
-            return any(fid == pointer and phase not in ("Ended", "Canceled")
+            return any(fid == pointer and (phase in ("Moved", "Stationary")
+                       or (phase == "Began" and pressed_now))
                        for fid, phase in touches)
 
+        self.assertTrue(physically_held(3, False, [(3, "Began")], pressed_now=True))
         for pointer, mouse, touches, expected in (
+            (3, False, [(3, "Began")], False),
             (3, False, [(3, "Moved")], True),
             (3, False, [(3, "Stationary")], True),
             (3, False, [(3, "Ended")], False),

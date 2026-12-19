@@ -187,7 +187,9 @@ def audit() -> None:
     assert "Mathf.Clamp(Time.deltaTime, 0f, 0.15f)" in motor, "Low-FPS movement discards time"
     assert motor.count("controller.Move(") == 1, "Two movement authorities detected"
     assert "SetJumpHeld" in motor and "SetJumpHeld" in ui
-    assert "HashSet<int> heldPointers" in button, "Held buttons can stick or release early"
+    assert "Dictionary<int, int> heldPointers" in button, "Missing press frame for each owned pointer"
+    assert "heldPointers.Add(id, Time.frameCount)" in button
+    assert "IsPointerPhysicallyHeld(contact.Key, contact.Value)" in button
     assert "heldPointers.Count == 0 && owner != null" in button
     assert "heldPointers.Count == 1" in button
     assert "heldPointers.Clear()" in button

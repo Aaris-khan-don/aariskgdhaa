@@ -544,11 +544,13 @@ def check() -> None:
         "eventData.button != PointerEventData.InputButton.Left",
         "currentInputModule is StandaloneInputModule",
         "if (heldPointers.Count == 0) return;",
-        "if (!IsPointerPhysicallyHeld(pointerId))",
+        "heldPointers.Add(id, Time.frameCount);",
+        "if (!IsPointerPhysicallyHeld(contact.Key, contact.Value))",
         "ReleasePointer(stalePointers[i]);",
         "touch.fingerId == pointerId",
-        "touch.phase != TouchPhase.Ended",
-        "touch.phase != TouchPhase.Canceled",
+        "ContinuesPress(touch.phase, pressedFrame, Time.frameCount)",
+        "phase == TouchPhase.Moved || phase == TouchPhase.Stationary",
+        "phase == TouchPhase.Began && pressedFrame == frame",
         "Input.GetMouseButton(0)",
         "if (!heldPointers.Remove(pointerId)) return;",
         "if (pointerId == aimPointerId)",
@@ -560,7 +562,7 @@ def check() -> None:
     # Without this exact player method Unity fails compilation (CS1061),
     # even when tree-sitter accepts every individual C# source file.
     assert "player.ForwardLookDelta(pixels);" in hud
-    assert "owner.ForwardLookDelta(eventData.delta);" in button
+    assert "owner.ForwardLookDelta(eventData.delta);" not in button
     # Claw controls: holding Jump and Fire simultaneously must NEVER add
     # two camera drags. The Fire thumb is allowed to aim; the Jump thumb
     # only requests a buffered jump. An independent look finger still wins.
@@ -568,7 +570,11 @@ def check() -> None:
         "public void OnPointerUp(", 1)[0]
     assert "if (kind == AarisBattleHUD.Action.Fire)" in jump_drag
     assert "kind == AarisBattleHUD.Action.Jump" not in jump_drag
-    assert jump_drag.count("owner.ForwardLookDelta(eventData.delta);") == 1
+    assert jump_drag.count("owner.ForwardLookDelta(") == 1
+    assert jump_drag.index("eventData.pointerId == aimPointerId") < jump_drag.index(
+        "eventData.position - lastAimPosition") < jump_drag.index(
+        "lastAimPosition = eventData.position;") < jump_drag.index(
+        "if (travel.sqrMagnitude > 0f) owner.ForwardLookDelta(travel);")
     assert "public void ForwardLookDelta(Vector2 pixels)" in motor
     forwarded = motor.split("public void ForwardLookDelta(Vector2 pixels)", 1)[1]
     forwarded = forwarded.split("private void ReadInput()", 1)[0]

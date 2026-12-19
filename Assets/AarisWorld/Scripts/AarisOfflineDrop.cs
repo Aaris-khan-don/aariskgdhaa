@@ -1578,11 +1578,12 @@ namespace Aaris.MapReview
     }
 
     public sealed class AarisOfflineDropStick : MonoBehaviour,
-        IPointerDownHandler, IDragHandler, IPointerUpHandler, ICancelHandler
+        IPointerDownHandler, IDragHandler, IPointerUpHandler, ICancelHandler, IInitializePotentialDragHandler
     {
         private RectTransform area, knob;
         private Vector2 stickOrigin;
         private int finger = int.MinValue;
+        private int pressFrame;
         public Vector2 Value { get; private set; }
 
         public void Build()
@@ -1600,12 +1601,20 @@ namespace Aaris.MapReview
         {
             // Only one actual left-button/touch pointer may steer the canopy.
             if (data == null || data.button != PointerEventData.InputButton.Left ||
-                finger != int.MinValue) return;
+                (finger != int.MinValue && (finger != data.pointerId || pressFrame == Time.frameCount))) return;
             if (area == null || !RectTransformUtility.ScreenPointToLocalPointInRectangle(
                 area, data.position, data.pressEventCamera, out stickOrigin)) return;
             finger = data.pointerId;
+            pressFrame = Time.frameCount;
             Value = Vector2.zero;
             if (knob != null) knob.anchoredPosition = Vector2.zero;
+        }
+        public void OnInitializePotentialDrag(PointerEventData data)
+        {
+            // FloatingStick already filters resting thumb drift in local
+            // units. A second, pixel-based threshold loses small corrections.
+            if (data != null && finger != int.MinValue && data.pointerId == finger)
+                data.useDragThreshold = false;
         }
         public void OnDrag(PointerEventData data)
         {
@@ -1634,21 +1643,7 @@ namespace Aaris.MapReview
                 return;
             }
             if (!(system.currentInputModule is StandaloneInputModule)) return;
-            if (!IsPointerPhysicallyHeld(finger)) ResetStick();
-        }
-
-        private static bool IsPointerPhysicallyHeld(int pointerId)
-        {
-            if (pointerId == PointerInputModule.kMouseLeftId)
-                return Input.GetMouseButton(0);
-            for (int i = 0; i < Input.touchCount; i++)
-            {
-                Touch touch = Input.GetTouch(i);
-                if (touch.fingerId == pointerId)
-                    return touch.phase != TouchPhase.Ended &&
-                        touch.phase != TouchPhase.Canceled;
-            }
-            return false;
+            if (!AarisHudButton.IsPointerPhysicallyHeld(finger, pressFrame)) ResetStick();
         }
 
         public void OnCancel(BaseEventData data) => ResetStick();
