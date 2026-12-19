@@ -3,9 +3,13 @@
 Android **0.3.0 / code 6** adds bounded building physics, a read-only terrain CPU-memory pass and local crash diagnostics, plus 4 climbable towers, 6 original static wreck props and 24 Poly Haven rock props. Existing terrain, lighting, texture resolution and close meshes are preserved. The reported Android crash is **not yet device-verified as fixed**. [Changes, limitations and phone testing](Docs/MOBILE_REVIEW.md).
 
 A saved 2 km × 2 km Unity URP island with a visible 1.78 m human reference player.
-Open `Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity` in **Unity 6000.3.26f1 / URP 17.3**.
+Use **Unity 6000.3.26f1 / URP 17.3**. Open `Assets/AarisWorld/Scenes/AarisMatchLoading.unity` for the same lobby used on a cold launch. Open `Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity` directly for world inspection.
 Clone with Git LFS and fetch the actual assets before opening or building.
 The scene, player prefab, materials, terrain trees and road meshes are already saved in the repository. **No Unity Cloud pre-method, export method or scene-generation command is required.** Open the scene or build the checked-in project normally.
+
+## Start a match
+
+Drag the standing hero to turn him. The two arrows cycle through Vanguard, Firebrand, Ranger and Frostline. The selection is saved on the device and travels into the match. Press **START** to load the island. **BACK TO LOBBY** on the results screen lets you change outfits before the next round. The desktop shortcuts are Left, Right and Enter.
 
 ## Walk and inspect
 
@@ -15,7 +19,7 @@ The scene, player prefab, materials, terrain trees and road meshes are already s
 - Start in the flat western side of ValleySettlement, facing nearby houses. The saved spawn is checked against full-resolution terrain and native tree/rock obstacles, so residential scale is visible immediately rather than first viewing homes from roughly 176 m away.
 - Right-side look reaches 70 degrees upward, so the saved sun at 50 degrees elevation is reachable. The previous 18-degree upward limit could never show that sun.
 - CharacterController handles terrain, steps, slopes, trunk and building collisions. The saved Player layer excludes the avatar from camera/support queries; closest-hit camera checks avoid a truncated hit list in dense forest.
-- The visible human uses shared Unity primitive meshes and saved outfit materials, with walking limb animation. It is a lightweight scale-reference character, not an imported Free Fire character model.
+- The fitted hero uses the local TacticalSoldier humanoid, face and clothing. The saved primitives remain available as a fallback while the character loads.
 - Water remains visual: review movement stops at the shoreline, while solid docks/ramps above water remain walkable. HOME restores spawn position and facing. Combat, bots, loot, swimming and drivable vehicles are separate work.
 
 ## Saved core assets

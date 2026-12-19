@@ -8,7 +8,7 @@ frame trace are required to classify those incidents.
 
 | Source finding | Change |
 | --- | --- |
-| The player opened the persistent 2 km island directly. Its first scene binds four native TerrainData assets, each about 54 MB serialized, plus terrain renderers, collision and match scripts. Those file sizes do not measure process RAM. | A small loading scene renders before requesting the island asynchronously. The Adreno 610 background integration budget is applied before that request. Play Again transitions through the loading scene so the previous match exits before the next island load is requested. |
+| The player opened the persistent 2 km island directly. Its first scene binds four native TerrainData assets, each about 54 MB serialized, plus terrain renderers, collision and match scripts. Those file sizes do not measure process RAM. | The launch scene presents the lobby. START retires the preview, draws a loading frame and requests the island asynchronously with the Adreno 610 integration budget. Returning to the lobby retires the previous island before another match can begin. |
 | During aircraft setup the district loader could see the saved walking spawn as the player's current position. Speculatively loaded cells were also marked urgent at visual handoff. | Wait for the aircraft to establish the actual position, defer speculative loads during high flight or recent OS memory pressure, and evaluate each loaded cell's actual distance at handoff. Required district detail still takes priority. |
 | Proactive reclamation called Android's `ActivityManager.getMemoryInfo` from Unity Update. Slow service responses could block the frame that requested them. | Sample on one attached worker after a real district retirement. A completed fresh sample can suppress speculative district prefetch and allow the existing quiet-frame reclaim. Critical Unity low-memory handling remains immediate. |
 | The small offscreen shader warmup camera could also draw world geometry from its default culling mask. | Run warmup after world entry with an isolated mesh layer and a camera without shadows, depth copies, opaque copies or post-processing. |
@@ -25,8 +25,18 @@ coverage, textures, vegetation density and lighting are retained. Unity's
 Frame Debugger can establish which draws actually instance on a specific
 player backend.
 
+## Lobby checks
+
+The hangar is an original generated backdrop in `Assets/Resources/AarisRunway.jpg`. Its single unlit pass draws behind the 3D character. The idle preview uses the same local hero and tailoring as gameplay. Only the preview retains the alternate UV buffer. The two arrows update `aaris.hero.outfit.v1` in PlayerPrefs. Starting a match or pausing the app flushes pending changes.
+
+Run `Aaris.MapReview.Editor.AarisLobbyQA.Run` with Unity in a dedicated graphics-enabled batch Editor, with `AARIS_TACTICAL_QA_DIR` pointing to a fresh directory under `/tmp`. Omit `-quit` as the probe exits after Play Mode. It checks the four rendered outfits, the sunset, button raycasts, drag rotation, wrapping, duplicate Start callbacks, the player's jacket in the world, and return from a simulated victory. Set both `AARIS_COMPACT_HUD_QA=1` and `AARIS_MAP_HUD_WIDE=1` for 1600×720 instead of 1280×720.
+
+For software OpenGL, `AARIS_LOBBY_SKIP_ISLAND_DRAW=1` masks the world camera only during the match portion of this Editor test. The lobby still renders and the actual scene, match components and result UI run. This mode gives no evidence of island rendering or phone frame time.
+
+## Device follow-up
+
 Capture an interleaved cold launch, landing, fast camera pan, vehicle
-traversal and Play Again on the target phone. Pair `AARIS_BOOT_WORLD_LOAD_BEGIN`
+traversal and return to the lobby on the target phone. Pair `AARIS_BOOT_WORLD_LOAD_BEGIN`
 and `AARIS_BOOT_WORLD_AWAKE` in logcat with the existing
 `AarisDiagnostics/current.jsonl`, Android process-exit reasons, a live
 PSS sample and a CPU/GPU trace. The startup markers time the interval until
