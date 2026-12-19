@@ -238,7 +238,9 @@ def check_mobile_transmission():
     assert "Height01 = TerrainColorAndHeight.w" in shader
     assert "TransmissionColor = Out * (0.20h + 0.80h * heightMask)" in shader
     assert "0.25h * SSRadius.x" in shader
-    assert "Out = FrontFace || Profile.x > 0.001h" in shader
+    # Both sides now share the sky-facing frame, including neutral grass.
+    keep = shader.split("void AarisDetailKeepCanopyNormal_half", 1)[1].split("\n}", 1)[0]
+    assert "Out = true;" in keep and "Out = FrontFace" not in keep
     assert "contact * contact * (3.0h - 2.0h * contact)" in shader
     assert "unity_SHAr.w, unity_SHAg.w, unity_SHAb.w" in shader
     assert "ambient * skyFill * hemiFill" in shader
@@ -335,6 +337,58 @@ def check_ground_detail_mips():
         assert "    enableMipMap: 1\n" in metadata, name
         assert "    mipMapsPreserveCoverage: 1\n" in metadata, name
         assert f"    alphaTestReferenceValue: {cutoff}\n" in metadata, name
+    for name in ("Grass_A", "Grass_C", "Grass_Dry"):
+        metadata = (textures / f"{name}_BaseColor.tif.meta").read_text()
+        assert "    filterMode: 2\n" in metadata, name
+        assert "    enableMipMap: 1\n" in metadata, name
+
+
+def check_grass_lighting():
+    """Both sides must stay out of the lower hemisphere without tinting straw."""
+    frame = (FOLIAGE / "CustomFunctions/AarisFoliageCanopy.hlsl").read_text()
+    detail = (FOLIAGE / "CustomFunctions/PseudoSubsurface.hlsl").read_text()
+    assert "blade.y = abs(blade.y) + 1.05;" in frame
+    blade = frame.split("blade.y = abs(blade.y)", 1)[1]
+    assert "NormalOS = normalize(blade);" in blade
+    assert "TangentOS = AarisCanopyTangentOS(OriginalTangentOS, NormalOS);" in blade
+    assert "Height01 = saturate(Height01 * 1.9h);" in detail
+    assert detail.index("Height01 * 1.9h") < detail.index("half contact =")
+    assert "0.94h + 18.0h * (localColor.g - localColor.r)" in detail
+    assert "live * half3(-0.24h, 0.42h, 0.16h)" in detail
+    for i in range(-1000, 1001):
+        y = i / 1000
+        up = abs(y) + 1.05
+        assert .72 < up / math.sqrt(1 - y*y + up*up) <= 1
+    # A tip on the shortest prefab clears the ground tint, a root stays pinned.
+    def root_contact(height):
+        return max(0, min(1, 1 - 2 * min(1, 1.9 * height)))
+
+    assert root_contact(0) == 1 and root_contact(.26) < .02
+    for r, g in ((.09, .09), (.08, .09), (.085, .08)):
+        weight = max(0, min(1, .94 + 18 * (g - r)))
+        assert g * (1 + .42 * weight) > r * (1 - .24 * weight)
+    assert max(0, .94 + 18 * (.08 - .15)) == 0
+
+
+def check_falling_leaf_coverage():
+    """Both passes reject the same unresolved projected area, including end taper."""
+    shader = (ROOT / "Assets/Resources/Shaders/AarisLeafMotion.hlsl").read_text()
+    assert "ground.w * nearFade * lerp(0.3, 1.0, endFade)" in shader
+    assert "abs(UNITY_MATRIX_P._m11) * visibleSize" in shader
+    assert "input.positionOS.xy * visibleSize" in shader
+    assert "smoothstep(12.0, 24.0, footprintSq * motion.w)" in shader
+    assert shader.index("if (resolved <= 0.0)") < shader.index("AarisLeafFrame(launch.xyz")
+    sample = shader.split("half4 AarisLeafTexture(", 1)[1].split("return texel;", 1)[0]
+    assert sample.count("SAMPLE_TEXTURE2D") == 1
+    assert sample.index("texel.a *= input.fade;") < sample.index("clip(texel.a - cutoff);")
+    assert "frac(" not in sample and shader.count("AarisLeafTexture(input);") == 2
+    for aspect in (.58, .66, .78):
+        assert 3**2 * aspect < 12 and 7**2 * aspect >= 24
+        assert (7 * .3)**2 * aspect < 12
+        areas = [(432 * .195 / (2 * math.tan(math.radians(28)) * d))**2 * aspect
+                 for d in range(1, 43)]
+        assert areas[9] >= 24 and areas[21] < 12
+        assert all(a > b for a, b in zip(areas, areas[1:]))
 
 
 def check_speedtree_materials():
@@ -389,7 +443,8 @@ def check_filtered_canopy():
     # These profiles are paired with the rendered alpha masks, not the
     # normal, packed or billboard atlases. A single bias thins cypress and
     # closes gaps in the denser pine textures.
-    expected_bias = {"Conifer": 1.4, "Cypress": 0.95, "Pine": 0.4}
+    expected_bias = {"Conifer": 1.4, "Cypress_Forest_Desktop": 1.5,
+                     "Pine_A": .4, "Pine_B": .4, "Pine_C": .4, "Pine_D": .55}
     count = 0
     for path in TREE.rglob("*_Distant.mat"):
         far = path.read_text()
@@ -404,12 +459,26 @@ def check_filtered_canopy():
         assert "filterMode: 2" in meta and "mipMapsPreserveCoverage: 1" in meta, path
         assert coverage(near) == coverage(far), path
         bias = float(re.search(r"mipBias: ([-0-9.]+)", meta)[1])
-        assert bias == expected_bias[path.name.split("_")[0]], path
+        assert bias == expected_bias.pop(main_texture(near).name.split("_Color.")[0]), path
         if path.name.startswith(("Conifer_", "Cypress_")):
             assert default < coverage(near) <= 1.7, path
         else:
             assert coverage(near) == default, path
-    assert count == 6
+    assert count == 6 and not expected_bias
+
+    # The six distant cards have their own colour/alpha atlases. Keep
+    # coverage on, and avoid merging the fine gaps in the denser pines.
+    atlas_bias = {"Conifer": 1.8, "Cypress_Forest_Desktop": 1.8,
+                  "Pine_A": 1.8, "Pine_B": 1.2, "Pine_C": 1.2, "Pine_D": 1.8}
+    for path in TREE.rglob("*_Billboard.mat"):
+        atlas = main_texture(path.read_text())
+        assert "_Billboard_Color." in atlas.name
+        meta = atlas.read_text()
+        assert "enableMipMap: 1" in meta and "filterMode: 2" in meta, atlas
+        assert "mipMapsPreserveCoverage: 1" in meta and "alphaTestReferenceValue: 0.5" in meta, atlas
+        bias = float(re.search(r"mipBias: ([-0-9.]+)", meta)[1])
+        assert bias == atlas_bias.pop(path.stem.removesuffix("_Billboard")), atlas
+    assert not atlas_bias
     assert len(re.findall(r"float2 uv\s+: TEXCOORD0;", source)) == 3
     assert source.count("float2 uv = input.") == 3
     assert "half2 uv" not in source
@@ -501,6 +570,9 @@ def check_custom_speedtree_shader():
     assert source.count("half rootContact = saturate(input.interpolated.color.b);") == 2
     assert "leafDetail * 0.173h" in source
     assert "canopy.b += .084h * canopy.g;" in source
+    assert "olive = saturate(8.0h * (albedo.r - 0.8h * albedo.g))" in source
+    assert "olive * half3(-.14h, .09h, .04h)" in source
+    assert source.count("normalTs.z *= 0.8h;") == 2  # forward and depth normals
     assert "albedo = lerp(albedo, canopy, foliage);" in source
     assert "hueVariationAmount * 0.62 + AarisForestMacroTone(treePivotXZ) * 0.38" in source
     assert "float2 treePivotXZ = float2(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[2].w)" in source
@@ -562,9 +634,15 @@ def check_billboard_card_overdraw():
     fade = source[source.index("float viewDot ="):source.index("// adjust lighting on billboards")]
     assert fade.index("viewDot = topDown ? viewDot : saturate(viewDot);") < fade.index("viewDot *= viewDot;")
     assert fade.count("viewDot *= viewDot;") == 2
-    fade_line = "float sideFade = saturate(4.0 * (viewDot + cameraDir.y * cameraDir.y) - 2.0);"
+    assert "float verticalSq = cameraDir.y * cameraDir.y;" in fade
+    fade_line = "float sideFade = saturate(4.0 * (viewDot + verticalSq) - 2.0);"
     assert fade.index("viewDot *= viewDot;") < fade.index(fade_line) < fade.rindex("viewDot *= viewDot;")
-    assert "viewDot += topDown ? 0.38 : 0.18 * sideFade;" in fade and "if (viewDot < 0.3333)" in fade
+    assert "float aligned = saturate(4.0 * (viewDot - 0.5 * (1.0 - verticalSq)));" in fade
+    assert "float overlap = aligned * saturate(5.0 * (verticalSq - 0.0625));" in fade
+    assert fade.index("float overlap =") < fade.rindex("viewDot *= viewDot;")
+    assert "float capFade = saturate(4.0 * verticalSq);" in fade
+    assert "viewDot += topDown ? 0.38 * capFade : 0.18 * sideFade + 0.31 * overlap;" in fade
+    assert "if (viewDot < 0.3333)" in fade
     # All six SpeedTree atlases have eight horizontal directions and one cap.
     # A signed -1 used to produce the same opacity as +1 after two squares.
     # Check transitions and panning. A stationary eye turning in place must
@@ -574,15 +652,25 @@ def check_billboard_card_overdraw():
         result = []
         vertical = math.sin(math.radians(elevation))
         horizontal = math.cos(math.radians(elevation))
-        # Every retained dominant card must have exactly its old alpha.
-        # At a seam the same must hold for both adjacent directions.
+        # At eye level every retained dominant card and its seam keep
+        # their original alpha. At steeper angles support both neighbours
+        # without reintroducing a third side card or the opposite face.
         for normal in range(0, 360, 45):
             alignment = math.cos(math.radians(angle - normal))
             raw = horizontal * alignment
             side = min(1, max(0, 4 * (max(raw, 0) ** 2 + vertical ** 2) - 2))
-            alpha = min(1, max(0, raw) ** 4 + .18 * side)
+            aligned = min(1, max(0, 4 * (max(raw, 0) ** 2 - .5 * (1 - vertical**2))))
+            overlap = aligned * min(1, max(0, 5 * (vertical**2 - .0625)))
+            alpha = min(1, max(0, raw) ** 4 + .18 * side + .31 * overlap)
             if alignment >= math.cos(math.radians(22.5)) - 1e-6:
-                assert alpha == min(1, raw ** 4 + .18)
+                original = min(1, raw ** 4 + .18)
+                assert alpha >= original
+                if abs(elevation) <= 14:
+                    assert alpha == original
+                if 24 <= abs(elevation) <= 36:
+                    assert alpha > .71
+            if alignment <= math.cos(math.radians(45)):
+                assert overlap < 1e-6
             if raw <= 0:
                 assert alpha < .3333
             result.append(alpha)
@@ -597,7 +685,13 @@ def check_billboard_card_overdraw():
         assert all(min(lobes[i], lobes[i + 4]) < .3333 for i in range(4))
         for elevation in range(-90, 91, 3):
             elevated = coverage(half_degree / 2, elevation)
-            cap = math.sin(math.radians(elevation)) ** 4 + .38
+            vertical_sq = math.sin(math.radians(elevation)) ** 2
+            cap = vertical_sq ** 2 + .38 * min(1, 4 * vertical_sq)
+            if abs(elevation) <= 24:
+                assert cap < .3333
+            if abs(elevation) >= 30:
+                assert math.isclose(cap, vertical_sq ** 2 + .38)
+            assert sum(alpha >= .3333 for alpha in elevated) <= 2
             assert max(max(elevated), cap) > .45
         for offset in (-45, 0, 45):
             parallel = masks[(half_degree + 2 * offset) % 720]
@@ -1353,6 +1447,8 @@ if __name__ == "__main__":
     check_ground_site_macro_tone_math()
     check_neutral_ground_chroma_fastpath()
     check_ground_detail_mips()
+    check_grass_lighting()
+    check_falling_leaf_coverage()
     check_speedtree_materials()
     check_filtered_canopy()
     check_tree_graph_illusions()
@@ -1370,4 +1466,4 @@ if __name__ == "__main__":
     check_vertical_canopy_exposure_math()
     check_tactical_bush_scatter()
     print("AARIS_MOBILE_FOLIAGE_CONTRACT_PASS")
-    print("24 foliage source/math groups checked")
+    print("26 foliage source/math groups checked")

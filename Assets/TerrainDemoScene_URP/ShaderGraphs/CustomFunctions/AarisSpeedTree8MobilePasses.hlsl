@@ -134,18 +134,21 @@ float AarisCrownFlex(float inverseHeight)
     return 1.04 + 0.15 * saturate((0.07 - inverseHeight) * 30.0);
 }
 
+// Reduce silhouette motion as individual branches become subpixel.
+// Keep the same envelope on both sides of the mesh-to-atlas handoff.
+static const float AarisCrownEndSq = 160.0 * 160.0;
+
 float2 AarisFarCrown(float y, float inverseHeight, float2 heading, float2 pivot,
     float distanceSq, float strength)
 {
     // Both call sites already reject out-of-range vertices and roots.
     // Keep the divide well-defined on backends that flatten those branches.
-    const float endCrownSq = 190.0 * 190.0;
     float h = saturate((y * inverseHeight - 0.15) * (1.0 / 0.85));
     float phase = _AarisLandscapeWindClock.x + AarisLandscapePhase(pivot) * 0.23;
     float wave = AarisSmoothWindWave(phase - h * 0.16);
     float side = 2.0 * wave - 1.0;
     heading += float2(-heading.y, heading.x) * (0.18 * side);
-    float fade = AarisWindDistanceFade(distanceSq, 132.0 * 132.0, endCrownSq);
+    float fade = AarisWindDistanceFade(distanceSq, 72.0 * 72.0, AarisCrownEndSq);
     strength *= AarisCrownFlex(inverseHeight);
     return heading * ((0.002 + 0.013 * wave + 0.006 * side) * strength * fade *
         (h * h * h * (4.0 - 3.0 * h)) / max(inverseHeight, 0.00001));
@@ -389,7 +392,7 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
                 #endif
                 // The most common distant tree path has no deformation beyond
                 // the last crown band. Skip its object-space wind transform.
-                float windLimitSq = _AarisLandscapeWindClock.w > 0.0 ? 190.0 * 190.0 : endSwayDistanceSq;
+                float windLimitSq = _AarisLandscapeWindClock.w > 0.0 ? AarisCrownEndSq : endSwayDistanceSq;
                 UNITY_BRANCH if (distanceSq < windLimitSq)
             #endif
             {
@@ -403,7 +406,7 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
                     #if !defined(_WINDQUALITY_BETTER) && !defined(_WINDQUALITY_BEST) && !defined(_WINDQUALITY_PALM)
                         // The full gust/normal pass still ends at 85 m on mobile.
                         // Cross-fade just the horizontal offset to a cheap crown.
-                        UNITY_BRANCH if (distanceSq > fullSwayDistanceSq && distanceSq < 190.0 * 190.0 &&
+                        UNITY_BRANCH if (distanceSq > fullSwayDistanceSq && distanceSq < AarisCrownEndSq &&
                             _AarisLandscapeWindClock.w > 0.0)
                         {
                             float farWeight = 1.0 - AarisWindDistanceFade(distanceSq, fullSwayDistanceSq, endSwayDistanceSq);
@@ -487,9 +490,20 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         // coverage through 30 degrees, then ease out the redundant shoulder
         // by 45 degrees. Add elevation back so looking down does not thin
         // the dominant view or open a gap below the horizontal cap.
-        float sideFade = saturate(4.0 * (viewDot + cameraDir.y * cameraDir.y) - 2.0);
+        float verticalSq = cameraDir.y * cameraDir.y;
+        float sideFade = saturate(4.0 * (viewDot + verticalSq) - 2.0);
+        // At intermediate elevations the fourth power thins the dominant
+        // side before the cap has filled in. Support only the nearest two
+        // sides (within 45 degrees of azimuth). The weight vanishes for
+        // a horizontal view, the opposite cards and a vertical descent.
+        float aligned = saturate(4.0 * (viewDot - 0.5 * (1.0 - verticalSq)));
+        float overlap = aligned * saturate(5.0 * (verticalSq - 0.0625));
         viewDot *= viewDot;
-        viewDot += topDown ? 0.38 : 0.18 * sideFade;
+        // At eye level the nearly edge-on horizontal cap used to pass
+        // the cutout on its own (0.38 > 0.3333). Fade in its support as
+        // elevation rises, reaching full coverage at 30 degrees.
+        float capFade = saturate(4.0 * verticalSq);
+        viewDot += topDown ? 0.38 * capFade : 0.18 * sideFade + 0.31 * overlap;
 
         // The eye ray is independent of wind. Reject hidden atlas
         // directions before their crown wave and normal reconstruction.
@@ -504,7 +518,7 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
             // Reuse the existing faces in every pass. The top-down cap
             // follows the side faces, so the crown cannot open at a seam.
             float crownDistanceSq = dot(toCameraWS, toCameraWS);
-            UNITY_BRANCH if (_AarisLandscapeWindClock.w > 0.0 && crownDistanceSq < 190.0 * 190.0 &&
+            UNITY_BRANCH if (_AarisLandscapeWindClock.w > 0.0 && crownDistanceSq < AarisCrownEndSq &&
                 input.vertex.y * _AarisInverseTreeHeight > 0.15)
             {
                 float2 direction = mul(_WindDir.xyz, (float3x3)UNITY_MATRIX_M).xz;
@@ -1017,7 +1031,11 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
             half foliage = saturate(.90h + 12.0h * (albedo.g - .94h * albedo.r));
             albedo = lerp(albedo, canopy, foliage);
         #else
-            albedo = canopy;
+            // The mesh uses separate bark and leaf materials. Bring
+            // olive needles closer to the green of the matching atlas
+            // without saturating the cooler foliage or tinting bark.
+            half olive = saturate(8.0h * (albedo.r - 0.8h * albedo.g));
+            albedo = canopy * (1.0h + olive * half3(-.14h, .09h, .04h));
         #endif
     #endif
 
@@ -1044,7 +1062,8 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
 
     // adjust billboard normals to improve GI and matching
     #ifdef EFFECT_BILLBOARD
-        normalTs.z *= 0.5;
+        // Doubling the slope amplified subpixel highlights on the atlas.
+        normalTs.z *= 0.8h;
         normalTs = normalize(normalTs);
     #endif
 
@@ -1239,7 +1258,8 @@ half4 SpeedTree8FragDepthNormal(SpeedTreeDepthNormalFragmentInput input) : SV_Ta
 
     // adjust billboard normals to improve GI and matching
     #if defined(EFFECT_BILLBOARD)
-        normalTs.z *= 0.5;
+        // Doubling the slope amplified subpixel highlights on the atlas.
+        normalTs.z *= 0.8h;
         normalTs = normalize(normalTs);
     #endif
 

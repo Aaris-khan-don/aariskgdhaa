@@ -73,12 +73,34 @@ class SpeedTreeWindVariantGuards(unittest.TestCase):
                     transform = processed.index("mul(windWS, (float3x3)UNITY_MATRIX_M)")
                     self.assertLess(gate, transform)
                     self.assertIn("windLimitSq = _AarisLandscapeWindClock.w > 0.0 ? "
-                                  "190.0 * 190.0 : endSwayDistanceSq;", processed)
+                                  "AarisCrownEndSq : endSwayDistanceSq;", processed)
                     self.assertIn("AarisFarCrown(input.vertex.y", processed[transform:])
                     self.assertIn("AarisCoherentTreeSway(input,", processed[transform:])
         better = preprocess(self.source, ("SHADER_API_MOBILE", "ENABLE_WIND", "_WINDQUALITY_BETTER"))
         self.assertNotIn("windLimitSq", better)
         self.assertIn("windyPosition = GlobalWind(", better)
+
+    def test_mesh_and_billboard_share_a_smooth_distance_envelope(self):
+        for render_pass in PASS_DEFINES:
+            for wind in (("",), ("_WINDQUALITY_FAST",), ("EFFECT_BILLBOARD", "_WINDQUALITY_NONE")):
+                with self.subTest(wind=wind, render_pass=render_pass):
+                    source = preprocess(self.source, ("SHADER_API_MOBILE", "ENABLE_WIND", *wind, *render_pass))
+                    self.assertIn("AarisCrownEndSq = 160.0 * 160.0;", source)
+                    self.assertIn("AarisWindDistanceFade(distanceSq, 72.0 * 72.0, AarisCrownEndSq)", source)
+                    distance = "crownDistanceSq" if "EFFECT_BILLBOARD" in wind else "distanceSq"
+                    self.assertIn(distance + " < AarisCrownEndSq", source)
+                    self.assertEqual(source.count("AarisFarCrown(input.vertex.y"), 1)
+
+        def weight(metres):
+            t = max(0, min(1, (160**2 - metres**2) / (160**2 - 72**2)))
+            return t * t * (3 - 2 * t)
+
+        values = [weight(i / 10) for i in range(2001)]
+        self.assertTrue(all(0 <= a - b < .002 for a, b in zip(values, values[1:])))
+        self.assertEqual(weight(60), 1)
+        self.assertGreater(weight(85), .96)
+        self.assertLess(weight(125), .5)
+        self.assertEqual(weight(160), 0)
 
     def test_active_wind_and_existing_near_crown_cue_are_preserved(self):
         for wind in WIND[1:]:

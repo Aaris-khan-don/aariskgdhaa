@@ -27,8 +27,6 @@ void AarisDetailGround_half(half3 LeafColor, half4 TerrainColorAndHeight, half D
     Height01 = TerrainColorAndHeight.w;
     half3 terrainColor = TerrainColorAndHeight.rgb;
     half fade = saturate(DistanceFade);
-    half contact = saturate(1.0h - 2.0h * Height01);
-    half rootBlend = 0.38h * contact * contact * (3.0h - 2.0h * contact);
     // Ordinary grass uses the neutral canopy profile. Keep that dominant
     // detail draw out of shrub-only chroma ALU; Profile is uniform per
     // instanced material, so this branch does not diverge within a draw.
@@ -52,6 +50,19 @@ void AarisDetailGround_half(half3 LeafColor, half4 TerrainColorAndHeight, half D
             + macroTone * half3(0.055h, 0.045h, -0.030h)
             + canopyExposure * half3(0.040h, 0.028h, -0.018h);
     }
+    else
+    {
+        // These materials share a 1 m falloff, but the shortest painted
+        // blades end at 26 cm. Avoid shading their entire length as roots.
+        Height01 = saturate(Height01 * 1.9h);
+        // Lift live, olive blade pigments in linear light. Preserve straw
+        // and the ochre seed heads in the same atlases. No added emission.
+        half live = saturate(0.94h + 18.0h * (localColor.g - localColor.r));
+        localColor *= 1.0h + live * half3(-0.24h, 0.42h, 0.16h);
+        localColor.b += live * 0.065h * localColor.g;
+    }
+    half contact = saturate(1.0h - 2.0h * Height01);
+    half rootBlend = 0.38h * contact * contact * (3.0h - 2.0h * contact);
     half3 rootedColor = lerp(localColor, terrainColor * half3(0.88h, 0.83h, 0.75h), rootBlend);
     Out = lerp(rootedColor, terrainColor, fade);
     // Suppress artificial emission near soil and far silhouettes. Existing
@@ -63,8 +74,10 @@ void AarisDetailGround_half(half3 LeafColor, half4 TerrainColorAndHeight, half D
 
 void AarisDetailKeepCanopyNormal_half(bool FrontFace, half4 Profile, out bool Out)
 {
-    // Canopy lighting uses a fixed outward frame on both sides of a card.
-    Out = FrontFace || Profile.x > 0.001h;
+    // Both grass and shrubs now have an outward vertex frame. The two
+    // graph branches share this choice for normal maps and transmission.
+    // Flipping the back face here would aim the new frame into the soil.
+    Out = true;
 }
 
 // Bounded, warm transmission from the scene's existing directional light.
