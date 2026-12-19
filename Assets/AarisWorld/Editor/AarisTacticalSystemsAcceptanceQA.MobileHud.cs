@@ -218,6 +218,7 @@ namespace Aaris.MapReview.Editor
                 case 3:
                     Require(Time.unscaledTime < mobileDeadline, "SWAP_PICTOGRAM_NOT_SHOWN");
                     if (!mobilePickup.gameObject.activeInHierarchy) return false;
+                    VerifyFireHandoff();
                     Check(inventory.Current == firstHudGun && inventory.HasStowedGun, "Full slots require a deliberate tap to swap");
                     var suggested = (AarisWeaponPickup)Read(mobileLoot, "manualPickup");
                     Check(suggested != null && ((Text)Read(weaponHud, "pickupName")).text == suggested.Spec.displayName &&
@@ -373,6 +374,31 @@ namespace Aaris.MapReview.Editor
             Check(battle.FireHeld, "Releasing left fire preserves the separate right-hand held pointer");
             right.OnPointerUp(b);
             Check(!battle.FireHeld, "Releasing the last fire finger clears firing");
+        }
+
+        private static void VerifyFireHandoff()
+        {
+            var hud = Object.FindFirstObjectByType<AarisBattleHUD>();
+            var fire = hud.transform.Find("Mobile Battle Canvas/Safe Area/HUD Fire").GetComponent<AarisHudButton>();
+            var first = new PointerEventData(EventSystem.current) { pointerId = 34 };
+            var next = new PointerEventData(EventSystem.current) { pointerId = 35, position = new Vector2(20f, 0f) };
+            float start = (float)Read(motor, "yaw");
+            fire.OnPointerDown(first);
+            fire.OnPointerDown(next);
+            next.delta = new Vector2(12f, 0f);
+            next.position += next.delta;
+            fire.OnDrag(next);
+            fire.OnPointerUp(first);
+            Check(battle.FireHeld && (float)Read(motor, "yaw") == start,
+                "Waiting finger holds Fire without steering before takeover");
+            next.delta = new Vector2(5f, 0f);
+            next.position += next.delta;
+            fire.OnPointerUp(next);
+            float expected = AarisThirdPersonPlayer.SwipeDegrees(next.delta, Screen.height).x *
+                ((float)Read(motor, "lookSensitivity") / .12f *
+                    (float)Call(motor, "SwipeLookScale", Mathf.Clamp(Time.deltaTime, 0f, .15f)));
+            Check(!battle.FireHeld && Mathf.Abs(Mathf.DeltaAngle(start, (float)Read(motor, "yaw")) - expected) < .001f,
+                "Promoted Fire finger applies only the final five pixels on lift");
         }
 
         private static void VerifyShortFireSwipe()

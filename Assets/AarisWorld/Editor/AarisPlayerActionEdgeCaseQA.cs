@@ -491,7 +491,20 @@ namespace Aaris.MapReview.Editor
                 if (playHud == null || !Get<bool>(playHud, "initialized") || playInventory == null ||
                     playBattle == null || playGloo == null || playHealth == null || drop == null) return;
                 director.enabled = false;
-                if (!drop.HasLanded) { drop.OnAction(); Call(drop, "Land"); }
+                if (!drop.HasLanded)
+                {
+                    drop.OnAction();
+                    // Seed the state left by the last aerial drag. No physical
+                    // touchscreen is required for this ownership transition.
+                    var lastTouch = new Vector2(531f, 207f);
+                    Set(drop, "lookFinger", 17);
+                    Set(drop, "lastLookPosition", lastTouch);
+                    Call(drop, "Land");
+                    Require(Get<int>(playMotor, "lookFinger") == 17 &&
+                        Get<Vector2>(playMotor, "lastLookPosition") == lastTouch &&
+                        Get<int>(drop, "lookFinger") == -1 &&
+                        Get<int>(playMotor, "moveFinger") == -1, "LANDING_LOST_ACTIVE_LOOK");
+                }
                 Require(drop.HasLanded && playMotor.enabled, "REAL_LANDING_HANDOFF_FAILED");
                 playFixture = new GameObject("Temporary player edge Play fixture");
                 var floor = new GameObject("Native grounded support", typeof(BoxCollider));

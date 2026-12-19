@@ -27,6 +27,9 @@ namespace Aaris.MapReview
         private int aimPointerId = int.MinValue;
         private Vector2 lastAimPosition;
         private bool aimPositionKnown;
+        // Only overlapping Fire contacts need a separate baseline. Keep the
+        // common single-finger drag path free of dictionary updates.
+        private System.Collections.Generic.Dictionary<int, Vector2> waitingFirePositions;
         // Reused only while a button is held; no per-frame allocation.
         private readonly System.Collections.Generic.List<int> stalePointers =
             new System.Collections.Generic.List<int>(4);
@@ -45,6 +48,8 @@ namespace Aaris.MapReview
             background = image;
             symbol = icon;
             dragAim = canDragAim;
+            if (dragAim && kind == AarisBattleHUD.Action.Fire && waitingFirePositions == null)
+                waitingFirePositions = new System.Collections.Generic.Dictionary<int, Vector2>(3);
             bounds = transform as RectTransform;
         }
 
@@ -99,6 +104,8 @@ namespace Aaris.MapReview
                 }
                 owner.Down(kind);
             }
+            else if (waitingFirePositions != null)
+                waitingFirePositions[eventData.pointerId] = eventData.position;
         }
 
         // Fire is a continuous look input, not a draggable UI item. Unity's
@@ -127,6 +134,8 @@ namespace Aaris.MapReview
                     aimPositionKnown = true;
                     owner.ForwardLookDelta(eventData.delta);
                 }
+                else if (waitingFirePositions != null)
+                    waitingFirePositions[eventData.pointerId] = eventData.position;
             }
         }
 
@@ -177,9 +186,17 @@ namespace Aaris.MapReview
                 foreach (int pointer in heldPointers)
                 {
                     aimPointerId = pointer;
+                    // A short swipe can end before the promoted finger gets
+                    // its first OnDrag. Ignore all movement before takeover.
+                    if (waitingFirePositions != null)
+                    {
+                        aimPositionKnown = waitingFirePositions.TryGetValue(pointer, out lastAimPosition);
+                        waitingFirePositions.Remove(pointer);
+                    }
                     break;
                 }
             }
+            else waitingFirePositions?.Remove(pointerId);
             if (heldPointers.Count == 0) aimPointerId = int.MinValue;
             if (heldPointers.Count == 0 && owner != null) owner.Up(kind);
         }
@@ -252,6 +269,7 @@ namespace Aaris.MapReview
                 return;
             }
             heldPointers.Clear();
+            waitingFirePositions?.Clear();
             aimPointerId = int.MinValue;
             if (owner != null) owner.Up(kind);
         }

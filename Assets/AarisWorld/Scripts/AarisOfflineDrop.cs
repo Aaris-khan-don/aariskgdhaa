@@ -1335,8 +1335,13 @@ namespace Aaris.MapReview
                 float impactSpeed = phase == DropPhase.Landing
                     ? Mathf.Max(0f, -downwardSpeed) : 0f;
                 footMotor.ResumeFromAerialDrop(impactSpeed);
+                // The next sample of a held swipe will be Moved, not Began.
+                // Aborting the drop restores controls without inheriting input.
+                if (phase == DropPhase.Landing && lookFinger >= 0)
+                    footMotor.ContinueAerialLook(lookFinger, lastLookPosition);
                 footMotor.enabled = true;
             }
+            lookFinger = -1;
         }
 
         private void OnDisable()

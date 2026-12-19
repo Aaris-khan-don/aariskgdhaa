@@ -1633,6 +1633,14 @@ namespace Aaris.MapReview
             hasPendingAerialLook = true;
         }
 
+        internal void ContinueAerialLook(int fingerId, Vector2 lastPosition)
+        {
+            // Resume from the last consumed pixel. ReadInput still checks
+            // for missing, canceled and reused finger IDs before moving.
+            lookFinger = fingerId;
+            lastLookPosition = lastPosition;
+        }
+
         public void ResumeFromAerialDrop() => ResumeFromAerialDrop(0f);
 
         internal void ResumeFromAerialDrop(float landingImpactSpeed)
