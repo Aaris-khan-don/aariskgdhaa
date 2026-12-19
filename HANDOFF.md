@@ -1,3 +1,15 @@
+## 2026-12-19 — Hip-fire camera jumps at a terrain tree
+
+[PR #347](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/347) merged as 5d0055d4e29b1584719f135b46d00dcfffcbb11d from b6366529b339826e6c9e1108f5544e1be8b1cd9c on 01935bb05a9971f496da3458b531e15534645870. Fast-forwarded the selected checkout. Local HEAD, canonical main, tree 91b6a16af9368b75e43a1f3ed6d73ed3a36fdb7e and all four files matched the tested source with clean Git status. Four PR checks, branch sync and 7 main push workflows passed.
+
+The trigger used to cancel the swept shoulder correction, retreat and rebound limit for the same hip orbit. Hip fire now keeps these protections. The instant camera, active landing handoff, ADS, wall sweep, swipe scale, recoil and aim point are unchanged. Docs/ANDROID_MATCH_PACING.md describes the opt-in AARIS_FOREST_FIRE=1 test. It adds test-only health to prevent an early kill and checks a shot, uninterrupted Fire, yaw per drag and release. An exploratory run interrupted by a rival was excluded.
+
+Unity 6000.3.26f1 headless Play Mode, same final probe on both versions, eight seconds of stationary turns at a native tree after a drop. At 30 simulation Hz oversized steps fell from 16 to 0 and maximum camera displacement per step from 3.3480 m to 0.5102 m. At 60 Hz the count went from 20 to 0 and the maximum from 3.3140 m to 0.2604 m. The candidate had 114 and 224 terrain-side contacts and maximum landing steps of 0.7000 and 0.3500 m. Both original no-fire routes passed with zero jumps. An unrelated Editor SearchDatabase indexing exception appeared on both sides of the fire comparison.
+
+The core verifier still expected compact hit numbers to be disabled despite #333. Both HUDs now check correct visible damage and no pool changes for a hit behind the camera. Both verification modes passed 167 checks each including a blocked alternate and wall clearance. Mobile HUD passed 122 checks over three matches. Passed 30 Python checks, mobile hotpaths and Android plus Android development symbol compilations against Editor references.
+
+These are camera-motion results. No phone frame delivery, physical touches or GPU performance were measured. Continue separating actual frame spikes from camera movement on forest travel and landing. The firing probe exercises the hip camera only. Check scope transitions near cover separately before changing any ADS behavior.
+
 ## 2026-12-19 — Sound direction when the minimap refreshes early
 
 [PR #343](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/343) merged as 01935bb05a9971f496da3458b531e15534645870 from 6f5e6b567b6dd6d1aa65e319710cfc6414175c2b on 15a6c68fd271d8ffbeca58d77f188380158d3680. Fast-forwarded the selected checkout. Local HEAD, canonical main, tested tree a871462cae00f65aa99f020eb3278080190c7630 and both file contents matched, with clean status. Both PR workflows, branch sync and all five main push workflows passed.
