@@ -21,8 +21,10 @@ namespace Aaris.MapReview
         // Fire and Jump are hold actions: multiple fingers may overlap.
         // The action remains held until the LAST finger releases, unlike
         // the previous single-pointer implementation that stopped Fire early.
-        private readonly System.Collections.Generic.HashSet<int> heldPointers =
-            new System.Collections.Generic.HashSet<int>(4);
+        // Android may reuse an ID on the next touch without delivering a lift.
+        // Only a down event on this button may claim a fresh Began sample.
+        private readonly System.Collections.Generic.Dictionary<int, int> heldPointers =
+            new System.Collections.Generic.Dictionary<int, int>(4);
         // One Fire finger owns camera aim; other fingers only hold Fire.
         private int aimPointerId = int.MinValue;
         private Vector2 lastAimPosition;
@@ -92,8 +94,16 @@ namespace Aaris.MapReview
                 eventData.button != PointerEventData.InputButton.Left) return;
             bool isHoldAction = kind == AarisBattleHUD.Action.Fire ||
                 kind == AarisBattleHUD.Action.Jump;
+            int id = eventData.pointerId;
+            if (heldPointers.TryGetValue(id, out int pressed))
+            {
+                if (pressed == Time.frameCount || id < 0) return;
+                // Start a new drag at this press, never at the last location
+                // of a previous contact with the same ID.
+                ReleasePointer(id);
+            }
             if (!isHoldAction && heldPointers.Count > 0) return;
-            if (!heldPointers.Add(eventData.pointerId)) return;
+            heldPointers.Add(id, Time.frameCount);
             if (heldPointers.Count == 1)
             {
                 if (kind == AarisBattleHUD.Action.Fire)
@@ -125,14 +135,18 @@ namespace Aaris.MapReview
         public void OnDrag(PointerEventData eventData)
         {
             if (owner == null || eventData == null || !AarisBattleHUD.IsVisible ||
-                !heldPointers.Contains(eventData.pointerId)) return;
+                !heldPointers.ContainsKey(eventData.pointerId)) return;
             if (kind == AarisBattleHUD.Action.Fire)
             {
                 if (dragAim && eventData.pointerId == aimPointerId)
                 {
+                    // The lift and every drag must consume the same position
+                    // history. A repeated delta at rest must not steal this
+                    // frame's camera turn from a subsequent real correction.
+                    Vector2 travel = aimPositionKnown ? eventData.position - lastAimPosition : Vector2.zero;
                     lastAimPosition = eventData.position;
                     aimPositionKnown = true;
-                    owner.ForwardLookDelta(eventData.delta);
+                    if (travel.sqrMagnitude > 0f) owner.ForwardLookDelta(travel);
                 }
                 else if (waitingFirePositions != null)
                     waitingFirePositions[eventData.pointerId] = eventData.position;
@@ -145,7 +159,7 @@ namespace Aaris.MapReview
             // StandaloneInputModule dispatches release before dragging on
             // the last sample. Count only new, coherent travel by this owner.
             if (dragAim && owner != null && aimPositionKnown &&
-                eventData.pointerId == aimPointerId && heldPointers.Contains(aimPointerId))
+                eventData.pointerId == aimPointerId && heldPointers.ContainsKey(aimPointerId))
                 FinishFireDrag(eventData);
             ReleasePointer(eventData.pointerId);
         }
@@ -183,8 +197,9 @@ namespace Aaris.MapReview
             {
                 aimPointerId = int.MinValue;
                 aimPositionKnown = false;
-                foreach (int pointer in heldPointers)
+                foreach (var contact in heldPointers)
                 {
+                    int pointer = contact.Key;
                     aimPointerId = pointer;
                     // A short swipe can end before the promoted finger gets
                     // its first OnDrag. Ignore all movement before takeover.
@@ -230,17 +245,19 @@ namespace Aaris.MapReview
             }
 
             stalePointers.Clear();
-            foreach (int pointerId in heldPointers)
+            foreach (var contact in heldPointers)
             {
-                if (!IsPointerPhysicallyHeld(pointerId))
-                    stalePointers.Add(pointerId);
+                if (!IsPointerPhysicallyHeld(contact.Key, contact.Value))
+                    stalePointers.Add(contact.Key);
             }
             for (int i = 0; i < stalePointers.Count; i++)
                 ReleasePointer(stalePointers[i]);
             stalePointers.Clear();
         }
 
-        private static bool IsPointerPhysicallyHeld(int pointerId)
+        // Only use this after identifying StandaloneInputModule. Other UI
+        // modules need not map their pointer IDs to Input.GetTouch indices.
+        internal static bool IsPointerPhysicallyHeld(int pointerId, int pressedFrame)
         {
             if (pointerId == PointerInputModule.kMouseLeftId)
                 return Input.GetMouseButton(0);
@@ -249,13 +266,15 @@ namespace Aaris.MapReview
             for (int i = 0; i < count; i++)
             {
                 Touch touch = Input.GetTouch(i);
-                if (touch.fingerId == pointerId &&
-                    touch.phase != TouchPhase.Ended &&
-                    touch.phase != TouchPhase.Canceled)
+                if (touch.fingerId == pointerId && ContinuesPress(touch.phase, pressedFrame, Time.frameCount))
                     return true;
             }
             return false;
         }
+
+        internal static bool ContinuesPress(TouchPhase phase, int pressedFrame, int frame) =>
+            phase == TouchPhase.Moved || phase == TouchPhase.Stationary ||
+            (phase == TouchPhase.Began && pressedFrame == frame);
 
         public void OnCancel(BaseEventData eventData) => Release();
 

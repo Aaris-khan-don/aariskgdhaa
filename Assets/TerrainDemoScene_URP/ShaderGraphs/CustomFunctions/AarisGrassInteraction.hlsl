@@ -5,6 +5,7 @@
 // Shader Graph calls this in the vertex stage only: no physics, colliders,
 // per-blade scripts, extra texture samples or rendering passes.
 float4 _AarisGrassInteractor;  // World xyz, inverse interaction radius squared.
+float _AarisGrassInvRangeSq;   // Zero outside a mobile vegetation budget.
 
 void AarisGrassInteraction_float(float3 WindPositionOS, float3 BasePositionOS,
     float GroundHeight, float4 Profile, out float3 Out, out float3 BendSlopeOS)
@@ -12,14 +13,21 @@ void AarisGrassInteraction_float(float3 WindPositionOS, float3 BasePositionOS,
     Out = WindPositionOS;
     BendSlopeOS = 0.0;
 #ifndef SHADERGRAPH_PREVIEW
+    // Every vertex in an instanced clump uses the same root. Fade ordinary
+    // grass in the vertex passes, leaving the shrub and tactical cover meshes
+    // alone. The cubic has zero slope at both ends (20..40 m in wide view).
+    float3 pivot = float3(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[1].w, UNITY_MATRIX_M[2].w);
+    UNITY_BRANCH if (Profile.x < 0.001 && _AarisGrassInvRangeSq > 0.0)
+    {
+        float3 eye = _WorldSpaceCameraPos.xyz - pivot;
+        float t = saturate((dot(eye, eye) * _AarisGrassInvRangeSq - 0.25) * (4.0 / 3.0));
+        Out *= 1.0 - t * t * (3.0 - 2.0 * t);
+    }
     // Normalize the interaction radius once on CPU. Every detail vertex then
     // uses one multiply instead of rebuilding r^2 and dividing by it.
     float inverseRadiusSq = _AarisGrassInteractor.w;
     if (inverseRadiusSq > 0.0)
     {
-        // The Terrain detail mesh pivot is the translation column of its instanced
-        // object matrix. Read it directly instead of multiplying a zero vertex.
-        float3 pivot = float3(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[1].w, UNITY_MATRIX_M[2].w);
         // All vertices of this instance share the same ground pivot height.
         // Reject different floors/slopes before computing per-leaf world XZ.
         float heightDelta = abs(pivot.y - _AarisGrassInteractor.y);

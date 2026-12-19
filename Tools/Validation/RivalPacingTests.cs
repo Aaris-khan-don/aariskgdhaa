@@ -6,7 +6,7 @@ internal sealed class RivalPacingTests
     const int RivalCount = 100;
     const float VirtualGroundClearance = .08f;
     static int firstSlot, turns, probes;
-    static float turnMs;
+    static float turnMs, probeMs;
     static class Time { internal static int frameCount; internal static float smoothDeltaTime, time; }
     static class AarisMobileStreamingFrameGate
     {
@@ -15,7 +15,7 @@ internal sealed class RivalPacingTests
         internal static bool LateFrameBusy;
         internal static bool PaceOptionalWork => constrained || temporary;
         internal static long Timestamp() => 0;
-        internal static float ElapsedMs(long start) => turns * turnMs;
+        internal static float ElapsedMs(long start) => turns * turnMs + probes * probeMs;
     }
     static class Mathf
     {
@@ -529,6 +529,50 @@ internal sealed class RivalPacingTests
         Console.WriteLine("SWIPE_PRESSURE_PASS sleepers=100 frames=50 turnsPerFrame=2 fallback=1");
     }
 
+    static RivalPacingTests CameraWave()
+    {
+        var wave = new RivalPacingTests(true);
+        foreach (var actor in wave.rivals)
+        {
+            actor.nextFarSimulation = 10f;
+            actor.probeAt = .1f;
+            wave.ScheduleDormantRival(actor.slot, actor.NextDormantWakeTime);
+        }
+        return wave;
+    }
+
+    static void TestCameraProbeCost()
+    {
+        AarisMobileStreamingFrameGate.constrained = true;
+        AarisMobileStreamingFrameGate.IsInteractionFrame = true;
+        probeMs = .4f;
+        var wave = CameraWave();
+        wave.Step(.1f, 30);
+        Check(turns == 0 && probes == 2, "swipe stacked " + probes + " visibility probes");
+        int served = probes;
+        for (int i = 1; i <= 50; i++)
+        {
+            wave.Step(.1f + i / 30f, 30);
+            Check(probes <= 3 && turns == 0, "swipe catch-up overran probe allowance");
+            served += probes;
+        }
+        Check(served == RivalCount, "camera sweep stranded a sleeper");
+        AarisMobileStreamingFrameGate.IsInteractionFrame = false;
+        CameraWave().Step(.1f, 30);
+        Check(probes == 3, "quiet frame did not use normal probe allowance");
+        probeMs = 1.3f;
+        CameraWave().Step(.1f, 30);
+        Check(probes == 1, "expensive first probe did not yield");
+        wave = CameraWave();
+        wave.rivalSpatialPositions[98] = wave.rivalSpatialPositions[99] = Vector3.zero;
+        wave.WakeDormantRivalsNearPlayer(Vector3.zero, .1f);
+        wave.Step(.1f, 30);
+        Check(probes == 2 && float.IsPositiveInfinity(wave.rivals[98].probeAt) &&
+            float.IsPositiveInfinity(wave.rivals[99].probeAt), "warp contacts lost priority");
+        probeMs = 0;
+        Console.WriteLine("CAMERA_PROBE_PASS actors=100 swipe=2 quiet=3 outlier=1 warp=2");
+    }
+
     void TestThreatSelection()
     {
         var random = new System.Random(68410);
@@ -839,6 +883,7 @@ internal sealed class RivalPacingTests
         TestExpensiveDormantTurns();
         TestContendedDormantTurns();
         TestSwipePressure();
+        TestCameraProbeCost();
         new RivalPacingTests(true).TestMeasuredSearches();
         new RivalPacingTests(true).TestPrimaryBudget();
         TestPatrolProgress();

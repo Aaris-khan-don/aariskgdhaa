@@ -26,7 +26,7 @@ public static class AarisIslandRenderProbe
     private static string output;
     private static string[] cases = { "critical", "limited" };
     private static bool forest, severe, compareSingles, singlesActive, compareTreeLod;
-    private static bool isolateFoliage, compareGrass, mobileDetails;
+    private static bool isolateFoliage, compareGrass, mobileDetails, compareCadence;
     private static AarisChunkFallbackVisibility[] singles;
     private static MethodInfo enableSingle, disableSingle;
     private static int warmedView = -1;
@@ -97,7 +97,14 @@ public static class AarisIslandRenderProbe
         compareSingles = !compareTreeLod && Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SINGLES") == "1";
         severe = compareTreeLod || compareSingles || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SEVERE") == "1";
         forest = severe || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOREST") == "1";
-        if (mobileDetails) cases = new[] { "busyOld", "busy16", "busyRepeat", "criticalOld", "critical12", "criticalRepeat" };
+        compareCadence = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_CADENCE") == "1";
+        if (compareCadence)
+        {
+            if (severe) throw new InvalidOperationException("Run the cadence comparison on its own");
+            forest = true;
+            cases = new[] { "normal", "busy", "recovered" };
+        }
+        else if (mobileDetails) cases = new[] { "busyOld", "busy16", "busyRepeat", "criticalOld", "critical12", "criticalRepeat" };
         else if (compareGrass) cases = new[] { "base", "grass24", "grass20", "grass16", "thinGrass", "baseAgain" };
         else if (isolateFoliage) cases = new[] { "base", "noGrass", "noTrees", "nearTrees", "thinGrass", "baseAgain" };
         else if (compareTreeLod) cases = new[] { "base", "middle", "low", "baseAgain" };
@@ -166,7 +173,7 @@ public static class AarisIslandRenderProbe
         try
         {
             int pose = sample / cases.Length + (compareGrass ? 3 : mobileDetails ? 1 : 0);
-            if (pose == (compareGrass || mobileDetails ? 5 : compareTreeLod ? 7 : 3)) { Finish(0); return; }
+            if (pose == (compareGrass || mobileDetails || compareCadence ? 5 : compareTreeLod ? 7 : 3)) { Finish(0); return; }
             string mode = cases[sample % cases.Length];
             if (pose == 0) view.transform.SetPositionAndRotation(start, rotation);
             else if (pose >= 3)
@@ -190,9 +197,24 @@ public static class AarisIslandRenderProbe
             }
             view.farClipPlane = 3500f;
             bool original = mode == "temporary" || mode == "repeat";
+            bool busy = mode == "busy";
+            if (compareCadence) QualitySettings.lodBias = Mathf.Min(previousLodBias, busy ? .50f : .68f);
             foreach (var tile in tiles)
             {
                 tile.drawTreesAndFoliage = true;
+                if (compareCadence)
+                {
+                    // Constrained wide ground camera before, during and after
+                    // reversible relief. Keep shadows off for all three draws
+                    // and all distant building groups eligible throughout.
+                    tile.treeDistance = busy ? 240f : 360f;
+                    tile.treeBillboardDistance = busy ? 55f : 85f;
+                    tile.treeMaximumFullLODCount = 50;
+                    tile.detailObjectDistance = busy ? 16f : 48f;
+                    tile.heightmapPixelError = busy ? 12f : 10f;
+                    tile.basemapDistance = busy ? 72f : 85f;
+                    continue;
+                }
                 if (mobileDetails)
                 {
                     // Replay the constrained profile on the slope, above
@@ -244,10 +266,10 @@ public static class AarisIslandRenderProbe
             }
             bool limited = compareTreeLod || (severe ? mode == "limited" || mode == "limitedAgain" : forest || mode == "limited");
             BindSingles(!compareSingles || mode == "singles" || mode == "singlesAgain");
-            limit(compareSingles || limited, view.transform.position);
+            limit(!compareCadence && (compareSingles || limited), view.transform.position);
             // Warm every visibility transition before comparing submissions.
             // The original forest sweep still warms once per camera pose.
-            int viewKey = severe ? sample : pose;
+            int viewKey = severe || compareCadence ? sample : pose;
             if (forest && warmedView != viewKey)
             {
                 view.Render();
