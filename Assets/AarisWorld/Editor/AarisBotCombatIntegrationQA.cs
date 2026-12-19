@@ -1507,6 +1507,45 @@ namespace Aaris.MapReview.Editor
                 Check(gun.TryFire(camera, player) && gun.Magazine == 29 &&
                     health[1].CurrentHealth < 200f,
                     "Real 2x Red-Lock shot consumes ammo and damages bot", report);
+                // A hip camera can look through the back of a rival while
+                // that rival is still behind the player. Exercise both the
+                // assisted and unassisted shot against real receivers.
+                Vector3 savedPlayerPosition = player.transform.position;
+                Vector3 savedView = camera.transform.position;
+                Quaternion savedRotation = camera.transform.rotation;
+                Vector3 isolated = Origin + new Vector3(-180f, 0f, -180f);
+                player.transform.position = isolated;
+                bots[1].transform.position = isolated + new Vector3(.55f, 0f, -1.5f);
+                camera.transform.SetPositionAndRotation(isolated + new Vector3(.55f, 1.12f, -4.2f),
+                    Quaternion.identity);
+                Physics.SyncTransforms();
+                float rearHealth = health[1].CurrentHealth;
+                directArgs[0] = new Ray(camera.transform.position, camera.transform.forward);
+                Check(!(bool)directQuery.Invoke(null, directArgs) && !(bool)acquire.Invoke(null, hipArgs),
+                    "Camera-to-back overlap cannot turn the sight red", report);
+                Set(gun, "nextFire", 0f);
+                Check(gun.TryFire(camera, player) && gun.Magazine == 28 && health[1].CurrentHealth == rearHealth,
+                    "Camera-only rear overlap spends one round without shooting backwards", report);
+                Quaternion savedFacing = player.transform.rotation;
+                player.transform.forward = Vector3.back;
+                bots[1].transform.position = isolated + Vector3.back * .46f;
+                Physics.SyncTransforms();
+                Set(gun, "nextFire", 0f);
+                Check(gun.TryFire(camera, player) && gun.Magazine == 27 && health[1].CurrentHealth == rearHealth,
+                    "A flick cannot damage the rear contact while the hips finish turning", report);
+                player.transform.rotation = savedFacing;
+                bots[1].transform.position = isolated + new Vector3(3.15f, 0f, 38f);
+                Physics.SyncTransforms();
+                Check(!(bool)acquire.Invoke(null, hipArgs),
+                    "Distant rival inside five degrees but metres off-axis gets no snap", report);
+                bots[1].transform.position = isolated + new Vector3(1.55f, 0f, 38f);
+                Physics.SyncTransforms();
+                Check((bool)acquire.Invoke(null, hipArgs),
+                    "Distant correction still helps a near miss", report);
+                player.transform.position = savedPlayerPosition;
+                camera.transform.SetPositionAndRotation(savedView, savedRotation);
+                bots[1].transform.position = savedNearPosition;
+                Physics.SyncTransforms();
                 // Real 100-roster bot-versus-bot combat regression. The
                 // closest opponent is hidden by a wall, while another
                 // opponent a little farther away is genuinely visible.

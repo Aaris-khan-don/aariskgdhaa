@@ -102,7 +102,8 @@ namespace Aaris.MapReview.Editor
                     "receiver-controller-restored", "bot-front", "bot-reverse", "bot-graze",
                     "bot-away", "bot-lethal", "bot-parked", "bot-miss", "swipe-density",
                     "bot-drive", "bot-fast", "bot-backup", "bot-dodge", "bot-blind",
-                    "bot-ledge", "bot-occluded", "bot-opposite-side" };
+                    "bot-overlap-front", "bot-overlap-reverse", "bot-overlap-stale", "bot-overlap-warp",
+                    "bot-ledge", "bot-occluded", "bot-opposite-side", "bot-low-rail", "bot-head-beam", "bot-gap" };
                 int failed = 0;
                 foreach (string kind in cases)
                 {
@@ -170,11 +171,14 @@ namespace Aaris.MapReview.Editor
                 Set(motor, "driver", session);
                 var health = Victim(root.transform, "Offline rival");
                 bool moving = kind == "bot-drive" || kind == "bot-fast" || kind == "bot-backup";
+                bool changeSide = kind == "bot-opposite-side" || kind == "bot-low-rail" || kind == "bot-head-beam";
                 bool evade = kind == "bot-dodge" || kind == "bot-blind" || kind == "bot-ledge" ||
-                    kind == "bot-occluded" || kind == "bot-opposite-side";
-                float sign = kind == "bot-reverse" || kind == "bot-backup" ? -1f : 1f;
+                    kind == "bot-occluded" || changeSide || kind == "bot-gap";
+                bool deep = kind.StartsWith("bot-overlap-", StringComparison.Ordinal);
+                float sign = kind == "bot-reverse" || kind == "bot-backup" ||
+                    kind == "bot-overlap-reverse" ? -1f : 1f;
                 health.transform.position = Origin + new Vector3(0f, .08f,
-                    sign * (evade ? 9f : moving ? 4.15f : kind == "bot-miss" ? 2.34f : 2.23f));
+                    sign * (evade ? 9f : moving ? 4.15f : deep ? 2.32f : kind == "bot-miss" ? 2.34f : 2.23f));
                 var capsule = health.gameObject.AddComponent<CharacterController>();
                 capsule.height = 1.8f; capsule.center = Vector3.up * .9f;
                 capsule.radius = .32f; capsule.skinWidth = .02f;
@@ -206,15 +210,40 @@ namespace Aaris.MapReview.Editor
                         box.transform.position = Origin + location;
                         box.size = size;
                     }
-                    if (kind != "bot-ledge") Obstacle(new Vector3(0f, -.5f, 9f), new Vector3(7f, 1f, 5f));
+                    if (kind == "bot-gap")
+                    {
+                        for (int i = -1; i <= 1; ++i)
+                            Obstacle(new Vector3(i * 1.8f, -.5f, 9f), new Vector3(.8f, 1f, 5f));
+                    }
+                    else if (kind != "bot-ledge") Obstacle(new Vector3(0f, -.5f, 9f), new Vector3(7f, 1f, 5f));
+                    if (kind == "bot-low-rail") Obstacle(new Vector3(.75f, .26f, 9f), new Vector3(.15f, .52f, 5f));
+                    if (kind == "bot-head-beam") Obstacle(new Vector3(.75f, 1.64f, 9f), new Vector3(.15f, .20f, 5f));
                     if (kind == "bot-occluded") Obstacle(new Vector3(0f, 1f, 5f), new Vector3(7f, 3f, .3f));
                     if (kind == "bot-opposite-side") Obstacle(new Vector3(1f, 1f, 9f), new Vector3(.3f, 3f, 5f));
                     Physics.SyncTransforms();
                     bool dodged = (bool)Call(rival, "EvadeVehicle", Time.time, health.transform.position, 81f);
-                    Require(dodged == (kind == "bot-dodge" || kind == "bot-opposite-side"), "DODGE_VISIBILITY_OR_SUPPORT");
-                    if (kind == "bot-opposite-side")
+                    Require(dodged == (kind == "bot-dodge" || changeSide), "DODGE_VISIBILITY_OR_SUPPORT");
+                    if (changeSide)
                         Require(((Vector3)rival.GetType().GetField("dodgeDirection", Private).GetValue(rival)).x < 0f,
                             "DODGE_CLEAR_SIDE");
+                    return;
+                }
+                if (deep)
+                {
+                    // Author successive actual chassis poses without native
+                    // collision callbacks. This isolates standing CCT overlap.
+                    body.linearVelocity = Vector3.forward * (sign * 24f);
+                    Call(motor, "FixedUpdate");
+                    Require(events == 0, "STRIKE_BEFORE_CONTACT");
+                    body.position += Vector3.forward * (sign * (kind == "bot-overlap-warp" ? 2f : .48f));
+                    if (kind == "bot-overlap-stale") Set(motor, "previousBumperTime", Time.fixedTime - 1f);
+                    Physics.SyncTransforms();
+                    Call(motor, "FixedUpdate");
+                    Call(motor, "FixedUpdate");
+                    bool valid = kind == "bot-overlap-front" || kind == "bot-overlap-reverse";
+                    Require(events == (valid ? 1 : 0) && health.IsDead == valid, "STRIKE_OVERLAP_COUNT");
+                    if (valid) Require(health.KillingAttacker == driver &&
+                        ((Vector3)Call(rival, "StrikeTravel", .02f)).z * sign > 0f, "STRIKE_OVERLAP_DIRECTION");
                     return;
                 }
                 if (moving)
@@ -439,7 +468,7 @@ namespace Aaris.MapReview.Editor
             string[] cases = { "route-clear", "route-low-wall", "route-beam", "route-jamb",
                 "route-saturated", "exit-standing", "exit-offset-centre", "exit-scaled",
                 "exit-slope-35", "exit-slope-45", "impact-stationary", "impact-slow",
-                "impact-relative", "impact-grazing", "impact-away", "impact-speed-scale",
+                "impact-relative", "impact-grazing", "impact-away", "impact-speed-scale", "impact-side-run",
                 "impact-deduplicated", "impact-self", "impact-stopped-by-contact",
                 "impact-stale-velocity", "impact-paused", "impact-disabled" };
             Scene original = SceneManager.GetActiveScene(), temporary = default;
@@ -585,6 +614,7 @@ namespace Aaris.MapReview.Editor
                 case "impact-slow": body.linearVelocity = Vector3.forward * 3f; break;
                 case "impact-relative": targetVelocity = Vector3.forward * 8f; break;
                 case "impact-grazing": normal = Vector3.right; break;
+                case "impact-side-run": normal = Vector3.right; targetVelocity = Vector3.left * 6f; break;
                 case "impact-away": body.linearVelocity = Vector3.back * 10f; break;
                 case "impact-self": victim.transform.SetParent(car.transform); break;
                 case "impact-stopped-by-contact":

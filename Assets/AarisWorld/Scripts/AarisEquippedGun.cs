@@ -48,6 +48,7 @@ namespace Aaris.MapReview
         // Unity gameplay/Physics events are dispatched on the main thread.
         private static readonly List<MonoBehaviour> damageScratch =
             new List<MonoBehaviour>(64);
+        private static uint pelletSequence;
         private AarisWeaponSpec spec;
         // The weapon can be exchanged or dropped. Cache native component
         // lookups by owning GameObject, never by gun or a stale static player.
@@ -1198,6 +1199,14 @@ namespace Aaris.MapReview
                 ? cachedActions.WeaponSpreadMultiplier : 1f;
             bool impactSoundEmitted = false;
             bool foliageHitEmitted = false;
+            // Each discharge gets its own grouping ID. The fire loop can
+            // legitimately accept two rounds in a single rendered frame.
+            uint round = 0;
+            if (spec.pellets > 1)
+            {
+                round = unchecked(++pelletSequence);
+                if (round == 0) round = ++pelletSequence;
+            }
             AarisNearbyColliders cover = cachedMotor != null ? cachedMotor.CombatCover : null;
             for (int pellet = 0; pellet < spec.pellets; pellet++)
             {
@@ -1210,6 +1219,12 @@ namespace Aaris.MapReview
                 RaycastHit target = closeCover;
                 bool targetFound = muzzleBlocked || FirstExternalHit(aim, spec.rangeMetres,
                     owner.transform, out target);
+                // A rear camera-only hit cannot be a convergence point for a
+                // forward round. Continue down the sight line and still trace
+                // the entire physical muzzle path, including inactive cover.
+                if (!muzzleBlocked && targetFound &&
+                    !AarisCombatFeel.InFrontOfShooter(look, target.point - muzzleAnchor))
+                    targetFound = false;
                 Vector3 destination = targetFound ? target.point : aim.GetPoint(spec.rangeMetres);
                 // The first physical muzzle surface controls damage and VFX.
                 Vector3 impactPoint = destination;
@@ -1249,6 +1264,11 @@ namespace Aaris.MapReview
                     // Degenerate convergence cannot authorize camera-only damage.
                     targetFound = false;
                 }
+                // On a fast turn the hips may still face the previous target
+                // for a frame. Keep the near obstruction, but do not score a
+                // hit on the rear side of the shooter or continue through it.
+                if (targetFound && !AarisCombatFeel.InFrontOfShooter(look, impactPoint - muzzleAnchor))
+                    targetFound = false;
                 // Every real round gets a streak, including full-auto.
                 // A shotgun's pellets share one tracer; three pooled slots
                 // preserve overlapping automatic rounds until they expire.
@@ -1276,7 +1296,7 @@ namespace Aaris.MapReview
                 }
                 if (targetFound)
                     ApplyDamage(target.collider, spec.damage, owner, target.point,
-                        spec, spec.headshotMultiplier);
+                        round, spec, spec.headshotMultiplier);
             }
             float recoilMultiplier = cachedActions != null
                 ? cachedActions.WeaponRecoilMultiplier : 1f;
@@ -1333,6 +1353,10 @@ namespace Aaris.MapReview
 
         internal static bool ApplyDamage(Collider collider, float amount, GameObject attacker,
             Vector3? hitPosition, AarisWeaponSpec playerWeapon, float headshotMultiplier)
+            => ApplyDamage(collider, amount, attacker, hitPosition, 0, playerWeapon, headshotMultiplier);
+
+        private static bool ApplyDamage(Collider collider, float amount, GameObject attacker,
+            Vector3? hitPosition, uint round, AarisWeaponSpec playerWeapon, float headshotMultiplier)
         {
             if (collider == null || amount <= 0f || float.IsNaN(amount) ||
                 float.IsInfinity(amount)) return false;
@@ -1390,6 +1414,7 @@ namespace Aaris.MapReview
                         if (headshot) damage *= Mathf.Clamp(headshotMultiplier, 1f, 4f);
                         if (playerWeapon != null && node.TryGetComponent<AarisOfflineRival>(out _))
                             damage = playerWeapon.RivalPelletDamage(headshot, damage);
+                        int victimId = round != 0 ? victim.GetInstanceID() : 0;
                         // Subscribers may heal or apply another hit while the
                         // first notification runs. Its accepted loss is fixed
                         // before callbacks, never inferred from their final HP.
@@ -1400,7 +1425,7 @@ namespace Aaris.MapReview
                         if (actualLoss > 0f && attacker != null &&
                             !node.IsChildOf(attacker.transform))
                             AarisCombatFeedbackHUD.NotifyOutgoingDamage(attacker, actualLoss, headshot,
-                                hitPosition ?? collider.bounds.center);
+                                hitPosition ?? collider.bounds.center, round, victimId);
                     }
                     else
                     {

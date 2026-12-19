@@ -588,6 +588,7 @@ internal sealed class RivalPacingTests
         {
             var search = new ContactSearch();
             search.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), .1f);
+            Check(search.RetreatSide(hand) == -hand, "Retreat ran into an approaching flank");
             Check(search.WatchExit(9.8f, .4f, forward, 5f, 3).x * hand > .25f,
                 "Ignored a recent lateral sighting at the corner");
             Check(search.WatchExit(9.8f, 1.5f, forward, 5f, 3) == forward &&
@@ -625,10 +626,13 @@ internal sealed class RivalPacingTests
             var stopped = new ContactSearch();
             stopped.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), .1f);
             stopped.Observe(default, forward * 8f, forward * 8f, .12f);
+            Check(stopped.RetreatSide(hand) == -hand, "A single short pause flipped the retreat lane");
             Check(stopped.WatchExit(16f, .1f, forward, 4f, 0).x * hand > 0f, "Blink reset approach");
             stopped.Observe(default, forward * 8f, forward * 8f, .18f);
+            Check(stopped.RetreatSide(hand) == hand, "Retreat reused a stale lateral sighting");
             Check(stopped.WatchExit(16f, .1f, forward, 4f, 0) == forward, "Carried a stale running direction");
             stopped.Observe(default, forward * 8f, new Vector3(-1.8f * hand, 0, 8), .05f);
+            Check(stopped.RetreatSide(hand) == hand, "Discontinuous movement steered the retreat");
             Check(stopped.WatchExit(16f, .1f, forward, 4f, 0) == forward, "Warp became a flanking cue");
             float priorSpeed = 0f;
             for (int i = 0; i <= 50; i++)

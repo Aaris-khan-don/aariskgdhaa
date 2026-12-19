@@ -24,6 +24,13 @@ namespace Aaris.MapReview
         private readonly float[] numberUntil = new float[DamageNumberCapacity];
         private readonly Vector2[] numberOrigin = new Vector2[DamageNumberCapacity];
         private readonly bool[] numberHeadshots = new bool[DamageNumberCapacity];
+        private struct PelletTotal
+        {
+            internal uint round;
+            internal int victim;
+            internal float loss;
+        }
+        private readonly PelletTotal[] pelletTotals = new PelletTotal[DamageNumberCapacity];
         private readonly Image[] crosshair = new Image[4];
         private readonly RectTransform[] crosshairRects = new RectTransform[4];
         private AarisOfflineHealth health;
@@ -527,16 +534,34 @@ namespace Aaris.MapReview
         }
 
         public static void NotifyOutgoingDamage(GameObject attacker, float amount, bool headshot, Vector3 worldHitPosition)
+            => NotifyOutgoingDamage(attacker, amount, headshot, worldHitPosition, 0, 0);
+
+        internal static void NotifyOutgoingDamage(GameObject attacker, float amount, bool headshot,
+            Vector3 worldHitPosition, uint round, int victim)
         {
             if (instance == null || attacker == null || instance.gameObject != attacker ||
                 !instance.isActiveAndEnabled || amount <= 0f) return;
             AarisMobileStreamingFrameGate.MarkActivity(AarisMobileStreamingFrameGate.FrameActivity.Hit);
-            instance.AddNumber(amount, headshot, worldHitPosition);
+            instance.AddNumber(amount, headshot, worldHitPosition, round, victim);
             AarisTacticalAwareness.NotifyHit(attacker, headshot);
         }
 
-        private void AddNumber(float amount, bool headshot, Vector3 worldHitPosition)
+        private void AddNumber(float amount, bool headshot, Vector3 worldHitPosition, uint round, int victim)
         {
+            // Only combine pellets from the same discharge on the same body.
+            // Anchor at the first visible hit and round the total once. Keep
+            // HP changes, hit reactions and headshot multipliers per pellet.
+            if (round != 0)
+            {
+                for (int i = 0; i < pelletTotals.Length; i++)
+                {
+                    ref PelletTotal total = ref pelletTotals[i];
+                    if (total.round != round || total.victim != victim || numberUntil[i] == 0f) continue;
+                    total.loss += amount;
+                    SetNumber(i, total.loss, numberHeadshots[i] || headshot);
+                    return;
+                }
+            }
             // A confirmed hit behind the camera used to borrow a default
             // crosshair location and look like damage to a visible target.
             // Project BEFORE claiming a pooled label so offscreen shotgun
@@ -555,11 +580,9 @@ namespace Aaris.MapReview
 
             int index = numberIndex;
             numberIndex = (numberIndex + 1) % numbers.Length;
-            int rounded = Mathf.Clamp(Mathf.CeilToInt(amount), 0, DamageLabels.Length - 1);
+            pelletTotals[index] = new PelletTotal { round = round, victim = victim, loss = amount };
             var label = numbers[index];
-            label.text = DamageLabels[rounded];
-            label.color = AarisCombatFeel.DamageNumberColor(headshot, amount);
-            numberHeadshots[index] = headshot;
+            SetNumber(index, amount, headshot);
             // Separate consecutive rounds without moving the crosshair or
             // tracking the target through cover. Leave room for the full rise
             // and the larger critical digits on cutout displays.
@@ -572,12 +595,21 @@ namespace Aaris.MapReview
                 local.y + (safe.yMax - screen.y) * units - 26f - 47f * AarisCombatFeel.DamageNumberSeconds);
             numberOrigin[index] = origin;
             numberRects[index].anchoredPosition = origin;
-            numberRects[index].localScale = Vector3.one *
-                AarisCombatFeel.DamageNumberScale(0f, headshot);
             label.canvasRenderer.SetAlpha(1f);
             if (numberUntil[index] == 0f) activeNumberCount++;
             numberUntil[index] = Time.unscaledTime + AarisCombatFeel.DamageNumberSeconds;
             if (!label.gameObject.activeSelf) label.gameObject.SetActive(true);
+        }
+
+        private void SetNumber(int index, float amount, bool headshot)
+        {
+            // Subtract only the floating-point noise of subtracting nearby
+            // HP values. Even a tiny positive loss must show at least one.
+            int rounded = Mathf.Clamp(Mathf.CeilToInt(amount - .0001f), 1, DamageLabels.Length - 1);
+            numbers[index].text = DamageLabels[rounded];
+            numbers[index].color = AarisCombatFeel.DamageNumberColor(headshot, amount);
+            numberHeadshots[index] = headshot;
+            numberRects[index].localScale = Vector3.one * AarisCombatFeel.DamageNumberScale(0f, headshot);
         }
 
         private void LateUpdate()
@@ -669,8 +701,11 @@ namespace Aaris.MapReview
                 if (lastLock && now < nextAimCheck)
                 {
                     Transform view = aimCamera.transform;
-                    if (lockedRival == null || !lockedRival.IsAlive || !lockedRival.HasVisibleBody ||
-                        !MayRetainAim(new Ray(view.position, view.forward), lockedRival.transform.position, range, cone) ||
+                    var sight = new Ray(view.position, view.forward);
+                    bool alive = lockedRival != null && lockedRival.IsAlive && lockedRival.HasVisibleBody;
+                    Vector3 feet = alive ? lockedRival.transform.position : default;
+                    if (!alive || !MayRetainAim(sight, feet, range, cone) ||
+                        !StillInFront(sight, feet) ||
                         (ScheduleLockedSightCheck(now, ref nextLockedSightCheck) &&
                          !AarisOfflineBRDirector.CanKeepAimLock(aimCamera, transform, lockedRival, range, cone)))
                     {
@@ -767,8 +802,11 @@ namespace Aaris.MapReview
             {
                 if (!lastLock && (ray.origin - lastDrawnOrigin).sqrMagnitude < .08f * .08f &&
                     (ray.direction - lastDrawnDirection).sqrMagnitude < .005f * .005f) return;
-                if (lockedRival != null && lockedRival.IsAlive && lockedRival.HasVisibleBody &&
-                    MayRetainAim(ray, lockedRival.transform.position, range, 0f)) return;
+                if (lockedRival != null && lockedRival.IsAlive && lockedRival.HasVisibleBody)
+                {
+                    Vector3 feet = lockedRival.transform.position;
+                    if (MayRetainAim(ray, feet, range, 0f) && StillInFront(ray, feet)) return;
+                }
             }
             lastDrawnOrigin = ray.origin;
             lastDrawnDirection = ray.direction;
@@ -794,6 +832,13 @@ namespace Aaris.MapReview
             shotBloom = 0f;
             bloomGun = null;
             if (canvas != null) canvas.enabled = false;
+        }
+
+        private bool StillInFront(Ray sight, Vector3 feet)
+        {
+            if (!AarisCombatFeel.InFrontOfShooter(sight.direction, feet - transform.position)) return false;
+            Vector3 delta = feet + Vector3.up * 1.12f - sight.origin;
+            return AarisCombatFeel.WithinAssistRadius(delta.sqrMagnitude, Vector3.Dot(sight.direction, delta));
         }
 
         private void OnDestroy()

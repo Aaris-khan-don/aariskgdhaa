@@ -2618,6 +2618,7 @@ namespace Aaris.MapReview
                 !FirstMuzzleExternalHit(ray, range, shooter, out RaycastHit hit)) return false;
             var direct = hit.collider.GetComponentInParent<AarisOfflineRival>();
             if (direct == null || !direct.IsAlive || !direct.HasVisibleBody ||
+                !AarisCombatFeel.InFrontOfShooter(ray.direction, hit.point - shooter.position) ||
                 StreamedCoverBlocks(ray, hit.distance) ||
                 !MuzzlePathOpenTo(shooter, direct.transform, hit.point)) return false;
             rival = direct;
@@ -2655,6 +2656,7 @@ namespace Aaris.MapReview
             }
             float maximumRangeSqr = range * range;
             float minimumDot = Mathf.Cos(coneDegrees * Mathf.Deg2Rad);
+            Vector3 shooterOffset = origin - shooter.position;
             // Find the three most centered visible bodies in ONE scan, not
             // three full 100-rival scans per HUD update/shot.
             AarisOfflineRival first = null, second = null, third = null;
@@ -2677,6 +2679,8 @@ namespace Aaris.MapReview
                 if (projected <= 0f ||
                     projected * projected <= threshold * threshold * sqrDistance)
                     continue;
+                if (!AarisCombatFeel.WithinAssistRadius(sqrDistance, projected) ||
+                    !AarisCombatFeel.InFrontOfShooter(cameraForward, delta + shooterOffset)) continue;
                 // Query renderer visibility only after cheap range and cone rejection.
                 if (!bot.HasVisibleBody) continue;
                 float distance = Mathf.Sqrt(sqrDistance);
@@ -2723,6 +2727,7 @@ namespace Aaris.MapReview
                     { nearest = hits[i].distance; closest = collider; closestPoint = hits[i].point; }
                 }
                 if (closest != null && closest.transform.IsChildOf(candidate.transform) &&
+                    AarisCombatFeel.InFrontOfShooter(direction, closestPoint - shooter.position) &&
                     !StreamedCoverBlocks(candidateRay, nearest) &&
                     MuzzlePathOpenTo(shooter, candidate.transform, closestPoint))
                 {
@@ -2753,6 +2758,7 @@ namespace Aaris.MapReview
             float projected = Vector3.Dot(forward, to);
             float minimum = Mathf.Cos(coneDegrees * Mathf.Deg2Rad);
             if (lengthSquared > range * range || projected <= 0f ||
+                !AarisCombatFeel.WithinAssistRadius(lengthSquared, projected) ||
                 projected * projected <= minimum * minimum * lengthSquared) return false;
             var candidateRay = new Ray(origin, to);
             return AimRayReachesRival(candidateRay, Mathf.Min(range, to.magnitude + .5f),
@@ -2764,6 +2770,7 @@ namespace Aaris.MapReview
         {
             return FirstMuzzleExternalHit(ray, distance, shooter, out RaycastHit hit) &&
                 hit.collider.transform.IsChildOf(rival) &&
+                AarisCombatFeel.InFrontOfShooter(ray.direction, hit.point - shooter.position) &&
                 !StreamedCoverBlocks(ray, hit.distance) &&
                 MuzzlePathOpenTo(shooter, rival, hit.point);
         }
@@ -2797,6 +2804,7 @@ namespace Aaris.MapReview
             try
             {
                 int used = 0;
+                Vector3 shooterOffset = origin - shooter.position;
                 for (int i = 0; i < activeDirector.rivals.Length; i++)
                 {
                     AarisOfflineRival bot = activeDirector.rivals[i];
@@ -2810,6 +2818,8 @@ namespace Aaris.MapReview
                     float cutoff = used < AimBudget ? minimumDot : aimDots[AimBudget - 1];
                     if (projected <= 0f || projected * projected <= cutoff * cutoff * sqr)
                         continue;
+                    if (!AarisCombatFeel.WithinAssistRadius(sqr, projected) ||
+                        !AarisCombatFeel.InFrontOfShooter(forward, delta + shooterOffset)) continue;
                     if (!bot.HasVisibleBody) continue;
                     float distance = Mathf.Sqrt(sqr);
                     float score = projected / distance;
@@ -2854,6 +2864,7 @@ namespace Aaris.MapReview
                         point = hits[i].point;
                     }
                     if (closest != null && closest.transform.IsChildOf(bot.transform) &&
+                        AarisCombatFeel.InFrontOfShooter(direction, point - shooter.position) &&
                         !StreamedCoverBlocks(candidateRay, nearest) &&
                         MuzzlePathOpenTo(shooter, bot.transform, point))
                     {
@@ -3457,7 +3468,7 @@ namespace Aaris.MapReview
         }
 
         private Vector3 breakawayHeading;
-        private float breakawayUntil, nextBreakaway;
+        private float breakawayUntil, nextBreakaway, cornerHoldUntil;
 
         // Commit to one short diagonal run from a confirmed close encounter.
         // After the turn breaks sight, keep the sampled heading. Do not read
@@ -3467,7 +3478,7 @@ namespace Aaris.MapReview
         {
             if (interrupted || carriedGun == null)
             {
-                breakawayUntil = 0f;
+                cornerHoldUntil = breakawayUntil = 0f;
                 return false;
             }
             if (now < breakawayUntil) return true;
@@ -3479,9 +3490,29 @@ namespace Aaris.MapReview
                 ((carriedGun.category == "Shotgun" && distance > 2.8f) ||
                  (carriedGun.category == "SMG" && approach == Approach.Push && distance > 4f)))
                 return false;
-            breakawayHeading = -.8f * toward +
-                (.6f * avoidanceHandedness) * Vector3.Cross(Vector3.up, toward);
-            breakawayUntil = now + 1.35f;
+            Vector3 feet = transform.position;
+            float side = contactSearch.RetreatSide(avoidanceHandedness);
+            Vector3 lateral = (.6f * side) * Vector3.Cross(Vector3.up, toward);
+            breakawayHeading = -.8f * toward + lateral;
+            float duration = RetreatDuration(feet, breakawayHeading);
+            if (duration < 1f)
+            {
+                Vector3 alternate = -.8f * toward - lateral;
+                float other = RetreatDuration(feet, alternate);
+                if (other > duration)
+                {
+                    breakawayHeading = alternate;
+                    duration = other;
+                }
+            }
+            if (duration <= 0f)
+            {
+                // Both lanes blocked. Face the threat instead of repeatedly
+                // running into the corner. Never grant a shot or skip reload.
+                cornerHoldUntil = nextBreakaway = now + .65f;
+                return false;
+            }
+            breakawayUntil = now + duration;
             nextBreakaway = now + 4.5f;
             holdingEngagementRange = false;
             escapeUntil = measureProgressAt = 0f;
@@ -4376,7 +4407,7 @@ namespace Aaris.MapReview
             rememberOpponentUntil = 0f;
             aimSettledSince = -1f;
             burstRemaining = 0;
-            breakawayUntil = nextBreakaway = 0f;
+            cornerHoldUntil = breakawayUntil = nextBreakaway = 0f;
             lastKnownPosition = default;
             playerTarget = victim;
             playerTargetHealth = victimHealth;
@@ -5548,7 +5579,8 @@ namespace Aaris.MapReview
             bool shifting = combatStep.Shifting(now, canSee && !breakingContact &&
                 !holdingCover && !healing && !groundWindowVaultActive && carriedGun != null &&
                 carriedMagazine > 0 && now >= reloadUntil && now >= rivalCrouchUntil);
-            bool aimingHold = !shifting && HoldToAim(now, distance, canSee, searching, seekingCover);
+            bool cornered = now < cornerHoldUntil && canSee && target == playerTarget && distance <= 7f;
+            bool aimingHold = cornered || !shifting && HoldToAim(now, distance, canSee, searching, seekingCover);
             bool inspecting = searching && !holdingCover && !healing && !breakingContact &&
                 now >= reactionAt && contactSearch.AtContact(distance);
             // Repeated hit reactions and time spent roaming can accumulate

@@ -398,6 +398,8 @@ namespace Aaris.MapReview.Editor
             Check(camera.cullingMask == originalMask && !inventory.Aiming &&
                 (float)Read(motor, "sniperBreathBlend") == 0f,
                 "Scope exit restores the player bit while preserving unrelated mask changes");
+            VerifyOpticTravel(motor, camera, inventory, gun, box);
+            VerifyRoundAndVehicleFeedback(root, actor, camera, inventory, gun, hud);
             VerifyWall(root, motor, camera);
             motor.ApplyWeaponRecoil(2f, .2f);
             Time.timeScale = 0f;
@@ -423,6 +425,154 @@ namespace Aaris.MapReview.Editor
                 (float)Read(inventory, "visualRecoilDegrees") == 0f &&
                 camera.cullingMask == originalMask,
                 "Suspended or defeated motor relinquishes recoil and optical visibility");
+        }
+
+        private static void VerifyRoundAndVehicleFeedback(GameObject root, GameObject actor,
+            Camera camera, AarisWeaponInventory inventory, AarisEquippedGun gun, AarisCombatFeedbackHUD hud)
+        {
+            var target = Child(root, "Pellet and vehicle feedback rival");
+            target.transform.position = actor.transform.position + new Vector3(.55f, 0f, 3f);
+            var shape = target.AddComponent<BoxCollider>();
+            shape.center = Vector3.up * .9f;
+            shape.size = new Vector3(1.8f, 1.8f, .4f);
+            var hp = target.AddComponent<AarisOfflineHealth>();
+            target.AddComponent(typeof(AarisOfflineHealth).Assembly.GetType("Aaris.MapReview.AarisOfflineRival", true));
+            Physics.SyncTransforms();
+            camera.transform.LookAt(shape.bounds.center);
+            Text[] pool = (Text[])Read(hud, "numbers");
+            int slot = (int)Read(hud, "numberIndex");
+            int hits = 0;
+            hp.Damaged += (_, __, ___) => hits++;
+            gun.Configure(AarisWeaponCatalog.Get("Shotgun"), 213u);
+            float before = hp.CurrentHealth;
+            Check(gun.TryFire(camera, actor) && hits > 1 && hp.CurrentHealth < before,
+                "One shotgun discharge applied several real pellet impacts");
+            int loss = Mathf.CeilToInt(before - hp.CurrentHealth - .0001f);
+            Check((int)Read(hud, "numberIndex") == (slot + 1) % pool.Length &&
+                pool[slot].isActiveAndEnabled && pool[slot].text == loss.ToString(CultureInfo.InvariantCulture),
+                "Pellets share one visible label for actual loss " + loss);
+            // A second discharge in this same rendered frame must not be
+            // combined with the previous round on the very same victim.
+            Set(gun, "nextFire", Time.time - .01f);
+            int nextSlot = (slot + 1) % pool.Length;
+            before = hp.CurrentHealth;
+            int previousHits = hits;
+            Check(gun.TryFire(camera, actor) && hits > previousHits + 1 &&
+                (int)Read(hud, "numberIndex") == (nextSlot + 1) % pool.Length &&
+                pool[slot].text == loss.ToString(CultureInfo.InvariantCulture) &&
+                pool[nextSlot].text == Mathf.CeilToInt(before - hp.CurrentHealth - .0001f)
+                    .ToString(CultureInfo.InvariantCulture),
+                "Two same-frame shotgun discharges keep distinct totals");
+
+            // Split a third group across bodies and interleave its impacts.
+            // Use the real HP receiver so a pooled label cannot accidentally
+            // include the other body's overkill or inherit its red digits.
+            GameObject other = Child(root, "Split pellet receiver");
+            other.transform.position = target.transform.position + Vector3.right * 1.25f;
+            var second = other.AddComponent<BoxCollider>();
+            second.center = Vector3.up * .9f;
+            second.size = new Vector3(.45f, 1.8f, .4f);
+            var otherHp = other.AddComponent<AarisOfflineHealth>();
+            otherHp.ApplyDamage(otherHp.CurrentHealth - 4f, null);
+            Physics.SyncTransforms();
+            MethodInfo pellet = typeof(AarisEquippedGun).GetMethod("ApplyDamage", Static, null,
+                new[] { typeof(Collider), typeof(float), typeof(GameObject), typeof(Vector3?),
+                    typeof(uint), typeof(AarisWeaponSpec), typeof(float) }, null);
+            bool Strike(BoxCollider receiver, float y) => (bool)pellet.Invoke(null, new object[] {
+                receiver, 3f, actor, receiver.transform.position + Vector3.up * y, uint.MaxValue, null, 2f });
+            slot = (int)Read(hud, "numberIndex");
+            nextSlot = (slot + 1) % pool.Length;
+            Check(Strike(shape, .8f) && Strike(second, 1.62f) && Strike(shape, .9f) &&
+                otherHp.IsDead && pool[slot].text == "6" && pool[nextSlot].text == "4" &&
+                pool[slot].color.g > .9f && pool[nextSlot].color.g < .12f &&
+                (int)Read(hud, "numberIndex") == (nextSlot + 1) % pool.Length,
+                "One split shot keeps body total and lethal headshot separate");
+            other.SetActive(false);
+            Call(inventory, "ResetCombatTransition");
+
+            hp.ApplyDamage(hp.CurrentHealth - 23f, null);
+            var car = Child(root, "Player impact feedback car");
+            car.transform.position = target.transform.position - Vector3.forward * 2.2f;
+            var vehicle = car.AddComponent<AarisVehicleMotor>();
+            vehicle.Configure("QA", 25f, 1250f);
+            var session = actor.AddComponent<AarisVehicleSession>();
+            Set(vehicle, "driver", session);
+            car.GetComponent<Rigidbody>().linearVelocity = Vector3.forward * 10f;
+            slot = (int)Read(hud, "numberIndex");
+            Call(vehicle, "TryApplyCharacterImpact", hp, 10f);
+            Call(vehicle, "TryApplyCharacterImpact", hp, 10f);
+            Check(hp.IsDead && hp.KillingAttacker == actor && pool[slot].isActiveAndEnabled &&
+                pool[slot].text == "23" && (int)Read(hud, "numberIndex") == (slot + 1) % pool.Length,
+                "Lethal bumper shows remaining 23 HP once and credits the driver");
+            Set(vehicle, "driver", null);
+            car.SetActive(false);
+            target.SetActive(false);
+        }
+
+        private static void VerifyOpticTravel(AarisThirdPersonPlayer motor, Camera camera,
+            AarisWeaponInventory inventory, AarisEquippedGun gun, BoxCollider box)
+        {
+            Set(motor, "yaw", 0f);
+            Set(motor, "pitch", 0f);
+            Set(motor, "cameraVelocity", Vector3.zero);
+            Vector3 oldPosition = box.transform.position;
+            box.transform.position = motor.transform.position + new Vector3(.55f, 0f, 5f);
+            Physics.SyncTransforms();
+            Transform view = camera.transform;
+            var lens = (Lens)Delegate.CreateDelegate(typeof(Lens), typeof(AarisEquippedGun).Assembly
+                .GetType("Aaris.MapReview.AarisCombatFeel", true).GetMethod("AdvanceLens", Static));
+            int originalMask = camera.cullingMask;
+            foreach (string id in new[] { "SMG", "AssaultRifle", "DMR", "Sniper" })
+            {
+                gun.Configure(AarisWeaponCatalog.Get(id), 805u);
+                Call(motor, "PlaceCamera", true);
+                Check(box.Raycast(new Ray(view.position, view.forward), out RaycastHit aim, 12f),
+                    id + " hip sight starts over the near target");
+                inventory.ToggleAim();
+                float fov = (float)Read(motor, "weaponAimFov");
+                Call(motor, "PlaceCamera", true);
+                Vector3 eye = motor.transform.position + Vector3.up * (float)Read(motor, "smoothedEyeHeight");
+                Vector3 arm = view.position - eye;
+                float miss = Vector3.Cross(view.forward, aim.point - view.position).magnitude;
+                Check(arm.z > .08f && arm.z < .16f && Mathf.Abs(arm.x) < .10f &&
+                    Mathf.Abs(arm.y) < .01f && (camera.cullingMask & (1 << 8)) == 0 && miss < .015f,
+                    id + " sight clears the body and preserves a five-metre point within 15 mm");
+                foreach (float dt in new[] { 1f / 15, 1f / 30, 1f / 60, 1f / 120 })
+                {
+                    camera.fieldOfView = 60f;
+                    float v = 0f;
+                    float rendered = lens(60f, fov, true, dt, ref v);
+                    float expected = Mathf.Tan(rendered * .5f * Mathf.Deg2Rad) / Mathf.Tan(30f * Mathf.Deg2Rad);
+                    float actual = (float)Call(motor, "SwipeLookScale", dt);
+                    Check(Mathf.Abs(actual - expected) < .0001f && (float)Read(motor, "lensVelocity") == 0f,
+                        id + " drag matches this frame's zoom without advancing the spring at " + Mathf.RoundToInt(1f / dt));
+                }
+                inventory.ToggleAim();
+                Call(motor, "PlaceCamera", true);
+                Check(camera.cullingMask == originalMask && view.position.z < eye.z - 4f,
+                    id + " lowering sight restores the full orbit and player layer");
+                float range = gun.Spec.rangeMetres - 6f;
+                box.transform.position = motor.transform.position + new Vector3(.55f, 0f, range);
+                Physics.SyncTransforms();
+                Check(box.Raycast(new Ray(view.position, view.forward), out RaycastHit distant, range + 6f),
+                    id + " hip sight starts on the distant target");
+                inventory.ToggleAim();
+                Call(motor, "PlaceCamera", true);
+                Check(Vector3.Cross(view.forward, distant.point - view.position).magnitude < .025f,
+                    id + " holds the original aim point near maximum range within 25 mm");
+                // Reopen before a single orbit frame can take place.
+                inventory.ToggleAim();
+                inventory.ToggleAim();
+                Call(motor, "PlaceCamera", true);
+                Check(Vector3.Cross(view.forward, distant.point - view.position).magnitude < .025f,
+                    id + " rapid re-entry does not add a second shoulder correction");
+                inventory.ToggleAim();
+                Call(motor, "PlaceCamera", true);
+                box.transform.position = motor.transform.position + new Vector3(.55f, 0f, 5f);
+                Physics.SyncTransforms();
+            }
+            box.transform.position = oldPosition;
+            Physics.SyncTransforms();
         }
 
         private static void VerifyWall(GameObject root, AarisThirdPersonPlayer motor, Camera camera)

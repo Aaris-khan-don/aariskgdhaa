@@ -228,6 +228,9 @@ namespace Aaris.MapReview
         private const float MinimumCharacterImpactSpeed = 3f;
         private const float CharacterImpactCooldown = .65f;
         private Vector3 impactApproachVelocity;
+        private Vector3 previousBumperCenter;
+        private Quaternion previousBumperRotation;
+        private float previousBumperTime = float.NegativeInfinity;
         private float impactApproachTime = float.NegativeInfinity;
         private Vector3 RecentImpactApproachVelocity =>
             Time.fixedTime - impactApproachTime <= Time.fixedDeltaTime + .001f
@@ -394,12 +397,22 @@ namespace Aaris.MapReview
             Vector3 velocity = RecentImpactApproachVelocity;
             velocity.y = 0f;
             if (velocity.sqrMagnitude <= MinimumCharacterImpactSpeed * MinimumCharacterImpactSpeed ||
-                impactShell == null || !impactShell.enabled) return;
+                impactShell == null || !impactShell.enabled)
+            {
+                previousBumperTime = float.NegativeInfinity;
+                return;
+            }
             if (impactCandidates == null) impactCandidates = new Collider[32];
             Quaternion rotation = body.rotation;
             Vector3 scale = transform.lossyScale;
             Vector3 center = body.position + rotation * Vector3.Scale(impactShell.center, scale);
             Vector3 half = Vector3.Scale(impactShell.size, scale) * .5f;
+            Vector3 step = center - previousBumperCenter;
+            Quaternion previousRotation = previousBumperRotation;
+            float elapsed = Time.fixedTime - previousBumperTime;
+            previousBumperTime = Time.fixedTime;
+            previousBumperCenter = center;
+            previousBumperRotation = rotation;
             // PhysX can shrink a 32 cm query radius to roughly 26 cm.
             // Widen only discovery, then require the actual motor silhouette.
             int count = Physics.OverlapBoxNonAlloc(center, half + Vector3.one * .20f,
@@ -414,16 +427,36 @@ namespace Aaris.MapReview
                     !AarisRivalHitReceiver.TryGetCanonicalSource(candidate, out actor))) continue;
                 if (actor == null || !actor.enabled || !actor.TryGetComponent<AarisOfflineRival>(out _) ||
                     !actor.TryGetComponent(out AarisOfflineHealth target)) continue;
-                Vector3 point = inverse * (actor.transform.TransformPoint(actor.center) - center);
+                Vector3 offset = actor.transform.TransformPoint(actor.center) - center;
+                Vector3 point = inverse * offset;
                 Vector3 outside = new Vector3(point.x - Mathf.Clamp(point.x, -half.x, half.x),
                     0f, point.z - Mathf.Clamp(point.z, -half.z, half.z));
                 Vector3 actorScale = actor.transform.lossyScale;
                 float radius = actor.radius * Mathf.Max(Mathf.Abs(actorScale.x), Mathf.Abs(actorScale.z));
                 float reach = radius + .025f;
                 float height = Mathf.Max(radius, actor.height * Mathf.Abs(actorScale.y) * .5f);
-                if (outside.sqrMagnitude < .0001f || outside.sqrMagnitude > reach * reach ||
+                if (outside.sqrMagnitude > reach * reach ||
                     Mathf.Abs(point.y) > half.y + height) continue;
-                Vector3 normal = rotation * outside.normalized;
+                // A fast bumper can travel farther than a capsule radius in
+                // one step. Inside the shell its closest point is the centre
+                // itself. Recover the entry side only after actual overlap,
+                // using the last physics step. Never predict through cover.
+                Quaternion contactRotation = rotation;
+                if (outside.sqrMagnitude < .0001f)
+                {
+                    float maxStep = Time.fixedDeltaTime * 1.2f;
+                    if (elapsed < 0f || elapsed > Time.fixedDeltaTime + .001f ||
+                        Vector3.Dot(step, velocity) <= 0f ||
+                        step.sqrMagnitude > velocity.sqrMagnitude * maxStep * maxStep) continue;
+                    // Use the prior box's own axes when steering. Otherwise
+                    // the outer corner can be mistaken for a side swipe.
+                    contactRotation = previousRotation;
+                    Vector3 prior = Quaternion.Inverse(previousRotation) * (offset + step);
+                    outside = new Vector3(prior.x - Mathf.Clamp(prior.x, -half.x, half.x),
+                        0f, prior.z - Mathf.Clamp(prior.z, -half.z, half.z));
+                    if (outside.sqrMagnitude < .0001f) continue;
+                }
+                Vector3 normal = contactRotation * outside.normalized;
                 if (Vector3.Dot(velocity, normal) <= MinimumCharacterImpactSpeed) continue;
                 TryApplyCharacterImpact(target, Vector3.Dot(velocity - actor.velocity, normal));
             }
@@ -441,6 +474,7 @@ namespace Aaris.MapReview
             // accumulated time or the post-collision zero velocity.
             Vector3 pointVelocity = body.GetPointVelocity(point) - body.linearVelocity +
                 RecentImpactApproachVelocity;
+            if (Vector3.Dot(pointVelocity, normal) <= MinimumCharacterImpactSpeed) return;
             Vector3 relative = pointVelocity - targetVelocity;
             float closingSpeed = Mathf.Max(0f, Vector3.Dot(relative, normal));
             TryApplyCharacterImpact(target, closingSpeed);
@@ -493,7 +527,14 @@ namespace Aaris.MapReview
                 damage = Mathf.Max(damage, Mathf.InverseLerp(8f, 15f, impactSpeed) * 200f);
                 rival.ReceiveVehicleStrike(RecentImpactApproachVelocity, impactSpeed);
             }
-            target.ApplyImpactDamage(damage, driver != null ? driver.gameObject : null, transform.position);
+            // Capture the driver and position before a lethal notification
+            // retires the actor. Report only the HP loss from this contact.
+            GameObject attacker = driver != null ? driver.gameObject : null;
+            Vector3 contact = target.transform.position + Vector3.up;
+            bool rivalHit = rival != null;
+            float lost = target.ApplyImpactDamage(damage, attacker, transform.position);
+            if (lost > 0f && attacker != null && rivalHit)
+                AarisCombatFeedbackHUD.NotifyOutgoingDamage(attacker, lost, false, contact);
         }
 
         public void Configure(string id, float maxSpeedMetres, float kilograms)
@@ -1854,6 +1895,7 @@ namespace Aaris.MapReview
             nextAwarenessSoundAt = 0f;
             wheelShadowSampleTime = float.NegativeInfinity;
             impactApproachTime = float.NegativeInfinity;
+            previousBumperTime = float.NegativeInfinity;
             RegisterPhysicsResident();
             sleepingWheelPoseCurrent = false;
             appliedDriveTorque = appliedBrakeTorque = appliedSteeringAngle = float.NaN;
@@ -1938,6 +1980,7 @@ namespace Aaris.MapReview
         public void ReleaseDriver(AarisVehicleSession session)
         {
             if (session != driver) return;
+            previousBumperTime = float.NegativeInfinity;
             driver = null;
             forward = steering = 0f;
             impactFlashUntil = 0f;
