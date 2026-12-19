@@ -76,6 +76,67 @@ namespace Aaris.MapReview.Editor
             draw(0f, now);
         }
 
+        private static void VerifySoundTurnBeforePoll()
+        {
+            var queue = Read(awareness, "sounds");
+            var icon = ((Image[])Read(awareness, "radarSounds"))[0];
+            Transform camera = motor.AimCamera.transform;
+            Quaternion saved = camera.rotation;
+            Vector3 here = motor.transform.position;
+            var wake = typeof(AarisTacticalAwareness).GetMethod("WakeBountyDisplay", Members);
+            try
+            {
+                Call(queue, "ResetForNewMatch");
+                Require(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep,
+                    here + Vector3.forward * 24f, -72001), "TURN_FOOTSTEP_SETUP");
+                camera.rotation = Quaternion.identity;
+                Set(awareness, "nextSoundAt", 0f);
+                wake.Invoke(null, null);
+                Call(awareness, "LateUpdate");
+                float radius = icon.rectTransform.anchoredPosition.y;
+                Require(icon.gameObject.activeSelf && radius > 5f, "TURN_FOOTSTEP_VISIBLE");
+                // A newer report must wait for the regular sound poll.
+                Require(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep,
+                    here + Vector3.right * 24f, -72001), "TURN_REFRESH_SETUP");
+                foreach (float yaw in new[] { 90f, -90f, 180f })
+                {
+                    camera.rotation = Quaternion.Euler(0f, yaw, 0f);
+                    wake.Invoke(null, null);
+                    Call(awareness, "LateUpdate");
+                    Vector2 expected = Quaternion.Euler(0f, 0f, yaw) * (Vector3.up * radius);
+                    Check(icon.gameObject.activeSelf && Vector2.Distance(
+                        icon.rectTransform.anchoredPosition, expected) < .05f,
+                        "Early HUD refresh rotates the last sampled footstep at " + yaw + " degrees");
+                }
+                camera.rotation = Quaternion.identity;
+                Set(awareness, "nextSoundAt", 0f);
+                wake.Invoke(null, null);
+                Call(awareness, "LateUpdate");
+                Check(Vector2.Distance(icon.rectTransform.anchoredPosition, Vector2.right * radius) < .05f,
+                    "The next sound poll picks up the newer position");
+                var sampled = (AarisTacticalSoundEvent[])Read(awareness, "visibleSounds");
+                sampled[0].Position = here + Vector3.right * (sampled[0].Range + 1f);
+                wake.Invoke(null, null);
+                Call(awareness, "LateUpdate");
+                Check(!icon.gameObject.activeSelf, "An early refresh hides out-of-range sounds");
+                sampled[0].Position = here + Vector3.right * 24f;
+                wake.Invoke(null, null);
+                Call(awareness, "LateUpdate");
+                Require(icon.gameObject.activeSelf, "TURN_REENTERED_RANGE");
+                sampled[0].ExpiresAt = Time.time;
+                wake.Invoke(null, null);
+                Call(awareness, "LateUpdate");
+                Check(!icon.gameObject.activeSelf, "An early refresh hides expired sounds");
+            }
+            finally
+            {
+                camera.rotation = saved;
+                Call(queue, "ResetForNewMatch");
+                Set(awareness, "nextSoundAt", 0f);
+                wake.Invoke(null, null);
+            }
+        }
+
         private static void VerifyCompactMatchHud()
         {
             if (compactHudStep >= 2)
@@ -148,6 +209,7 @@ namespace Aaris.MapReview.Editor
             if (HeadlessSimulation) VerifyCompactSoundTurnover();
             Tap(mapPage.Find("CLOSE").GetComponent<Button>());
             Check(!MapBlocksInput(), "Closing the map restores controls");
+            if (HeadlessSimulation) VerifySoundTurnBeforePoll();
             RequestScreenshot("compact-match-hud");
             compactHudStep++;
         }

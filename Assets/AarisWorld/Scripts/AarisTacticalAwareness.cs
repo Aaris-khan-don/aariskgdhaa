@@ -348,10 +348,14 @@ namespace Aaris.MapReview
                 minimap.SetView(transform.position, heading);
                 if (Time.unscaledTime >= nextSoundAt)
                 {
-                    // Hit feedback can wake the compass early without
-                    // spending a second sound update in the same interval.
                     nextSoundAt = Time.unscaledTime + HudInterval;
                     DrawSounds(heading, now);
+                }
+                else if (visibleSoundCount > 0)
+                {
+                    // A bounty change or panel transition can turn the map
+                    // before the next poll. Reproject only the sampled cues.
+                    DrawSampledSounds(transform.position, heading, now, detailed, cached: true);
                 }
                 // Resolve the live overview size before projecting a pin on
                 // the first frame after opening or rotating the map.
@@ -440,14 +444,23 @@ namespace Aaris.MapReview
             Vector3 listener = transform.position;
             bool detailed = AarisMobileHudStyle.DetailedHud;
             visibleSoundCount = sounds.CopyVisible(listener, now, visibleSounds, includeGunfire: detailed);
+            DrawSampledSounds(listener, heading, now, detailed, cached: false);
+        }
+
+        private void DrawSampledSounds(Vector3 listener, float heading, float now, bool detailed, bool cached)
+        {
             Vector2 safeSize = detailed ? safeRoot.rect.size : Vector2.zero;
-            for (int i = 0; i < SoundDisplayCount; i++)
+            int slots = cached ? visibleSoundCount : SoundDisplayCount;
+            for (int i = 0; i < slots; i++)
             {
                 bool visible = i < visibleSoundCount;
+                AarisTacticalSoundEvent sound = visibleSounds[i];
+                if (visible && cached)
+                    visible = sound.ExpiresAt > now &&
+                        (sound.Position - listener).sqrMagnitude <= sound.Range * sound.Range;
                 if (!visible) SetActive(radarSounds[i].gameObject, false);
                 if (detailed && i < EdgeDisplayCount) SetActive(edgeSounds[i].gameObject, visible);
                 if (!visible) continue;
-                AarisTacticalSoundEvent sound = visibleSounds[i];
                 Vector3 delta = sound.Position - listener;
                 delta.y = 0f;
                 float distance = delta.magnitude;
