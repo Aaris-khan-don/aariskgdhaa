@@ -1,3 +1,11 @@
+## 2026-12-20 — Recurring misses and camera visibility costs
+
+[PR #350](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/350) merged as a85b15b74f5a2807c7ef4bab7d49962cab7d2b8d from 05cc8601acfd242a8fb65a28ec619f65ada4d4bd on ffa74ba65c890a0f0e67d6ceaf0ca2d99b32833a. Verified selected checkout clean, fast-forwarded, identical to canonical main and tree 3b4afe72fac54377e5c3900948992f5a319405a9. Seven PR workflows passed, one native gate skipped, both branch checks and nine main push workflows passed.
+
+Reviewed the alternating-window relief, time accounting for visibility-only wakes and rival weapon fit changes. Replayed mobile diagnostics at the exact PR source with 119584 assertions. The simulated camera sweep at 0.4 ms per probe serviced all 100 actors with two probes on a swipe, three on a quiet frame, one for an expensive probe and both immediate warp contacts first. Streaming admission passed 37138 Android-symbol and 606 non-Android checks per non-Android variant. No device performance measurements.
+
+A trial merge with #353 reproduced a four-tile failure because the new coverage retained a 16 m assertion after the pressure budget moved to 40 m. Updated that PR with main and checked both the effective tree LOD and the wide grass fade under alternating load. The 16 m geometry table is now explicitly historical in that candidate. Pending final checks and integration of #353 and the flight input changes in #349.
+
 ## 2026-12-20 — Iron-sight shoulder at a terrain tree
 
 [PR #348](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/348) merged as ffa74ba65c890a0f0e67d6ceaf0ca2d99b32833a from 44965fb4fe3ed5317be9708ffad89d2b4ce1dc33 on 5d0055d4e29b1584719f135b46d00dcfffcbb11d. Verified clean fast-forward, matching canonical main, tree 1ba489a8b2c63e65f669cae121dce5e3ab2ca574 and three files identical to the tested source. Four PR checks, branch sync and all seven main push workflows passed.
