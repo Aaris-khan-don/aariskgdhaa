@@ -1813,6 +1813,80 @@ internal static class StreamingAdmissionTests
         }
     }
 
+    private static void EssentialImportPressure()
+    {
+        foreach (Action<ResourceRequest> track in new Action<ResourceRequest>[] {
+            AarisMobileStreamingFrameGate.TrackEssentialAudioLoad,
+            AarisMobileStreamingFrameGate.TrackEssentialWeaponLoad,
+            AarisMobileStreamingFrameGate.TrackEssentialLootManifestLoad })
+        {
+            Configure(8192, "Adreno 730");
+            var a = new ResourceRequest();
+            track(a);
+            Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+                "Healthy startup throttled " + track.Method.Name);
+            Frame(2);
+            AarisMobileStreamingFrameGate.MarkSeverePressure();
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(Load() == null && AarisMobileStreamingFrameGate.LateFrameBusy,
+                "Pressure ignored an earlier " + track.Method.Name);
+            a.isDone = true;
+            Frame(3);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(!AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame(),
+                "Profiler overlapped completion of " + track.Method.Name);
+
+            Frame(4);
+            AarisMobileStreamingFrameGate.MarkSeverePressure();
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            var work = AarisMobileStreamingFrameGate.Work.General;
+            Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true),
+                "Startup completion blocked the next frame");
+            var b = new ResourceRequest();
+            track(b);
+            Check(!AarisMobileStreamingFrameGate.CanContinueMeasuredWork(work),
+                "A late " + track.Method.Name + " did not revoke optional continuation");
+            Frame(5);
+            AarisMobileStreamingFrameGate.MarkSeverePressure();
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(Load() == null && !AarisMobileStreamingFrameGate.CanProbePlacement(work),
+                "Optional work stacked on " + track.Method.Name);
+            b.isDone = true;
+            Frame(6);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(Load() == null, "Lost recovery completion of " + track.Method.Name);
+            Frame(7);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(Load() != null && Load() != null && a.reads == 2 && b.reads == 2,
+                "Retained a completed import or failed to resume parallel work");
+        }
+        Configure(8192, "Adreno 730");
+        var audio = new ResourceRequest();
+        var weapon = new ResourceRequest();
+        var loot = new ResourceRequest();
+        AarisMobileStreamingFrameGate.TrackEssentialAudioLoad(audio);
+        AarisMobileStreamingFrameGate.TrackEssentialWeaponLoad(weapon);
+        AarisMobileStreamingFrameGate.TrackEssentialLootManifestLoad(loot);
+        var model = Load();
+        Check(model != null, "Parallel startup blocked a healthy model request");
+        for (int f = 2; f <= 5; f++)
+        {
+            Frame(f);
+            if (f < 5) AarisMobileStreamingFrameGate.MarkSeverePressure();
+            if (f == 2) audio.isDone = true;
+            if (f == 3) model.isDone = true;
+            if (f == 4) loot.isDone = true;
+            if (f == 5) weapon.isDone = true;
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(Load() == null, "Import escaped during mixed completion at " + f);
+        }
+        Frame(6);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() != null && Load() != null && audio.reads == 1 && model.reads == 2 &&
+            loot.reads == 3 && weapon.reads == 4, "Mixed startup imports did not drain cleanly");
+        Console.WriteLine("ESSENTIAL_IMPORT_PRESSURE_PASS channels=3");
+    }
+
     private static void MidImportPressure()
     {
         Configure(8192, "Adreno 730");
@@ -2951,6 +3025,7 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Pause retained district hold");
         ReceiverRetirementAdmission();
         VehicleRetirementFence();
+        EssentialImportPressure();
         MidImportPressure();
         PlacementAndPolling(); Hardware(); ImportFence(); EssentialAudioFence(); MidLoadPressure(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); RequiredDistrictProgress(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
