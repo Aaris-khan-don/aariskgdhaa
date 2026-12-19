@@ -8,6 +8,14 @@ On Android the island camera is masked during asynchronous aircraft setup. The o
 
 Use the batch Editor with the `AARIS_ASYNC_FLIGHT_QA` scripting define in an isolated project to exercise this path in `AarisForestDropProbe.Run`. The probe checks the mask while waiting, then the restored camera and two consecutive half-turns. Repeat with `AARIS_FOREST_HZ` set to 30 and 60. These are fixed simulation steps. A handset trace is still needed for frame delivery, memory pressure and GPU time.
 
+### Hip fire beside a tree
+
+Run `AarisForestDropProbe.Run` again at both rates with `AARIS_FOREST_FIRE=1`. After landing, the probe holds Fire and feeds pixel deltas through the player's drag handler for eight seconds beside a terrain tree. The test gives the stationary player extra health so rival fire cannot end the match early. It checks that a shot occurred, the requested yaw was reached, Fire stayed held through the turns and release cleared it.
+
+Look for `QA_FOREST_FIRE` with `shot=true released=true` and `QA_ROUTE` with positive contacts and zero jumps. The camera step limit is 21 metres per second divided by the simulation rate plus a 1 cm tolerance. Leave the flag unset to run the original sweep. Neither route simulates physical finger contact.
+
+### Combat and supplies
+
 The director keeps combat decisions near the player available while limiting distant catch-up during protected input. The flight planner carries unfinished work forward. Rivals holding a loaded shotgun will contest close cover, and some change position during a burst pause. Sight, reload, cover and settling rules still apply.
 
 Every saved residence has at least two different weapon choices. Room canisters replenish the one starting wall up to 15. Accessible flat roofs with stairs add a separate gun beside the roof supply. With `AARIS_EXTENDED_ROOMS=1`, `AarisTacticalSystemsAcceptanceQA.RunRoomLoot` checks 256 placement rolls. The single-match inventory check separately verifies the weapon mix, roofs and extra supplies. On constrained phones, a pile releases one automatic supply per frame, with the next pickup check due immediately.
