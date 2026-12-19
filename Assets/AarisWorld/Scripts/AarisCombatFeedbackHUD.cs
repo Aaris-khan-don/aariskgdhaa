@@ -38,7 +38,10 @@ namespace Aaris.MapReview
         private Vector2 lastHealthScreen;
         private float nextHealthSafeCheck;
         private Image healthFill, hitFlash, opticalRing;
+        private bool lowHealth;
+        private float nextHealthPulse;
         private Image lockDot, readySight, aimPoint;
+        private int opticRevealStep = -1;
         private RectTransform reticleContainer;
         private Text healthText, scopeText, hitDirection;
         private float displayedHealthFillWidth = -1f, targetHealthFillWidth;
@@ -128,9 +131,13 @@ namespace Aaris.MapReview
         {
             if (lastReticleTier == tier) return;
             lastReticleTier = tier;
-            float gap = tier == 0 ? 21f : tier == 1 ? 14f : tier == 2 ? 7f : tier == 4 ? 5f : 4f;
+            // A distant body can be just a few screen pixels across. Keep
+            // the sight edge and red confirmation away from its silhouette.
+            float gap = tier == 0 ? 21f : tier == 1 ? 14f : tier == 2 ? 8f : tier == 4 ? 7f : 7.5f;
             float stroke = tier == 0 ? 12f : tier == 1 ? 8f : tier == 2 ? 6f : 5f;
             float thickness = tier >= 2 ? 1.25f : 2f;
+            float dotScale = tier >= 4 ? .45f : tier >= 2 ? .65f : 1f;
+            aimPoint.rectTransform.localScale = lockDot.rectTransform.localScale = Vector3.one * dotScale;
             baseReticleGap = reticleGap = gap;
             displayedReticleGap = -1f;
             for (int i = 0; i < crosshair.Length; i++)
@@ -303,32 +310,38 @@ namespace Aaris.MapReview
             healthSafeRoot.anchorMax = Vector2.one;
             healthSafeRoot.offsetMin = healthSafeRoot.offsetMax = Vector2.zero;
             RefreshHealthSafeArea(true);
-            Block(healthSafeRoot, "HP background", new Vector2(.5f, 0f),
+            var plate = Block(healthSafeRoot, "HP background", new Vector2(.5f, 0f),
                 new Vector2(190f, 46f), new Vector2(0f, 43f),
-                new Color(.035f, .05f, .065f, .88f));
+                new Color(.04f, .075f, .095f, .88f));
+            plate.sprite = AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Plate);
+            plate.type = Image.Type.Sliced;
             var track = Block(healthSafeRoot, "HP track", new Vector2(.5f, 0f),
-                new Vector2(HealthBarWidth, 8f), new Vector2(0f, 29f),
-                new Color(.23f, .21f, .22f, .95f));
+                new Vector2(HealthBarWidth, 10f), new Vector2(0f, 31f),
+                new Color(.19f, .24f, .27f, .95f));
             healthFill = Block(track.transform, "HP fill", new Vector2(0f, .5f),
                 new Vector2(HealthBarWidth, 10f), Vector2.zero,
                 new Color(.20f, .92f, .42f, 1f));
             // Plain uGUI images without a Sprite can ignore Image.fillAmount;
             // use explicit geometry width so the bar always visually shrinks.
             healthFill.rectTransform.pivot = new Vector2(0f, .5f);
+            for (int division = 1; division < 4; division++)
+                Block(track.transform, "HP quarter", new Vector2(division * .25f, .5f),
+                    new Vector2(1.5f, 10f), Vector2.zero, new Color(.035f, .05f, .065f, .68f));
             healthText = Label(healthSafeRoot, "Readable HP 200", new Vector2(.5f, 0f),
-                new Vector2(172f, 28f), new Vector2(0f, 48f),
-                21, TextAnchor.MiddleCenter);
+                new Vector2(172f, 27f), new Vector2(0f, 51f),
+                19, TextAnchor.MiddleCenter);
             healthText.fontStyle = FontStyle.Bold;
+            healthText.font.RequestCharactersInTexture("HP 0123456789/", 19, FontStyle.Bold);
 
-            opticalRing = Block(root.transform, "Scope housing",
-                new Vector2(.5f, .5f), new Vector2(174f, 174f),
-                Vector2.zero, Color.white);
-            opticalRing.sprite = AarisHudGlyphs.Optic;
-            opticalRing.gameObject.SetActive(false);
             var reticleRoot = Rect(root.transform, "Red lock reticle",
                 new Vector2(.5f, .5f), new Vector2(60f, 60f), Vector2.zero);
             reticleRoot.gameObject.AddComponent<Canvas>();
             reticleContainer = reticleRoot;
+            opticalRing = Block(reticleRoot, "Scope housing",
+                new Vector2(.5f, .5f), new Vector2(174f, 174f),
+                Vector2.zero, Color.white);
+            opticalRing.sprite = AarisHudGlyphs.Optic;
+            opticalRing.gameObject.SetActive(false);
             // Keep hip geometry independent of zoom. A contrasting rim and
             // edged strokes remain visible against both sand and foliage.
             readySight = Rect(reticleRoot, "Equipped sight", Vector2.one * .5f,
@@ -395,7 +408,6 @@ namespace Aaris.MapReview
                 numbers[i].canvasRenderer.SetAlpha(0f);
             }
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
-            healthSafeRoot.gameObject.SetActive(AarisMobileHudStyle.DetailedHud);
             scopeText.gameObject.SetActive(AarisMobileHudStyle.DetailedHud);
             Canvas.ForceUpdateCanvases();
             for (int i = 0; i < numbers.Length; i++)
@@ -406,11 +418,11 @@ namespace Aaris.MapReview
         // no per-frame RectTransform writes or strings in the HP hot path.
         private void RefreshHealthSafeArea(bool force)
         {
-            if (healthSafeRoot == null || Screen.width <= 0 || Screen.height <= 0 ||
-                (!force && Time.unscaledTime < nextHealthSafeCheck)) return;
+            Vector2 size = new Vector2(Screen.width, Screen.height);
+            if (healthSafeRoot == null || size.x <= 0 || size.y <= 0 ||
+                (!force && size == lastHealthScreen && Time.unscaledTime < nextHealthSafeCheck)) return;
             nextHealthSafeCheck = Time.unscaledTime + 0.4f;
             Rect safe = AarisMobileHudStyle.SafeArea;
-            Vector2 size = new Vector2(Screen.width, Screen.height);
             if (!force && size == lastHealthScreen && safe == lastHealthSafeArea)
                 return;
             lastHealthScreen = size;
@@ -422,7 +434,7 @@ namespace Aaris.MapReview
 
         private void HealthChanged(AarisOfflineHealth changed)
         {
-            if (changed == null || healthText == null || !AarisMobileHudStyle.DetailedHud) return;
+            if (changed == null || healthText == null) return;
             int current = Mathf.CeilToInt(changed.CurrentHealth);
             int max = Mathf.CeilToInt(changed.MaximumHealth);
             // Fractional HP loss must not continue to advertise a FULL bar.
@@ -437,9 +449,11 @@ namespace Aaris.MapReview
                     healthText.text = Hp200Labels[current];
                 else
                     healthText.text = "HP " + current + " / " + max;
-                healthFill.color = current <= max * .25f
-                    ? new Color(1f, .23f, .18f, 1f)
-                    : new Color(.20f, .92f, .42f, 1f);
+                lowHealth = current > 0 && current <= max * .25f;
+                healthFill.color = lowHealth ? new Color(1f, .20f, .12f, 1f) :
+                    current <= max * .5f ? new Color(1f, .72f, .24f, 1f) :
+                    new Color(.22f, .94f, .64f, 1f);
+                if (!lowHealth) healthFill.canvasRenderer.SetAlpha(1f);
             }
             // Keep the actual fill width authoritative even if sub-1 HP
             // damage or healing leaves the rounded integer label unchanged.
@@ -517,7 +531,7 @@ namespace Aaris.MapReview
             if (instance == null || attacker == null || instance.gameObject != attacker ||
                 !instance.isActiveAndEnabled || amount <= 0f) return;
             AarisMobileStreamingFrameGate.MarkActivity(AarisMobileStreamingFrameGate.FrameActivity.Hit);
-            if (AarisMobileHudStyle.DetailedHud) instance.AddNumber(amount, headshot, worldHitPosition);
+            instance.AddNumber(amount, headshot, worldHitPosition);
             AarisTacticalAwareness.NotifyHit(attacker, headshot);
         }
 
@@ -546,8 +560,16 @@ namespace Aaris.MapReview
             label.text = DamageLabels[rounded];
             label.color = AarisCombatFeel.DamageNumberColor(headshot, amount);
             numberHeadshots[index] = headshot;
+            // Separate consecutive rounds without moving the crosshair or
+            // tracking the target through cover. Leave room for the full rise
+            // and the larger critical digits on cutout displays.
             Vector2 origin = local +
-                new Vector2(((index % 3) - 1) * 16f, 30f + (index % 2) * 10f);
+                new Vector2(((index % 3) - 1) * 51f, 37f + (index % 2) * 17f);
+            float units = 1f / Mathf.Max(.01f, canvas.scaleFactor);
+            origin.x = Mathf.Clamp(origin.x, local.x + (safe.xMin - screen.x) * units + 42f,
+                local.x + (safe.xMax - screen.x) * units - 42f);
+            origin.y = Mathf.Clamp(origin.y, local.y + (safe.yMin - screen.y) * units + 26f,
+                local.y + (safe.yMax - screen.y) * units - 26f - 47f * AarisCombatFeel.DamageNumberSeconds);
             numberOrigin[index] = origin;
             numberRects[index].anchoredPosition = origin;
             numberRects[index].localScale = Vector3.one *
@@ -562,12 +584,16 @@ namespace Aaris.MapReview
         {
             if (canvas == null) return;
             bool detailed = AarisMobileHudStyle.DetailedHud;
-            if (detailed)
-            {
-                RefreshHealthSafeArea(false);
-                UpdateHealthFill(Time.unscaledDeltaTime);
-            }
+            RefreshHealthSafeArea(false);
+            UpdateHealthFill(Time.unscaledDeltaTime);
             float now = Time.unscaledTime;
+            // Only the fill pulses. Keep the digits opaque and avoid changing
+            // the geometry of a settled bar or dirtying the entire HUD.
+            if (lowHealth && now >= nextHealthPulse && Time.timeScale > 0f)
+            {
+                nextHealthPulse = now + 1f / 20f;
+                healthFill.canvasRenderer.SetAlpha(.84f + .16f * Mathf.Cos(now * 7f));
+            }
             if (hitFlash != null && hitFlash.gameObject.activeSelf)
             {
                 float remaining = hitFadeUntil - now;
@@ -697,7 +723,18 @@ namespace Aaris.MapReview
                     float size = scope >= 6 ? 256f : scope == 4 ? 226f : 174f;
                     if (opticalRing.rectTransform.sizeDelta.x != size)
                         opticalRing.rectTransform.sizeDelta = new Vector2(size, size);
+                    // Follow the real shoulder transition on the existing UI
+                    // canvas. Never scale the actual aim point or render twice.
+                    int step = motor == null ? 32 : Mathf.RoundToInt(motor.AimPresentation * 32f);
+                    if (step != opticRevealStep)
+                    {
+                        opticRevealStep = step;
+                        float progress = step / 32f;
+                        opticalRing.rectTransform.localScale = Vector3.one * (.90f + .10f * progress);
+                        opticalRing.canvasRenderer.SetAlpha(.38f + .62f * progress);
+                    }
                 }
+                else opticRevealStep = -1;
             }
             if (lastLock != lockOn || lastScope != labelText)
             {

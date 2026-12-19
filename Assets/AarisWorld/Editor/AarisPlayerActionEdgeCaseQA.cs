@@ -39,7 +39,11 @@ namespace Aaris.MapReview.Editor
                 "failed-reload-keeps-heal", "quick-fire-tap-cancels", "blocked-move-intent-cancels",
                 "auto-sprint-intent-cancels", "damage-restored-same-frame-cancels",
                 "gloo-aim-cancels", "moving-start-rejected", "reload-start-rejected",
-                "footprint-flat", "footprint-ledge", "footprint-gentle-slope", "footprint-steep-step"
+                "footprint-flat", "footprint-ledge", "footprint-gentle-slope", "footprint-steep-step",
+                "footprint-12-degrees", "footprint-30-degrees", "footprint-compound",
+                "footprint-uphill", "footprint-downhill", "footprint-rough", "footprint-cliff",
+                "footprint-solid", "footprint-low-blocker", "footprint-occupied", "footprint-ice",
+                "footprint-player", "footprint-roof", "terrain-roll", "terrain-bump", "terrain-hole"
             };
             var report = new StringBuilder("UNITY=" + Application.unityVersion + "\nMODE=EDITOR_NATIVE_PHYSICS\n");
             Scene original = SceneManager.GetActiveScene();
@@ -136,6 +140,13 @@ namespace Aaris.MapReview.Editor
                 capsule.Move(Vector3.down * .2f);
                 Require(capsule.isGrounded, "FIXTURE_NOT_GROUNDED");
 
+                if (name.StartsWith("terrain-", StringComparison.Ordinal))
+                {
+                    actor.SetActive(false);
+                    floor.SetActive(false);
+                    CheckTerrainSupport(name, gloo, root);
+                    return;
+                }
                 if (name.StartsWith("footprint-", StringComparison.Ordinal))
                 {
                     actor.SetActive(false);
@@ -143,14 +154,67 @@ namespace Aaris.MapReview.Editor
                     Set(gloo, "proposedRotation", Quaternion.identity);
                     if (name == "footprint-ledge") box.size = new Vector3(16f, 1f, .18f);
                     if (name == "footprint-gentle-slope") floor.transform.rotation = Quaternion.Euler(0f, 0f, 5f);
-                    if (name == "footprint-steep-step") floor.transform.rotation = Quaternion.Euler(0f, 0f, 12f);
+                    if (name == "footprint-12-degrees") floor.transform.rotation = Quaternion.Euler(0f, 0f, 12f);
+                    if (name == "footprint-30-degrees") floor.transform.rotation = Quaternion.Euler(0f, 0f, -30f);
+                    if (name == "footprint-compound") floor.transform.rotation = Quaternion.Euler(19f, 0f, 26f);
+                    if (name == "footprint-cliff") floor.transform.rotation = Quaternion.Euler(0f, 0f, 48f);
+                    if (name == "footprint-uphill" || name == "footprint-downhill")
+                    {
+                        float sign = name == "footprint-uphill" ? 1f : -1f;
+                        floor.transform.rotation = Quaternion.Euler(-30f * sign, 0f, 0f);
+                        floor.transform.position = Origin + Vector3.up * (sign * 3.4641f) - floor.transform.up * .5f;
+                        box.size = new Vector3(20f, 1f, 24f);
+                        actor.transform.position = Origin - Vector3.forward * 6f;
+                    }
+                    if (name == "footprint-steep-step" || name == "footprint-rough")
+                    {
+                        float height = name == "footprint-rough" ? .23f : .87f;
+                        var step = new GameObject("Step", typeof(BoxCollider));
+                        step.transform.SetParent(root.transform);
+                        step.transform.position = Origin + new Vector3(1.65f, height * .5f, 0f);
+                        step.GetComponent<BoxCollider>().size = new Vector3(1.6f, height, 4f);
+                    }
+                    if (name == "footprint-player") actor.transform.position = Origin + Vector3.back * .75f;
+                    if (name == "footprint-solid" || name == "footprint-low-blocker" ||
+                        name == "footprint-ice" || name == "footprint-roof" || name == "footprint-occupied")
+                    {
+                        var obstacle = new GameObject("Blocker");
+                        obstacle.transform.SetParent(root.transform);
+                        if (name == "footprint-occupied")
+                        {
+                            obstacle.transform.position = Origin + Vector3.right;
+                            obstacle.AddComponent<CharacterController>().center = Vector3.up;
+                        }
+                        else
+                        {
+                            bool roof = name == "footprint-roof";
+                            float height = name == "footprint-low-blocker" ? .17f : 2.1f;
+                            obstacle.transform.position = Origin + new Vector3(roof ? 0f : .74f, height * .5f, 0f);
+                            obstacle.AddComponent<BoxCollider>().size = new Vector3(roof ? 7f : .18f, height, 1.4f);
+                            if (name == "footprint-ice") obstacle.AddComponent<AarisGlooWallHealth>();
+                        }
+                    }
                     Physics.SyncTransforms();
-                    object[] support = { Origin, Origin.y, 0f };
-                    Require((bool)Call(gloo, "TryFindSupport", support), "CENTER_SUPPORT_MISSING");
-                    object[] corners = { Origin.y, (float)support[2], 0f, 0f };
-                    bool supported = (bool)Call(gloo, "TryFindFootprintSupport", corners);
-                    Require(supported == (name == "footprint-flat" || name == "footprint-gentle-slope"),
-                        "FOOTPRINT_ACCEPTANCE_WRONG");
+                    bool supported = (bool)Call(gloo, "TrySupportedPlacement", actor.transform.position);
+                    bool valid = supported && Get<bool>(gloo, "placementValid");
+                    bool expected = name == "footprint-flat" || name == "footprint-gentle-slope" ||
+                        name == "footprint-12-degrees" || name == "footprint-30-degrees" ||
+                        name == "footprint-compound" || name == "footprint-rough" ||
+                        name == "footprint-uphill" || name == "footprint-downhill";
+                    Require(valid == expected, "FOOTPRINT_ACCEPTANCE_WRONG");
+                    if (expected)
+                    {
+                        Quaternion pose = Get<Quaternion>(gloo, "proposedRotation");
+                        Require(Vector3.Dot(pose * Vector3.up, floor.transform.up) > .999f, "GRADE_MISMATCH");
+                        for (int i = 0; i < 4; i++)
+                        {
+                            Vector3 corner = gloo.PlacementPoint + pose *
+                                new Vector3((i & 1) == 0 ? -1.89f : 1.89f, 0f, i < 2 ? -.55f : .29f);
+                            float gap = Vector3.Dot(floor.transform.up,
+                                corner - (floor.transform.position + floor.transform.up * .5f));
+                            Require(gap <= .005f && gap > -.07f, "FLOATING_OR_BURIED_ICE");
+                        }
+                    }
                     return;
                 }
 
@@ -222,6 +286,60 @@ namespace Aaris.MapReview.Editor
 
         private const string PlayKey = "AarisPlayerActionEdgeCaseQA.Play";
         private const string NativeScene = "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity";
+        private static void CheckTerrainSupport(string name, AarisOfflineGlooWall wall, GameObject root)
+        {
+            var data = new TerrainData { heightmapResolution = 65, size = new Vector3(16f, 12f, 16f) };
+            var hill = new GameObject("Temporary rolling hillside");
+            hill.transform.SetParent(root.transform);
+            hill.transform.position = Origin - new Vector3(8f, 6f, 8f);
+            try
+            {
+                float[,] heights = new float[65, 65];
+                for (int z = 0; z <= 64; z++)
+                for (int x = 0; x <= 64; x++)
+                {
+                    float u = (x - 32) * .25f, v = (z - 32) * .25f;
+                    float ripple = name == "terrain-bump" ? .09f * Mathf.Sin(2.2f * u + .35f * v) : 0f;
+                    heights[z, x] = .5f + (.37f * u + .12f * v + ripple) / 12f;
+                }
+                data.SetHeights(0, 0, heights);
+                if (name == "terrain-hole") data.SetHoles(36, 27, new bool[7, 7]);
+                var ground = hill.AddComponent<TerrainCollider>();
+                ground.terrainData = data;
+                Physics.SyncTransforms();
+                for (int heading = 0; heading < 360; heading += 15)
+                {
+                    Quaternion yaw = Quaternion.Euler(0f, heading, 0f);
+                    Vector3 feet = Origin - yaw * Vector3.forward * 3f;
+                    feet.y += (feet.x - Origin.x) * .37f + (feet.z - Origin.z) * .12f;
+                    Set(wall, "proposedPoint", Origin);
+                    Set(wall, "proposedRotation", yaw);
+                    bool supported = (bool)Call(wall, "TrySupportedPlacement", feet);
+                    if (name == "terrain-hole")
+                    {
+                        Require(!supported, "TERRAIN_HOLE_BRIDGED");
+                        break;
+                    }
+                    Require(supported && Get<bool>(wall, "placementValid"), "TERRAIN_REJECTED_" + heading);
+                    Quaternion pose = Get<Quaternion>(wall, "proposedRotation");
+                    // Independently raycast the actual rotated contact points after fitting.
+                    for (int i = 0; i < 4; i++)
+                    {
+                        Vector3 edge = wall.PlacementPoint + pose *
+                            new Vector3((i & 1) == 0 ? -1.89f : 1.89f, 0f, i < 2 ? -.55f : .29f);
+                        Require(ground.Raycast(new Ray(edge + Vector3.up, Vector3.down), out RaycastHit hit, 2f)
+                            && edge.y <= hit.point.y + .005f && edge.y >= hit.point.y - .47f,
+                            "TERRAIN_CONTACT_LOST_" + heading);
+                    }
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(hill);
+                Object.DestroyImmediate(data);
+            }
+        }
+
         private static readonly string PlayFolder = Path.Combine(Path.GetTempPath(), "aaris-player-action-edge-play");
         private static readonly string[] PlayCases = {
             "due-frame-swap", "due-frame-reload", "due-frame-quick-fire-tap",
@@ -519,7 +637,7 @@ namespace Aaris.MapReview.Editor
                     Physics.SyncTransforms();
                     object[] center = { point, point.y, 0f };
                     Require((bool)Call(playGloo, "TryFindSupport", center), "LEDGE_CENTER_MISSING");
-                    object[] footprint = { point.y, (float)center[2], 0f, 0f };
+                    object[] footprint = { (float)center[2], 0f, 0f };
                     Require(!(bool)Call(playGloo, "TryFindFootprintSupport", footprint), "LEDGE_ACCEPTED");
                     PlayNote("PASS native-Play-Gloo-ledge-rejection");
                     playMotion = true;

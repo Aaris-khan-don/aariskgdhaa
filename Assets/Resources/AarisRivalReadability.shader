@@ -66,16 +66,30 @@ Shader "Aaris/Rival Distant Readability"
                 half3 indirect = max(SampleSH(normalWS), half3(.22h,.22h,.22h)) * bounce;
                 // Vertex occlusion only attenuates fill light. Retain direct
                 // sun and the existing silhouette at grazing angles.
-                output.light = pigment * (indirect * input.tint.a + sky +
-                    sun.color * sun.distanceAttenuation * (diffuse * .58h + rim * _RimStrength));
                 output.positionCS = RivalPositionCS(input.positionOS.xyz);
+                // Olive multiplication used to collapse the blue fabric into
+                // the same tones as shaded leaves at only a few pixels wide.
+                // Recover cool skylight on cloth and keep gear darker. Use
+                // depth and lens scale already available to the vertex stage.
+                // The flight material has a white base and keeps its colours.
+                half rangeFade = (half)saturate((output.positionCS.w - 90.0) * (1.0 / 110.0));
+                // At 2x only a few samples cover a torso. Preserve strong
+                // light/dark separation there and bring out fabric at 4x/6x.
+                half lens = (half)saturate((UNITY_MATRIX_P._m11 - 3.5) * .18);
+                half contrast = rangeFade * (.72h + .28h * lens) * saturate((1.0h - _BaseColor.r) * 1.6h);
+                half cloth = saturate(fabric * 1.6h - .6h);
+                half textile = saturate((.94h - input.tint.r) * 3.0h);
+                half3 paint = lerp(_BaseColor.rgb, _BaseColor.rgb * .50h +
+                    half3(.0h, .008h, .045h + .23h * lens) * cloth, contrast * textile);
+                output.light = paint * pigment * (indirect * input.tint.a + sky +
+                    sun.color * sun.distanceAttenuation * (diffuse * .58h + rim * _RimStrength));
                 output.fog = ComputeFogFactor(output.positionCS.z);
                 return output;
             }
             half4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                return half4(MixFog(_BaseColor.rgb * input.light, input.fog), _BaseColor.a);
+                return half4(MixFog(input.light, input.fog), _BaseColor.a);
             }
             ENDHLSL
         }

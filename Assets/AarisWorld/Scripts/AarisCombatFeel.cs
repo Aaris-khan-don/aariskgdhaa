@@ -104,6 +104,29 @@ namespace Aaris.MapReview
                 spec.scopePower) * Mathf.Rad2Deg;
         }
 
+        // Projected size varies as 1/tan(FOV/2). Damping the log of that
+        // ratio keeps the same perceptual response on a 2x and a 6x lens
+        // and in both directions. The closed form also handles uneven frames.
+        internal static float AdvanceLens(float current, float target, bool aiming, float dt,
+            ref float velocity)
+        {
+            if (dt <= 0f) return current;
+            float goal = Mathf.Tan(target * (.5f * Mathf.Deg2Rad));
+            float offset = Mathf.Log(Mathf.Tan(current * (.5f * Mathf.Deg2Rad)) / goal);
+            float response = aiming ? 27f : 24f;
+            // A release mid-zoom must not continue zooming in. When switching
+            // to a closer tier, bound inherited speed to avoid an overshoot.
+            float limit = response * Mathf.Abs(offset);
+            velocity = velocity * offset > 0f ? 0f : Mathf.Clamp(velocity, -limit, limit);
+            StepSpring(ref offset, ref velocity, response, dt);
+            if (Mathf.Abs(offset) < .0008f)
+            {
+                velocity = 0f;
+                return target;
+            }
+            return 2f * Mathf.Rad2Deg * Mathf.Atan(goal * Mathf.Exp(offset));
+        }
+
         internal static float HipGap(float baseGap, float stanceScale,
             float planarSpeed, float movingSpeed, bool airborne, float bloom)
         {

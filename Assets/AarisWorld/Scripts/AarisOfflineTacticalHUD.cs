@@ -494,7 +494,6 @@ namespace Aaris.MapReview
             // Only cancel after a valid throw; cooldown/empty-ammo taps must
             // not waste or interrupt a medkit already in progress.
             if (healing) StopHealing();
-            AarisAudioDirector.GrenadeThrow(origin);
             fragGrenades--;
             nextThrow = Time.time + grenadeCooldown;
         }
@@ -1807,6 +1806,7 @@ namespace Aaris.MapReview
     {
         private AarisOfflineGlooWall wall;
         private int holding = int.MinValue;
+        private Vector2 lastAimPosition;
 
         public void Bind(AarisOfflineGlooWall value) => wall = value;
         public void OnPointerDown(PointerEventData data)
@@ -1815,6 +1815,7 @@ namespace Aaris.MapReview
                 data.button != PointerEventData.InputButton.Left ||
                 holding != int.MinValue) return;
             holding = data.pointerId;
+            lastAimPosition = data.position;
             wall.BeginAim();
         }
 
@@ -1826,8 +1827,9 @@ namespace Aaris.MapReview
 
         public void OnDrag(PointerEventData data)
         {
-            if (data != null && data.pointerId == holding && wall != null)
-                wall.DragAim(data.delta);
+            if (data == null || data.pointerId != holding || wall == null) return;
+            lastAimPosition = data.position;
+            wall.DragAim(data.delta);
         }
 
         public void OnPointerUp(PointerEventData data)
@@ -1838,11 +1840,13 @@ namespace Aaris.MapReview
             for (int i = 0; i < Input.touchCount; i++)
             {
                 Touch touch = Input.GetTouch(i);
-                if (touch.fingerId != data.pointerId || touch.phase != TouchPhase.Canceled) continue;
-                wall.CancelAim();
-                return;
+                if (touch.fingerId != data.pointerId) continue;
+                if (touch.phase == TouchPhase.Canceled) { wall.CancelAim(); return; }
+                if (AarisThirdPersonPlayer.TryFinishLook(touch, lastAimPosition, out Vector2 tail))
+                    wall.DragAim(tail);
+                break;
             }
-            wall.ReleaseAndDeploy();
+            wall.ReleaseFromTouch();
         }
 
         // Android can lose PointerUp/Cancel while the app remains focused

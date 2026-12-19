@@ -28,7 +28,11 @@ namespace Aaris.MapReview
         private readonly RaycastHit[] groundHits = new RaycastHit[32];
         // One shared dense buffer for sequential preview casts; avoid hot-path GC.
         private readonly RaycastHit[] crowdedRayHits = new RaycastHit[128];
-        private readonly Collider[] overlaps = new Collider[48];
+        // Shared by player and rival probes. Keep the same headroom as the
+        // dense ray query before the exhaustive overflow fallback.
+        private readonly Collider[] overlaps = new Collider[128];
+        private readonly Collider[] supportSurfaces = new Collider[5];
+        private Vector3 supportNormal;
         private AarisThirdPersonPlayer motor;
         private AarisOfflineTacticalHUD tacticalHud;
         private CharacterController playerCapsule;
@@ -42,7 +46,7 @@ namespace Aaris.MapReview
         private bool coverArtReady;
         private Vector3 proposedPoint;
         private Quaternion proposedRotation;
-        private bool aiming, placementValid;
+        private bool aiming, placementValid, releaseAfterLook;
         // Preview tint is either valid (green) or blocked (red). Preserve the
         // renderer property block across frames instead of submitting identical
         // native color updates at 30/60/120 FPS while the wall is held.
@@ -143,9 +147,10 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
-            if (prepareCoverUntil > 0f && !aiming) TryPrepareRivalCover();
+            if (prepareCoverUntil > 0f) TryPrepareCover();
             if (!aiming) return;
             if (!CanUse) { CancelAim(); return; }
+            if (releaseAfterLook) { ReleaseAndDeploy(); return; }
             // Preview the latest rendered shoulder pose after the motor moves
             // its camera. The release path still performs fresh clearance.
             UpdatePlacement();
@@ -160,6 +165,7 @@ namespace Aaris.MapReview
 
         public void BeginAim()
         {
+            if (releaseAfterLook) return;
             if (!CanUse || Time.time < nextDeployment) return;
             // Gameplay controls do not wait for optional async art. Even on
             // the first eligible frame the blue/red hologram remains visible.
@@ -169,6 +175,10 @@ namespace Aaris.MapReview
             placementValid = false;
             previewPoseCached = false;
             UpdatePlacement();
+            // Use one spare frame while the button is held. A tap still
+            // commits immediately even when there was no streaming budget.
+            if (idleWall == null && Time.unscaledTime >= allowWallPoolingAt)
+                prepareCoverUntil = Time.time + .65f;
         }
 
         internal void DragAim(Vector2 delta)
@@ -178,10 +188,21 @@ namespace Aaris.MapReview
 
         public void CancelAim()
         {
+            releaseAfterLook = false;
             aiming = false;
             placementValid = false;
             previewPoseCached = false;
             if (ghost != null) ghost.SetActive(false);
+        }
+
+        internal void ReleaseFromTouch()
+        {
+            // uGUI dispatches up before the motor's LateUpdate. If a swipe
+            // is still in flight commit after the camera, in the same rendered
+            // frame. Taps have no pending view change and commit immediately.
+            if (aiming && motor != null && (motor.HasPendingLook || motor.LookFingerId >= 0))
+                releaseAfterLook = true;
+            else ReleaseAndDeploy();
         }
 
         public void ReleaseAndDeploy()
@@ -210,7 +231,7 @@ namespace Aaris.MapReview
                 prepareCoverUntil = deadline;
         }
 
-        private void TryPrepareRivalCover()
+        private void TryPrepareCover()
         {
             if (idleWall != null || Time.time >= prepareCoverUntil || Time.unscaledTime < allowWallPoolingAt)
             {
@@ -263,6 +284,7 @@ namespace Aaris.MapReview
                 proposedRotation = rotation;
                 if (!TrySupportedPlacement(feet) || !placementValid) return false;
                 point = proposedPoint;
+                rotation = proposedRotation;
             }
             finally
             {
@@ -345,7 +367,9 @@ namespace Aaris.MapReview
                         AarisRivalHitReceiver.IsActiveSourceCollider(hit.collider) ||
                         hit.collider.transform.IsChildOf(transform) ||
                         hit.normal.y < MinimumSupportNormal || hit.collider.attachedRigidbody != null ||
-                        (!(hit.collider is TerrainCollider) && CanShareFootprint(hit.collider))) continue;
+                        (!(hit.collider is TerrainCollider) &&
+                            (hit.collider.TryGetComponent<AarisGlooWallHealth>(out _) ||
+                             CanShareFootprint(hit.collider)))) continue;
                     Vector3 flat = hit.point - player;
                     flat.y = 0f;
                     if (hit.distance >= nearestGround) continue;
@@ -405,44 +429,104 @@ namespace Aaris.MapReview
 
         private bool TrySupportedPlacement(Vector3 player)
         {
-            if (!TryFindSupport(proposedPoint, player.y, out float centerY)) return false;
+            placementValid = false;
+            if (!TryFindSupport(proposedPoint, player.y, out float centerY))
+            {
+                // A distant uphill/downhill target can exceed the original
+                // vertical band. Extend only on a miss, bounded by reach and
+                // walkable grade. Reject a detached shelf or ravine halfway.
+                Vector3 run = proposedPoint - player;
+                run.y = 0f;
+                float depth = Mathf.Min(maximumDistance, run.magnitude);
+                float span = depth * .84f + MaximumSupportStep;
+                if (span <= SupportProbeHeight ||
+                    !SampleSupport(proposedPoint, player.y, span, 0, out centerY)) return false;
+                Vector3 normal = supportNormal;
+                if (!SampleSupport(player + run * .5f, (player.y + centerY) * .5f,
+                    1.1f, 1, out float middle) || Mathf.Abs(middle - player.y) > span * .5f ||
+                    Mathf.Abs(centerY - middle) > span * .5f) return false;
+                supportNormal = normal;
+            }
             proposedPoint.y = centerY;
-            if (!TryFindFootprintSupport(player.y, centerY, out float bottom, out float top))
+            Quaternion heading = proposedRotation;
+            if (!TryFindFootprintSupport(centerY, out float bottom, out float top))
+            {
+                proposedRotation = heading;
                 return false;
-            proposedPoint.y = bottom;
+            }
+            // Sink only the seam. The visual and full-height collider share
+            // the fitted pose, including the two wings of the curved asset.
+            proposedPoint.y = bottom - .018f;
+            if (Mathf.Abs(centerY - player.y) > MaximumSupportStep)
+            {
+                Vector3 slopePath = proposedPoint - player;
+                float length = slopePath.magnitude;
+                if (length > .01f && FindOpenDistance(player, slopePath / length, length) < length)
+                    return true;
+            }
             placementValid = HasCoverClearance(top);
             return true;
         }
 
-        // Only existing cover and static trunks may intersect the new ice.
-        // Keep them solid to actors and never count their tops as floors.
+        // Keep the static tree exception. Existing ice is solid cover and
+        // cannot become a floor or occupy the new wall's volume.
         private static bool CanShareFootprint(Collider other)
         {
-            return other.attachedRigidbody == null &&
-                (other.TryGetComponent<AarisGlooWallHealth>(out _) ||
-                 AarisFallingLeaves.HasTreeAncestry(other));
+            return other.attachedRigidbody == null && AarisFallingLeaves.HasTreeAncestry(other) &&
+                !other.TryGetComponent<AarisGlooWallHealth>(out _);
         }
 
-        private bool TryFindFootprintSupport(float playerY, float centerY,
+        private bool TryFindFootprintSupport(float centerY,
             out float bottom, out float top)
         {
             bottom = top = centerY;
             Vector3 half = AarisGlooWallVisuals.CoverSize * 0.5f;
             Vector3 center = AarisGlooWallVisuals.CoverCenter;
-            // Width-only samples accepted a narrow ledge below the middle of
-            // the wall while its front/back hung in space. Check the actual
-            // collider footprint, reusing the existing buffers and preview cache.
-            for (int corner = 0; corner < 4; corner++)
+            Quaternion yaw = proposedRotation;
+            Vector3 grade = supportNormal;
+            // The old .45 m tolerance was measured across 3.78 m of width,
+            // rejecting a perfectly smooth 7 degree hillside. Measure only
+            // vertical deviations from the plane at the real tilted corners.
+            // A centre terrain triangle may not represent both wings. Permit
+            // one wider fit on continuous terrain, never across separate props.
+            for (int pass = 0; pass < 2; pass++)
             {
-                Vector3 local = new Vector3((corner & 1) == 0 ? -half.x : half.x,
-                    0f, center.z + ((corner & 2) == 0 ? -half.z : half.z));
-                if (!TryFindSupport(proposedPoint + proposedRotation * local, playerY,
-                    out float height)) return false;
-                bottom = Mathf.Min(bottom, height);
-                top = Mathf.Max(top, height);
+                if (grade.y < MinimumSupportNormal) return false;
+                Quaternion pose = Quaternion.FromToRotation(Vector3.up, grade) * yaw;
+                bottom = top = centerY;
+                float widthRise = 0f, depthRise = 0f;
+                bool terrain = supportSurfaces[0] is TerrainCollider;
+                for (int corner = 0; corner < 4; corner++)
+                {
+                    Vector3 local = new Vector3((corner & 1) == 0 ? -half.x : half.x,
+                        0f, center.z + ((corner & 2) == 0 ? -half.z : half.z));
+                    Vector3 offset = pose * local;
+                    if (!SampleSupport(proposedPoint + offset, centerY + offset.y,
+                        pass == 0 ? 1.25f : .65f, corner + 1, out float height)) return false;
+                    terrain &= supportSurfaces[corner + 1] is TerrainCollider;
+                    float residual = height - offset.y;
+                    bottom = Mathf.Min(bottom, residual);
+                    top = Mathf.Max(top, residual);
+                    widthRise += (corner & 1) == 0 ? centerY - height : height - centerY;
+                    depthRise += (corner & 2) == 0 ? centerY - height : height - centerY;
+                }
+                if (pass == 0 && terrain && top - bottom > .18f)
+                {
+                    Vector3 across = pose * Vector3.right, along = pose * Vector3.forward;
+                    across.y = widthRise / (4f * half.x);
+                    along.y = depthRise / (4f * half.z);
+                    Vector3 fitted = Vector3.Cross(along, across).normalized;
+                    if (fitted.y >= MinimumSupportNormal && Vector3.Dot(fitted, grade) > .92f)
+                    {
+                        grade = fitted;
+                        continue;
+                    }
+                }
                 if (top - bottom > MaximumSupportStep) return false;
+                proposedRotation = pose;
+                return true;
             }
-            return true;
+            return false;
         }
 
         private float FindOpenDistance(Vector3 player, Vector3 ahead, float desired)
@@ -465,48 +549,63 @@ namespace Aaris.MapReview
 
         private bool TryFindSupport(Vector3 point, float playerY, out float height)
         {
-            point.y = playerY + SupportProbeHeight;
+            return SampleSupport(point, playerY, SupportProbeHeight, 0, out height);
+        }
+
+        private bool SampleSupport(Vector3 point, float expectedY, float span, int slot, out float height)
+        {
+            point.y = expectedY + span;
             RaycastHit[] supportHits;
             int count = CompleteRayHits(point, Vector3.down,
-                2f * SupportProbeHeight, groundHits, out supportHits);
+                2f * span, groundHits, out supportHits);
             height = float.NegativeInfinity;
+            supportSurfaces[slot] = null;
             for (int i = 0; i < count; i++)
             {
                 RaycastHit hit = supportHits[i];
-                if (hit.collider == null || hit.collider.transform.IsChildOf(transform) ||
-                    hit.normal.y < MinimumSupportNormal || hit.collider.attachedRigidbody != null ||
-                    (!(hit.collider is TerrainCollider) && (CanShareFootprint(hit.collider) ||
-                     hit.collider.GetComponentInParent<CharacterController>() != null))) continue;
-                height = Mathf.Max(height, hit.point.y);
+                Collider surface = hit.collider;
+                if (surface == null || hit.point.y <= height || hit.normal.y < MinimumSupportNormal ||
+                    surface.attachedRigidbody != null || surface.transform.IsChildOf(transform)) continue;
+                if (!(surface is TerrainCollider) &&
+                    ((hit.point.y > expectedY + MaximumSupportStep && hit.normal.y > .995f) ||
+                    surface.TryGetComponent<AarisGlooWallHealth>(out _) || CanShareFootprint(surface) ||
+                    surface.GetComponentInParent<CharacterController>() != null)) continue;
+                height = hit.point.y;
+                supportSurfaces[slot] = surface;
+                if (slot == 0) supportNormal = hit.normal;
             }
             return height >= -37.7f;
         }
 
         private bool HasCoverClearance(float supportTop)
         {
-            // Physics overlap intentionally ignores our capsule, so perform
-            // a cheap explicit player clearance check in wall-local space.
-            // It also protects angled placements where the wall's wide end
-            // could reach the player despite a safe centre distance.
+            // Physics excludes our own hierarchy. Test the entire upright
+            // capsule segment against the tilted wall in its local space.
+            Vector3 extent = AarisGlooWallVisuals.CoverSize * .5f;
             if (playerCapsule != null)
             {
-                Vector3 offset = Quaternion.Inverse(proposedRotation) *
-                    (transform.position - proposedPoint);
-                Vector3 extent = AarisGlooWallVisuals.CoverSize * 0.5f;
-                float margin = playerCapsule.radius + 0.16f;
-                if (Mathf.Abs(offset.x) <= extent.x + margin &&
-                    Mathf.Abs(offset.z) <= extent.z + margin)
+                Quaternion inverse = Quaternion.Inverse(proposedRotation);
+                Vector3 offset = inverse * (transform.TransformPoint(playerCapsule.center) - proposedPoint)
+                    - AarisGlooWallVisuals.CoverCenter;
+                Vector3 scale = transform.lossyScale;
+                float radius = playerCapsule.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z));
+                float margin = radius + .12f;
+                Vector3 segment = inverse * Vector3.up *
+                    Mathf.Max(0f, playerCapsule.height * Mathf.Abs(scale.y) * .5f - radius);
+                if (Mathf.Abs(offset.x) <= extent.x + margin + Mathf.Abs(segment.x) &&
+                    Mathf.Abs(offset.y) <= extent.y + margin + Mathf.Abs(segment.y) &&
+                    Mathf.Abs(offset.z) <= extent.z + margin + Mathf.Abs(segment.z))
                     return false;
             }
-            // Exclude the shallow contact band occupied by the sampled floor.
-            // The deployed box still reaches the lowest supported ground point.
-            float queryBottom = supportTop + 0.075f;
-            float queryTop = proposedPoint.y + AarisGlooWallVisuals.CoverSize.y + 0.04f;
-            Vector3 center = proposedPoint + proposedRotation * AarisGlooWallVisuals.CoverCenter;
-            center.y = (queryBottom + queryTop) * 0.5f;
-            Vector3 halfSize = AarisGlooWallVisuals.CoverSize * 0.5f;
-            halfSize += new Vector3(0.04f, 0f, 0.04f);
-            halfSize.y = (queryTop - queryBottom) * 0.5f;
+            // Keep the clearance box aligned with the actual solid. Raising
+            // its whole lower edge to the highest wing hid short obstacles.
+            const float floorSkin = .055f, topSkin = .04f;
+            Vector3 center = proposedPoint + proposedRotation * (AarisGlooWallVisuals.CoverCenter +
+                Vector3.up * ((floorSkin + topSkin) * .5f));
+            Vector3 halfSize = extent + new Vector3(.04f, (topSkin - floorSkin) * .5f, .04f);
+            AarisNearbyColliders streamed = motor != null ? motor.CombatCover : null;
+            if (streamed != null && streamed.HasPotentialInactiveObstacle(center, halfSize, proposedRotation))
+                return false;
             int count = Physics.OverlapBoxNonAlloc(center, halfSize, overlaps, proposedRotation,
                 groundAndCoverMask, QueryTriggerInteraction.Ignore);
             Collider[] nearby = overlaps;
@@ -520,9 +619,14 @@ namespace Aaris.MapReview
             for (int i = 0; i < count; i++)
             {
                 Collider other = nearby[i];
-                if (other != null && !other.transform.IsChildOf(transform) &&
-                    !AarisRivalHitReceiver.IsActiveSourceCollider(other) &&
-                    !(other is TerrainCollider) && !CanShareFootprint(other)) return false;
+                if (other == null || other is TerrainCollider || other.transform.IsChildOf(transform) ||
+                    AarisRivalHitReceiver.IsActiveSourceCollider(other) || CanShareFootprint(other)) continue;
+                // A shallow sampled step may occupy the buried seam. A
+                // nearby unseen low object, player, wall or roof may not.
+                bool support = false;
+                for (int slot = 0; slot < supportSurfaces.Length; slot++)
+                    if (other == supportSurfaces[slot]) { support = true; break; }
+                if (!support || other.bounds.max.y > supportTop + .035f) return false;
             }
             return true;
         }

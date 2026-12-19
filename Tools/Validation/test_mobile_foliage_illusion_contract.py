@@ -500,6 +500,8 @@ def check_custom_speedtree_shader():
     assert "saturate(occlusion)" in source
     assert source.count("half rootContact = saturate(input.interpolated.color.b);") == 2
     assert "leafDetail * 0.173h" in source
+    assert "canopy.b += .084h * canopy.g;" in source
+    assert "albedo = lerp(albedo, canopy, foliage);" in source
     assert "hueVariationAmount * 0.62 + AarisForestMacroTone(treePivotXZ) * 0.38" in source
     assert "float2 treePivotXZ = float2(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[2].w)" in source
     assert "float3 leafAnchorOS = float3(input.texcoord1.zw, input.texcoord2.w)" in source
@@ -818,6 +820,15 @@ def check_mobile_leaf_wind():
     assert wind.count("AarisSmoothWindWave") == 1
     assert "_ST_WindLeaf1Ripple.x" not in wind and "_ST_WindLeaf2Ripple.x" not in wind
     assert "cross(rotation, positionOS - anchorOS)" in spray
+    assert "tilt + 0.5 * cross(rotation, tilt)" in spray
+    assert spray.index("input.texcoord3.x <= 0.0") < spray.index("AarisSmoothWindWave")
+    # Worst-case tip perpendicular to the hinge. First-order motion stretches
+    # the card, the second-order rotation retains length to within 0.02%.
+    for i in range(-180, 181):
+        bend = i / 1000.0
+        angle2 = bend * bend + .04 ** 2
+        corrected = ((1 - .5 * angle2) ** 2 + angle2) ** .5
+        assert abs(corrected - 1) < .0002
     assert "cross(rotation, input.normal)" in spray and "cross(rotation, input.tangent.xyz)" in spray
     start = source.index("void AarisCoherentTreeSway(")
     sway = source[start:source.index("\n}\n", start)]

@@ -31,6 +31,7 @@ namespace Aaris.MapReview
         private readonly AarisTacticalArcGraphic[] damageArcs = new AarisTacticalArcGraphic[DamageDisplayCount];
         private readonly Vector3[] damageOrigins = new Vector3[DamageDisplayCount];
         private readonly float[] damageUntil = new float[DamageDisplayCount];
+        private bool damagePending;
         private readonly Text[] feedKillers = new Text[3], feedVictims = new Text[3], feedKinds = new Text[3];
         private readonly RectTransform[] feedRows = new RectTransform[3];
         private readonly float[] feedUntil = new float[3];
@@ -254,7 +255,10 @@ namespace Aaris.MapReview
             {
                 environmentDamageUntil = Time.time + DamageFlashSeconds;
             }
-            nextHudAt = 0f;
+            damagePending = true;
+            // A bullet while the HUD is visible need not refresh the whole
+            // map. The four pooled indicators follow the camera separately.
+            if (!canvas.enabled || receiver.IsDead) nextHudAt = 0f;
         }
 
         public static void ResetForNewMatch()
@@ -276,6 +280,7 @@ namespace Aaris.MapReview
             Array.Clear(visibleSounds, 0, visibleSounds.Length);
             Array.Clear(damageUntil, 0, damageUntil.Length);
             Array.Clear(damageOrigins, 0, damageOrigins.Length);
+            damagePending = false;
             Array.Clear(feedUntil, 0, feedUntil.Length);
             damageCursor = feedCursor = visibleSoundCount = 0;
             nextSoundAt = 0f;
@@ -303,6 +308,8 @@ namespace Aaris.MapReview
             // hits no longer wake compass/map/sound scans on every bullet.
             bool detailed = AarisMobileHudStyle.DetailedHud;
             if (detailed) AnimateEliminationBadge();
+            if (damagePending && canvas.enabled && Time.timeScale > 0f)
+                DrawDamage(CameraHeading(), Time.time, detailed);
             // Follow the actor at render cadence without waking the vehicle,
             // sound, compass tick or inventory paths between HUD samples.
             if (detailed && Time.unscaledTime < nextHudAt && canvas.enabled && Time.timeScale > 0f)
@@ -327,6 +334,7 @@ namespace Aaris.MapReview
                 }
                 bool show = Time.timeScale > 0f && (health == null || !health.IsDead) &&
                     (matchEnd == null || !matchEnd.IsFinished) && (drop == null || drop.HasLanded);
+                bool justShown = show && !canvas.enabled;
                 SetBaseVisibility(show);
                 if (!show) { SetPanel(Panel.None); return; }
                 RefreshSafeArea();
@@ -334,6 +342,7 @@ namespace Aaris.MapReview
                 float heading = CameraHeading();
                 ReadBounty();
                 float now = Time.time;
+                if (justShown && damagePending) DrawDamage(heading, now, detailed);
                 if (detailed) DrawCompass(heading);
                 RefreshScore();
                 minimap.SetView(transform.position, heading);
@@ -356,24 +365,37 @@ namespace Aaris.MapReview
                 }
                 DrawEnemyCues(heading);
                 DrawMarkers(heading);
-                for (int i = 0; i < DamageDisplayCount; i++)
-                {
-                    bool visible = damageUntil[i] > now;
-                    SetActive(damageArcs[i].gameObject, visible);
-                    if (!visible) continue;
-                    damageArcs[i].rectTransform.localRotation = Quaternion.Euler(0f, 0f,
-                        -RelativeBearing(transform.position, damageOrigins[i], heading));
-                    damageArcs[i].canvasRenderer.SetAlpha(Mathf.Clamp01((damageUntil[i] - now) / .65f));
-                }
-                bool environmentVisible = environmentDamageUntil > now;
-                SetActive(environmentDamage.gameObject, environmentVisible);
-                if (environmentVisible)
-                    environmentDamage.canvasRenderer.SetAlpha(
-                        Mathf.Clamp01((environmentDamageUntil - now) / DamageFlashSeconds) * .85f);
                 SetActive(headshotLabel.gameObject, headshotUntil > now && eliminationUntil <= now);
                 SetActive(eliminationBadge.gameObject, eliminationUntil > now);
                 for (int i = 0; i < feedRows.Length; i++)
                     SetActive(feedRows[i].gameObject, feedUntil[i] > now);
+            }
+        }
+
+        private void DrawDamage(float heading, float now, bool detailed)
+        {
+            Vector3 listener = transform.position;
+            damagePending = false;
+            for (int i = 0; i < DamageDisplayCount; i++)
+            {
+                bool visible = damageUntil[i] > now;
+                var arc = damageArcs[i];
+                SetActive(arc.gameObject, visible);
+                if (!visible) continue;
+                damagePending = true;
+                arc.rectTransform.localRotation = Quaternion.Euler(0f, 0f,
+                    -RelativeBearing(listener, damageOrigins[i], heading));
+                arc.canvasRenderer.SetAlpha(Mathf.Clamp01((damageUntil[i] - now) / .65f));
+            }
+            // Self/environmental damage has no shooter. Keep the optional
+            // diagnostic ring out of the compact mobile sight picture.
+            bool environmentVisible = detailed && environmentDamageUntil > now;
+            SetActive(environmentDamage.gameObject, environmentVisible);
+            if (environmentVisible)
+            {
+                damagePending = true;
+                environmentDamage.canvasRenderer.SetAlpha(
+                    Mathf.Clamp01((environmentDamageUntil - now) / DamageFlashSeconds) * .85f);
             }
         }
 
@@ -712,8 +734,13 @@ namespace Aaris.MapReview
                 edgeDirections[i].rectTransform.anchoredPosition = new Vector2(-22f, 0f);
                 edgeLabels[i] = Label(edgeSounds[i].transform, "Sound kind and distance", new Vector2(.5f, .5f), new Vector2(56f, 14f), new Vector2(0f, -18f), 10);
             }
-            for (int i = 0; i < DamageDisplayCount; i++) damageArcs[i] = Arc(safeRoot, "Incoming damage arc", 46f, 194f);
-            environmentDamage = Arc(safeRoot, "Environmental damage ring", 360f, 202f);
+            // Centre on the actual camera, even with an asymmetric safe area.
+            // Isolate rotations from the static, raycastable minimap canvas.
+            var hitLayer = Rect(root.transform, "Damage bearings", Vector2.one * .5f,
+                Vector2.zero, Vector2.zero);
+            hitLayer.gameObject.AddComponent<Canvas>();
+            for (int i = 0; i < DamageDisplayCount; i++) damageArcs[i] = Arc(hitLayer, "Incoming damage arc", 46f, 194f);
+            environmentDamage = Arc(hitLayer, "Environmental damage ring", 360f, 202f);
             headshotLabel = Label(safeRoot, "Headshot confirmation", new Vector2(.5f, .5f), new Vector2(180f, 25f), new Vector2(0f, 76f), 16);
             headshotLabel.text = "HEADSHOT"; headshotLabel.color = new Color(1f, .08f, .065f);
             eliminationBadge = Rect(safeRoot, "Elimination badge", new Vector2(0f, 1f), new Vector2(164f, 40f), new Vector2(255f, -188f));
@@ -942,8 +969,8 @@ namespace Aaris.MapReview
         }
     }
 
-    // An annular strip, not a fullscreen transparent quad. Its 24-128 triangles
-    // are rebuilt only at the 12 Hz presentation cadence while a hit is live.
+    // Rotation and alpha use retained geometry. Only the directional strip
+    // tapers to a point. The radar and environmental circles stay uniform.
     [RequireComponent(typeof(CanvasRenderer))]
     internal sealed class AarisTacticalArcGraphic : MaskableGraphic
     {
@@ -952,15 +979,17 @@ namespace Aaris.MapReview
         {
             vertices.Clear();
             float radius = Mathf.Min(rectTransform.rect.width, rectTransform.rect.height) * .5f;
-            float inner = radius - 4f;
             int segments = SweepDegrees >= 359f ? 64 : 12;
             Color32 tint = color;
             for (int i = 0; i <= segments; i++)
             {
                 float angle = (-SweepDegrees * .5f + SweepDegrees * i / segments) * Mathf.Deg2Rad;
                 float x = Mathf.Sin(angle), y = Mathf.Cos(angle);
+                float strength = segments == 12 ? 1f - Mathf.Abs(i - 6f) / 6f : 0f;
+                float inner = radius - (segments == 12 ? 1.5f + strength * 6f : 4f);
+                float outer = radius + (segments == 12 && i == 6 ? 6f : 0f);
                 vertices.AddVert(new Vector3(x * inner, y * inner, 0f), tint, Vector2.zero);
-                vertices.AddVert(new Vector3(x * radius, y * radius, 0f), tint, Vector2.zero);
+                vertices.AddVert(new Vector3(x * outer, y * outer, 0f), tint, Vector2.zero);
                 if (i == 0) continue;
                 int p = i * 2; vertices.AddTriangle(p - 2, p - 1, p); vertices.AddTriangle(p, p - 1, p + 1);
             }

@@ -44,11 +44,12 @@ namespace Aaris.MapReview
             // Load player-confirmation speech first in Android's deferred
             // sequence. It is not needed for the cold drop frame, but must be
             // resident before the player can reasonably reach the first fight.
-            "first_kill", "one_more_kill", "step_dirt", "step_road",
+            "first_kill", "one_more_kill",
+            "grenade_pin", "grenade_throw", "grenade_bounce", "grenade_boom",
+            "step_dirt", "step_road",
             "step_water", "jump_start", "land_thud", "smg_shot",
             "ar_shot", "battle_rifle_shot", "sniper_shot", "shotgun_shot",
             "bolt_reload", "shell_drop", "bullet_impact", "punch_hit",
-            "grenade_pin", "grenade_throw", "grenade_bounce", "grenade_boom",
             "car_start", "car_engine_loop", "tire_skid", "car_crash", "gloo_deploy",
             "door_swing"
         };
@@ -119,7 +120,7 @@ namespace Aaris.MapReview
         private const float WorldMixCeiling = 0.58f;
         private readonly float[] worldVoiceGains = new float[VoiceCount];
         private readonly double[] worldVoiceUntil = new double[VoiceCount];
-        private float worldMixScale = 1f, worldStepMixScale = 1f;
+        private float worldMixScale = 1f, worldStepMixScale = 1f, grenadeMixScale = 1f;
         private double nextWorldMixAt = double.PositiveInfinity;
         private AarisOfflineDrop.DropPhase lastDropPhase;
         private bool hasDropPhase, wasDriving;
@@ -378,8 +379,16 @@ namespace Aaris.MapReview
             }
             if (name == "land_thud" && softLandingFoley != null)
                 return softLandingFoley;
-            if (name == "grenade_bounce" && metalImpactFoley != null)
-                return metalImpactFoley;
+            // Direct starts and rapid rematches may beat the Android load
+            // queue. Reuse resident short cues until the real clips arrive.
+            if (name == "grenade_pin" || name == "grenade_throw" || name == "grenade_bounce")
+            {
+                if (clips.TryGetValue(name, out AudioClip grenade) && grenade != null) return grenade;
+                if (name == "grenade_throw" && clips.TryGetValue("jump_whoosh", out AudioClip air) &&
+                    air != null) return air;
+                if (name == "grenade_bounce" && metalImpactFoley != null) return metalImpactFoley;
+                return combatCueClips[3];
+            }
             if (name == "impact_metal")
             {
                 if (metalImpactFoley != null) return metalImpactFoley;
@@ -437,6 +446,8 @@ namespace Aaris.MapReview
             if (key == "magazine_latch" || key == "bolt_reload") return local ? 44 : 130;
             if (IsFootstep(key)) return local ? 70 : 54 + (int)Mathf.Clamp(distance, 0f, 35f);
             if (key == "grenade_boom") return 72;
+            if (key == "grenade_throw") return distance <= 10f ? 76 : 120;
+            if (key == "grenade_bounce" && distance <= 24f) return 84;
             if (IsGunshot(key)) return distance <= TacticalAudioDistance
                 ? 90 + (int)(distance * .5f) : 148 + (int)Mathf.Min(distance * .4f, 48f);
             if (IsLowPriorityCue(key)) return 225;
@@ -491,10 +502,14 @@ namespace Aaris.MapReview
             bool local = IsLocalCue(name) && !forceWorld;
             bool shot = IsGunshot(name), footstep = IsFootstep(name);
             bool explosion = name == "grenade_boom";
-            float distanceSquared = local ? 0f : (point - transform.position).sqrMagnitude;
+            bool grenade = !local && (explosion || name == "grenade_throw" || name == "grenade_bounce");
+            AudioListener ear = grenade ? FindActiveListener() : null;
+            float distanceSquared = local ? 0f :
+                (point - (ear != null ? ear.transform.position : transform.position)).sqrMagnitude;
             float range = shot ? GunshotAudibleDistance : footstep ? TacticalAudioDistance :
-                explosion ? GrenadeAudibleDistance : 65f;
-            if (!local && distanceSquared > range * range) return;
+                explosion ? GrenadeAudibleDistance : grenade ? 42f : 65f;
+            if (!local && (grenade ? distanceSquared >= range * range : distanceSquared > range * range))
+                return;
             AudioClip clip = GetClip(name);
             if (clip == null) return;
             float distance = local ? 0f : Mathf.Sqrt(distanceSquared);
@@ -511,8 +526,9 @@ namespace Aaris.MapReview
             }
             double now = AudioSettings.dspTime;
             int priority = CombatCuePriority(name, local, distance);
+            bool importantImpact = name == "grenade_bounce" && distance <= 24f && volume >= .36f;
             int selected = SelectVoice(start, count, local ? nextLocalVoice : nextWorldVoice,
-                priority, IsLowPriorityCue(name), now);
+                priority, IsLowPriorityCue(name) && !importantImpact, now);
             if (selected < 0) return;
             AudioSource voice = voices[selected];
             if (local) nextLocalVoice = start + (selected - start + 1) % count;
@@ -522,7 +538,7 @@ namespace Aaris.MapReview
             voice.pitch = Mathf.Clamp(pitch, .75f, 1.3f);
             voice.clip = clip;
             voice.priority = priority;
-            voice.rolloffMode = explosion ? AudioRolloffMode.Linear : AudioRolloffMode.Logarithmic;
+            voice.rolloffMode = grenade ? AudioRolloffMode.Linear : AudioRolloffMode.Logarithmic;
             voice.minDistance = explosion ? 4f : footstep ? 2f : 3f;
             voice.maxDistance = range;
             float distanceBlend = shot && !local
@@ -555,7 +571,7 @@ namespace Aaris.MapReview
             // in one frame. This bounds the combat bus, not an unmeasured
             // hardware output limiter or a promise about every source in scene.
             UpdateWorldHeadroom(now, 0f);
-            if (!local) voice.volume = gain * (selected >= WorldStepVoiceStart ? worldStepMixScale : worldMixScale);
+            if (!local) voice.volume = gain * WorldScale(selected);
             voice.Play();
         }
 
@@ -606,9 +622,15 @@ namespace Aaris.MapReview
             director.foliageReleaseGain = 0.065f + 0.105f * Mathf.Clamp01(intensity);
         }
 
+        private bool GrenadeVoice(int index) => explosionVoice[index] ||
+            voiceKeys[index] == "grenade_throw" || voiceKeys[index] == "grenade_bounce";
+
+        private float WorldScale(int index) => index >= WorldStepVoiceStart ? worldStepMixScale :
+            GrenadeVoice(index) ? grenadeMixScale : worldMixScale;
+
         private void UpdateWorldHeadroom(double now, float recovery)
         {
-            float total = 0f, footstepTotal = 0f;
+            float total = 0f, footstepTotal = 0f, grenadeTotal = 0f;
             double deadline = double.PositiveInfinity;
             for (int i = LocalVoiceCount; i < VoiceCount; i++)
             {
@@ -625,6 +647,7 @@ namespace Aaris.MapReview
                     worldVoiceUntil[i] = end = now + 0.022d;
                 }
                 if (i >= WorldStepVoiceStart) footstepTotal += worldVoiceGains[i];
+                else if (GrenadeVoice(i)) grenadeTotal += worldVoiceGains[i];
                 else total += worldVoiceGains[i];
                 deadline = Math.Min(deadline, end);
             }
@@ -638,16 +661,25 @@ namespace Aaris.MapReview
                 Mathf.MoveTowards(worldStepMixScale, stepTarget, recovery);
             float ceiling = Mathf.Min(WorldMixCeiling,
                 Mathf.Max(.08f, budget - footstepTotal * nextStep));
-            float target = ceiling / Mathf.Max(ceiling, total);
+            // Keep spatial warnings intelligible during a full volley. Share
+            // the existing ceiling after footsteps, never add gain above it.
+            float grenadeCeiling = Mathf.Max(ceiling * .54f, ceiling - total);
+            float grenadeTarget = grenadeCeiling / Mathf.Max(grenadeCeiling, grenadeTotal);
+            float nextGrenade = grenadeTarget < grenadeMixScale ? grenadeTarget :
+                Mathf.MoveTowards(grenadeMixScale, grenadeTarget, recovery);
+            float remainder = Mathf.Max(0f, ceiling - grenadeTotal * nextGrenade);
+            float target = total > remainder ? remainder / total : 1f;
             float next = target < worldMixScale ? target : Mathf.MoveTowards(worldMixScale, target, recovery);
-            nextWorldMixAt = next < target || nextStep < stepTarget ? now : deadline;
-            if (next == worldMixScale && nextStep == worldStepMixScale) return;
+            nextWorldMixAt = next < target || nextStep < stepTarget || nextGrenade < grenadeTarget
+                ? now : deadline;
+            if (next == worldMixScale && nextStep == worldStepMixScale && nextGrenade == grenadeMixScale)
+                return;
             worldMixScale = next;
             worldStepMixScale = nextStep;
+            grenadeMixScale = nextGrenade;
             for (int i = LocalVoiceCount; i < VoiceCount; i++)
                 if (worldVoiceUntil[i] > now && voices[i] != null)
-                    voices[i].volume = worldVoiceGains[i] *
-                        (i >= WorldStepVoiceStart ? worldStepMixScale : worldMixScale);
+                    voices[i].volume = worldVoiceGains[i] * WorldScale(i);
         }
 
         // Reserve a saturated cue queue for mechanically meaningful sounds:
@@ -1082,26 +1114,22 @@ namespace Aaris.MapReview
         public static void GrenadeThrow(Vector3 position)
         {
             if (instance == null || !instance.isActiveAndEnabled) return;
-            instance.OneShot("grenade_pin", position, 0.5f);
-            instance.Schedule("grenade_throw", position, 0.14f, 0.65f);
+            instance.OneShot("grenade_pin", position, .32f);
+            instance.OneShot("grenade_throw", position, .84f, forceWorld: true);
         }
 
         public static void GrenadeBounce(Vector3 position, float speed)
         {
             if (instance != null && speed > 1.3f)
-                instance.OneShot("grenade_bounce", position, Mathf.Clamp01(speed / 12f) * 0.65f);
+                instance.OneShot("grenade_bounce", position,
+                    Mathf.Lerp(.24f, .72f, Mathf.InverseLerp(1.3f, 11f, speed)), forceWorld: true);
         }
 
         public static void GrenadeExplosion(Vector3 position)
         {
             AarisAudioDirector director = instance;
             if (director == null || !director.isActiveAndEnabled || !AarisLeafMotion.Finite(position)) return;
-            AudioListener listener = director.FindActiveListener();
-            // Linear attenuation is already zero beyond the max distance.
-            // Inaudible events must not occupy a world voice or duck nearby combat.
-            if (listener != null && (listener.transform.position - position).sqrMagnitude >=
-                GrenadeAudibleDistance * GrenadeAudibleDistance) return;
-            director.OneShot("grenade_boom", position, 1f);
+            director.OneShot("grenade_boom", position, 1f, forceWorld: true);
         }
 
         public static void GlooDeployed(Vector3 position)
@@ -1703,7 +1731,7 @@ namespace Aaris.MapReview
             localMixGain = 0f;
             nextLocalMixAt = double.PositiveInfinity;
             lastHitCueAt = lastHeadshotCueAt = lastEmptyCueAt = lastImpactCueAt = -10f;
-            worldMixScale = worldStepMixScale = 1f;
+            worldMixScale = worldStepMixScale = grenadeMixScale = 1f;
             nextWorldMixAt = double.PositiveInfinity;
             foreach (var voice in voices)
                 if (voice != null) voice.Stop();

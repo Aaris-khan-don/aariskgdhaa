@@ -225,7 +225,7 @@ namespace Aaris.MapReview
                     // later pointer-up sees an ended aim, even on failure.
                     if (player.TryGetComponent<AarisOfflineGlooWall>(out var wall) && wall.Aiming)
                     {
-                        wall.ReleaseAndDeploy();
+                        wall.ReleaseFromTouch();
                         break;
                     }
                     actions.SetFireHeld(true);
