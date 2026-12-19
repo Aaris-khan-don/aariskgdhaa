@@ -641,7 +641,21 @@ namespace Aaris.MapReview
             {
                 // Finish a pending request and protect its integration frame
                 // even if the monitor recovers or the scene goes away.
-                bool pace = severeNextFrame || (temporaryPacing && IsOptionalImportBusy());
+                bool pace = severeNextFrame || (temporaryPacing &&
+                    (IsOptionalImportBusy() || IsAdditiveSceneBusy()));
+                // A district may have started before the first missed frames.
+                // Observe those requests once per frame, even on recovery, so
+                // we release completed handles without delaying healthy frames.
+                if (unpacedSceneOperations.Count != 0)
+                {
+                    if (RemoveCompletedScenes(unpacedSceneOperations) && (pace || temporaryPacing))
+                    {
+                        additiveIntegrationFrame = Time.frameCount;
+                        pace = true;
+                    }
+                    if (pace && unpacedSceneOperations.Count != 0)
+                        pendingSceneFrame = Time.frameCount;
+                }
                 if (!pace && temporaryPacing)
                 {
                     ResetMeasuredBudgetProgress();
@@ -654,6 +668,8 @@ namespace Aaris.MapReview
             }
             severeNextFrame = false;
             BeginBudgetFrame();
+            if (additiveIntegrationFrame == Time.frameCount)
+                MarkActivity(FrameActivity.SceneIntegration);
         }
 
         internal static void MarkPeriodicStalls()
@@ -764,6 +780,10 @@ namespace Aaris.MapReview
         // This persistent list allocates once and preserves overlapping streamers.
         private static readonly System.Collections.Generic.List<AsyncOperation> additiveSceneOperations =
             new System.Collections.Generic.List<AsyncOperation>(2);
+        // Requests started on a healthy phone only gate optional work during
+        // pressure. Requests started under pacing keep their full IO fence.
+        private static readonly System.Collections.Generic.List<AsyncOperation> unpacedSceneOperations =
+            new System.Collections.Generic.List<AsyncOperation>(2);
         private static int additiveIntegrationFrame = -1;
         internal static int AdditiveSceneDeferredAttempts { get; private set; }
         // Successful owned-scene retirements leave regular assets eligible for
@@ -849,21 +869,25 @@ namespace Aaris.MapReview
         {
             int frame = Time.frameCount;
             if (pendingSceneFrame == frame) return true;
-            bool waiting = false;
-            for (int i = additiveSceneOperations.Count - 1; i >= 0; i--)
+            if (additiveSceneOperations.Count == 0) return additiveIntegrationFrame == frame;
+            if (RemoveCompletedScenes(additiveSceneOperations))
             {
-                AsyncOperation op = additiveSceneOperations[i];
-                if (op != null && !op.isDone)
-                {
-                    waiting = true;
-                    continue;
-                }
-                additiveSceneOperations.RemoveAt(i);
                 additiveIntegrationFrame = Time.frameCount;
                 MarkActivity(FrameActivity.SceneIntegration);
             }
-            if (waiting) pendingSceneFrame = frame;
-            return waiting || additiveIntegrationFrame == frame;
+            if (additiveSceneOperations.Count != 0) pendingSceneFrame = frame;
+            return pendingSceneFrame == frame || additiveIntegrationFrame == frame;
+        }
+
+        private static bool RemoveCompletedScenes(System.Collections.Generic.List<AsyncOperation> operations)
+        {
+            int before = operations.Count;
+            for (int i = before - 1; i >= 0; i--)
+            {
+                AsyncOperation op = operations[i];
+                if (op == null || op.isDone) operations.RemoveAt(i);
+            }
+            return before != operations.Count;
         }
 
         private static bool IsOptionalImportBusy()
@@ -1191,6 +1215,7 @@ namespace Aaris.MapReview
             essentialJsonParseReservedThroughFrame = -1;
             EssentialJsonParseDeferredAttempts = 0;
             additiveSceneOperations.Clear();
+            unpacedSceneOperations.Clear();
             additiveIntegrationFrame = -1;
             AdditiveSceneDeferredAttempts = 0;
             retiredAdditiveScenes = 0;
@@ -1210,7 +1235,12 @@ namespace Aaris.MapReview
         internal static void TrackAdditiveSceneOperation(AsyncOperation operation)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (operation == null || !PaceOptionalWork) return;
+            if (operation == null) return;
+            if (!PaceOptionalWork)
+            {
+                unpacedSceneOperations.Add(operation);
+                return;
+            }
             additiveSceneOperations.Add(operation);
             pendingSceneFrame = -1;
             claimedFrame = Time.frameCount;

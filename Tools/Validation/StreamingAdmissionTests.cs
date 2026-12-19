@@ -1812,6 +1812,101 @@ internal static class StreamingAdmissionTests
         }
     }
 
+    private static void MidLoadPressure()
+    {
+        Configure(8192, "Adreno 730");
+        var scene = new AsyncOperation();
+        AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&
+            AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame(),
+            "Healthy phone inherited a scene throttle");
+
+        // A large district can outlive several pressure/recovery cycles.
+        for (int frame = 2; frame <= 501; frame++)
+        {
+            Frame(frame);
+            bool pressure = frame <= 4 || frame >= 498;
+            if (pressure) AarisMobileStreamingFrameGate.MarkSeverePressure();
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            if (pressure)
+            {
+                Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                        AarisMobileStreamingFrameGate.Work.RivalRig, true) &&
+                    !AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame() &&
+                    !AarisMobileStreamingFrameGate.CanProbePlacement(
+                        AarisMobileStreamingFrameGate.Work.GroundLoot) && Load() == null,
+                    "District started before pressure was invisible to optional work");
+            }
+            else Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+                "An old speculative load stalled a recovered device");
+            Check(scene.reads <= frame, "Native scene was polled repeatedly in one frame");
+        }
+        scene.isDone = true;
+        Frame(502);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&
+            !AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame() &&
+            Load() == null && !AarisMobileStreamingFrameGate.TryClaimVehicleRetirement(),
+            "Recovery overlapped district completion");
+        int reads = scene.reads;
+        Frame(503);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&
+            AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() && scene.reads == reads,
+            "Completed scene was retained or pacing stuck");
+
+        Configure(8192, "Adreno 730");
+        scene = new AsyncOperation();
+        AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
+        scene.isDone = true;
+        Frame(2);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+            "Healthy completion unexpectedly limited work");
+        Frame(3);
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+            "Later slowdown inherited a finished scene");
+        Configure(8192, "Adreno 730");
+        scene = new AsyncOperation();
+        AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
+        scene.isDone = true;
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        Frame(2);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null, "First pressure frame missed a just-completed scene");
+        Frame(3);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() != null, "First pressure frame permanently held the scene slot");
+
+        Configure(8192, "Adreno 730");
+        scene = new AsyncOperation();
+        AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
+        Configure(8192, "Adreno 730");
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        Frame(2);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() != null && scene.reads == 0, "New match retained the old district");
+        Configure(8192, "Adreno 730");
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        Frame(2);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        scene = new AsyncOperation();
+        AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
+        Frame(3);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null, "Recovery started an import during a paced scene load");
+        scene.isDone = true;
+        Frame(4);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null, "Paced scene completion lost its integration frame");
+        Frame(5);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() != null && Load() != null, "Paced scene never released the native slot");
+        Console.WriteLine("MID_LOAD_PRESSURE_PASS pendingFrames=500");
+    }
+
     private static void AdditiveSceneFence()
     {
         // Production gate under controlled native operation states. Multiple
@@ -2764,7 +2859,7 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Pause retained district hold");
         ReceiverRetirementAdmission();
         VehicleRetirementFence();
-        PlacementAndPolling(); Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); RequiredDistrictProgress(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
+        PlacementAndPolling(); Hardware(); ImportFence(); EssentialAudioFence(); MidLoadPressure(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); RequiredDistrictProgress(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else
         for (int f = 1; f <= 100; f++)
