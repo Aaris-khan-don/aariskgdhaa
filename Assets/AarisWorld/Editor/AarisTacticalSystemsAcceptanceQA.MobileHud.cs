@@ -272,6 +272,7 @@ namespace Aaris.MapReview.Editor
             {
                 case 0:
                     if (!inventory.HasGun || !(bool)Read(Read(awareness, "minimap"), "HasTerrain")) return false;
+                    VerifyPreciseDrags();
                     // Insets simulate a left cutout and small top and right
                     // system insets in both requested GameView aspect ratios.
                     var style = typeof(AarisWeaponHUD).Assembly.GetType("Aaris.MapReview.AarisMobileHudStyle", true);
@@ -449,6 +450,64 @@ namespace Aaris.MapReview.Editor
                 "VISIBLE_TAP_TARGET_REQUIRED_" + (button == null ? "missing" : button.name));
             var finger = new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left };
             ExecuteEvents.Execute(button.gameObject, finger, ExecuteEvents.pointerClickHandler);
+        }
+
+        private static void VerifyPreciseDrags()
+        {
+            // Deliver two events before the motor tick. A repeated packet at
+            // the press point must not spend this frame's one camera turn.
+            var hud = Object.FindFirstObjectByType<AarisBattleHUD>();
+            var fire = hud.transform.Find("Mobile Battle Canvas/Safe Area/HUD Fire").GetComponent<AarisHudButton>();
+            var finger = new PointerEventData(EventSystem.current) { pointerId = 36, position = new Vector2(240f, 150f) };
+            float yaw = (float)Read(motor, "yaw");
+            fire.OnPointerDown(finger);
+            finger.delta = new Vector2(-14f, 0f);
+            fire.OnDrag(finger);
+            bool still = (float)Read(motor, "yaw") == yaw;
+            Vector2 travel = new Vector2(7f, 0f);
+            finger.position += travel;
+            finger.delta = Vector2.zero;
+            fire.OnDrag(finger);
+            fire.OnPointerUp(finger);
+            float expected = AarisThirdPersonPlayer.SwipeDegrees(travel, Screen.height).x *
+                ((float)Read(motor, "lookSensitivity") / .12f *
+                    (float)Call(motor, "SwipeLookScale", Mathf.Clamp(Time.deltaTime, 0f, .15f)));
+            float actual = Mathf.DeltaAngle(yaw, (float)Read(motor, "yaw"));
+            Check(still && !battle.FireHeld && Mathf.Abs(actual - expected) < .001f,
+                "Fire applies only new owner travel after a repeated drag", $"expected={expected} actual={actual}");
+
+            bool Continues(TouchPhase phase, int down) =>
+                (bool)Call(typeof(AarisHudButton), "ContinuesPress", phase, down, 18);
+            Check(Continues(TouchPhase.Began, 18) && !Continues(TouchPhase.Began, 17) &&
+                Continues(TouchPhase.Moved, 17) && Continues(TouchPhase.Stationary, 17) &&
+                !Continues(TouchPhase.Ended, 18) && !Continues(TouchPhase.Canceled, 18),
+                "A reused finger ID cannot inherit another button's hold");
+
+            var area = new GameObject("QA Drop Stick", typeof(RectTransform));
+            try
+            {
+                var stick = area.AddComponent<AarisOfflineDropStick>();
+                stick.Build();
+                var steering = new PointerEventData(EventSystem.current) { pointerId = 37 };
+                var other = new PointerEventData(EventSystem.current) { pointerId = 38 };
+                stick.OnPointerDown(steering);
+                ExecuteEvents.Execute(area, steering, ExecuteEvents.initializePotentialDrag);
+                stick.OnPointerDown(other);
+                ExecuteEvents.Execute(area, other, ExecuteEvents.initializePotentialDrag);
+                Check(!steering.useDragThreshold && other.useDragThreshold,
+                    "Only the steering thumb bypasses the extra UI drag threshold");
+                steering.position += new Vector2(6f, 0f);
+                stick.OnDrag(steering);
+                Vector2 initial = stick.Value;
+                other.position += new Vector2(-90f, 25f);
+                stick.OnDrag(other);
+                stick.OnPointerUp(other);
+                Check(initial.x > 0f && initial.x < .25f && initial.y == 0f && stick.Value == initial,
+                    "A small parachute correction survives an unrelated drag and lift");
+                stick.OnCancel(steering);
+                Check(stick.Value == Vector2.zero, "Cancel centres the parachute stick");
+            }
+            finally { Object.Destroy(area); }
         }
 
         private static void VerifyTwoFirePointers()

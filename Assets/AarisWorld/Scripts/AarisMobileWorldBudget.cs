@@ -8,18 +8,19 @@ namespace Aaris.MapReview
     internal sealed class AarisMobileWorldBudget
     {
         internal const float WideTrees = 360f;
+        // A 12/16 m cap exposed the edge of the next 15.625 m patch.
+        // Keep at least two patches in every direction even on descent.
         internal const float WideDetails = 48f;
+        internal const float PressureDetails = 40f;
         internal const float MaxScopeMultiplier = 850f / 600f;
 
         internal const float BusyTrees = 240f;
-        // A short turn can expose several full terrain detail patches.
-        // Keep the normal and scoped view intact. Limit only the wide view
-        // during repeated misses, before moving to the aerial detail cap.
-        internal const float BusyDetails = 16f;
-        internal const float CriticalDetails = 12f;
         internal const float HighTrees = 280f;
-        internal const float HighDetails = 12f;
-        private const float CriticalTreeLod = .75f;
+        private const float GroundLod = .68f;
+        private const float ReliefLod = .50f;
+        private static readonly int GrassRangeId = Shader.PropertyToID("_AarisGrassInvRangeSq");
+        private float savedGrassRange, appliedGrassRange;
+        private bool ownsGrassRange;
 
         // A fast target that never worked should not recur. A sustained
         // fast run can earn a recovery attempt. A retry must sustain a
@@ -405,7 +406,7 @@ namespace Aaris.MapReview
             savedShadows = pipeline.shadowDistance;
             savedMsaa = pipeline.msaaSampleCount;
             baseScale = appliedScale = pipeline.renderScale;
-            appliedLod = Mathf.Min(savedLod, .68f);
+            appliedLod = Mathf.Min(savedLod, GroundLod);
             appliedShadows = Mathf.Min(savedShadows, 48f);
             QualitySettings.lodBias = appliedLod;
             pipeline.shadowDistance = appliedShadows;
@@ -422,7 +423,23 @@ namespace Aaris.MapReview
                 tiles[i].appliedBase = t.basemapDistance = Mathf.Min(tiles[i].baseDistance, normalBaseDistance);
                 tiles[i].appliedError = t.heightmapPixelError = Mathf.Max(tiles[i].pixelError, normalPixelError);
             }
-            if (preview) LimitVegetation(HighTrees, HighDetails, float.PositiveInfinity);
+            if (preview) LimitVegetation(HighTrees, PressureDetails, float.PositiveInfinity);
+        }
+
+        // The wide camera has the same visible curve on both budgets.
+        // Under pressure we drop the outer 8 m of already faded grass.
+        // Scopes keep a 4 m margin. No frame-by-frame distance scans.
+        internal void SetGrassRange(float metres)
+        {
+            float end = metres > WideDetails ? metres - 4f : PressureDetails;
+            float next = 1f / (end * end);
+            if (tiles.Length == 0 || (ownsGrassRange && next == appliedGrassRange)) return;
+            float current = Shader.GetGlobalFloat(GrassRangeId);
+            if (ownsGrassRange && current != appliedGrassRange) return;
+            if (!ownsGrassRange) savedGrassRange = current;
+            ownsGrassRange = true;
+            appliedGrassRange = next;
+            if (current != next) Shader.SetGlobalFloat(GrassRangeId, next);
         }
 
         // An unknown or narrow lens always gets the largest mobile range.
@@ -445,7 +462,7 @@ namespace Aaris.MapReview
         {
             if (vegetationLimited && (!ownsTemporaryGround || (tier == GroundRangeTier && !groundRangePending))) return;
             float trees = tier == 2 ? BusyTrees : tier == 1 ? WideTrees : WideTrees * MaxScopeMultiplier;
-            float details = tier == 2 ? CriticalDetails : tier == 1 ? BusyDetails : WideDetails * MaxScopeMultiplier;
+            float details = tier == 0 ? WideDetails * MaxScopeMultiplier : PressureDetails;
             float billboards = tier == 2 ? 40f : tier == 1 ? 55f : 85f;
             if (!vegetationLimited)
             {
@@ -459,7 +476,11 @@ namespace Aaris.MapReview
             // Renewed pressure must also contract any tiles grown so far.
             groundRangePending = SetVegetation(trees, details, billboards,
                 paceGrowth && tier < GroundRangeTier && tiles.Length > 1);
-            if (!groundRangePending) GroundRangeTier = tier;
+            if (!groundRangePending)
+            {
+                GroundRangeTier = tier;
+                SetGrassRange(details);
+            }
         }
 
         // Return true if this step grew a tile. A separate final step
@@ -528,6 +549,7 @@ namespace Aaris.MapReview
             // expand those or overwrite the original values on repeated calls.
             if (vegetationLimited) return;
             vegetationLimited = true;
+            SetGrassRange(details);
             for (int i = 0; i < tiles.Length; i++)
             {
                 ref Tile tile = ref tiles[i];
@@ -574,7 +596,7 @@ namespace Aaris.MapReview
                     groundRangePending = true;
                     SetGroundRangeTier(GroundRangeTier);
                 }
-                else if (vegetationLimited) SetVegetation(HighTrees, HighDetails, float.PositiveInfinity, false);
+                else if (vegetationLimited) SetVegetation(HighTrees, PressureDetails, float.PositiveInfinity, false);
             }
             if (heavy == value && criticalTerrain == critical && !TerrainRecoveryPending) return;
             if (!allowRecovery && ((heavy && !value) || (criticalTerrain && !critical))) return;
@@ -583,32 +605,27 @@ namespace Aaris.MapReview
             float baseLimit = critical ? 48f : value ? 72f : normalBaseDistance;
             float errorFloor = critical ? 16f : value ? 12f : normalPixelError;
             TerrainRecoveryPending = false;
-            // Tree LOD, the terrain basemap and patch density are native
-            // changes too. Reduce all tiles immediately under load. Admit
-            // only one tile's growth, including after interrupted recovery.
+            // The basemap and patch density are native changes too. Reduce
+            // all tiles immediately under load. Admit only one tile's growth,
+            // including after interrupted recovery.
             bool grew = false;
             for (int i = 0; i < tiles.Length; i++)
             {
                 ref Tile tile = ref tiles[i];
                 Terrain terrain = tile.terrain;
                 if (terrain == null) continue;
-                float lod = critical ? Mathf.Min(tile.treeLod, CriticalTreeLod) : tile.treeLod;
                 float distance = Mathf.Min(tile.baseDistance, baseLimit);
                 float error = Mathf.Max(tile.pixelError, errorFloor);
-                bool setLod = lod != tile.appliedTreeLod &&
-                    Mathf.Approximately(terrain.treeLODBiasMultiplier, tile.appliedTreeLod);
                 bool setBase = distance != tile.appliedBase &&
                     Mathf.Approximately(terrain.basemapDistance, tile.appliedBase);
                 bool setError = error != tile.appliedError &&
                     Mathf.Approximately(terrain.heightmapPixelError, tile.appliedError);
-                bool growth = (setLod && lod > tile.appliedTreeLod) ||
-                    (setBase && distance > tile.appliedBase) || (setError && error < tile.appliedError);
+                bool growth = (setBase && distance > tile.appliedBase) || (setError && error < tile.appliedError);
                 if (growth && (!allowRecovery || grew))
                 {
                     TerrainRecoveryPending = true;
                     continue;
                 }
-                if (setLod) tile.appliedTreeLod = terrain.treeLODBiasMultiplier = lod;
                 if (setBase) tile.appliedBase = terrain.basemapDistance = distance;
                 if (setError) tile.appliedError = terrain.heightmapPixelError = error;
                 grew |= growth;
@@ -626,11 +643,7 @@ namespace Aaris.MapReview
             }
             heavy = value;
             if (!heavy) lastExpansionFrame = Time.frameCount;
-            if (Mathf.Approximately(QualitySettings.lodBias, appliedLod))
-            {
-                appliedLod = Mathf.Min(savedLod, heavy ? .50f : .68f);
-                QualitySettings.lodBias = appliedLod;
-            }
+            SetSceneLod(Mathf.Min(savedLod, heavy ? ReliefLod : GroundLod));
             if (pipeline != null && Mathf.Approximately(pipeline.shadowDistance, appliedShadows))
             {
                 appliedShadows = heavy ? 0f : Mathf.Min(savedShadows, 48f);
@@ -713,15 +726,31 @@ namespace Aaris.MapReview
             }
         }
 
+        // SpeedTree selects its mesh using screen size multiplied by BOTH
+        // biases. Dropping .68 to .50 and then multiplying by .75 moved
+        // every tree boundary almost halfway towards the camera. Pair the
+        // inverse adjustment with the global write, even across tile seams.
+        // Other LOD groups still get the cheaper pressure setting.
+        private void SetSceneLod(float target, bool restoring = false)
+        {
+            if (Mathf.Approximately(QualitySettings.lodBias, appliedLod))
+                QualitySettings.lodBias = appliedLod = target;
+            else if (!restoring) return;
+
+            float factor = restoring || target <= 0f ? 1f : Mathf.Min(savedLod, GroundLod) / target;
+            for (int i = 0; i < tiles.Length; ++i)
+            {
+                ref Tile tile = ref tiles[i];
+                float next = tile.treeLod * factor;
+                if (next == tile.appliedTreeLod || tile.terrain == null ||
+                    !Mathf.Approximately(tile.terrain.treeLODBiasMultiplier, tile.appliedTreeLod)) continue;
+                tile.terrain.treeLODBiasMultiplier = tile.appliedTreeLod = next;
+            }
+        }
+
         private static bool RestoreGeometry(ref Tile tile, Terrain t)
         {
             bool changed = false;
-            if (tile.appliedTreeLod < tile.treeLod &&
-                Mathf.Approximately(t.treeLODBiasMultiplier, tile.appliedTreeLod))
-            {
-                t.treeLODBiasMultiplier = tile.appliedTreeLod = tile.treeLod;
-                changed = true;
-            }
             if (tile.appliedBase != tile.baseDistance && Mathf.Approximately(t.basemapDistance, tile.appliedBase))
             {
                 t.basemapDistance = tile.appliedBase = tile.baseDistance;
@@ -738,7 +767,10 @@ namespace Aaris.MapReview
         internal void Restore()
         {
             SetResolutionPressure(false, false);
-            if (Mathf.Approximately(QualitySettings.lodBias, appliedLod)) QualitySettings.lodBias = savedLod;
+            SetSceneLod(savedLod, restoring: true);
+            if (ownsGrassRange && Shader.GetGlobalFloat(GrassRangeId) == appliedGrassRange)
+                Shader.SetGlobalFloat(GrassRangeId, savedGrassRange);
+            ownsGrassRange = false;
             if (pipeline != null && Mathf.Approximately(pipeline.shadowDistance, appliedShadows))
                 pipeline.shadowDistance = savedShadows;
             for (int i = 0; i < tiles.Length; ++i)

@@ -108,6 +108,25 @@ def check_graph():
 def check_interaction():
     shader = (FOLIAGE / "CustomFunctions/AarisGrassInteraction.hlsl").read_text()
     motor = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleSession.cs").read_text()
+    # The fade must run without a nearby interactor, including before landing.
+    # Ordinary grass shares its graph with shrubs and persistent rifle cover.
+    assert shader.index("Profile.x < 0.001 && _AarisGrassInvRangeSq > 0.0") < shader.index(
+        "float3 eye = _WorldSpaceCameraPos.xyz - pivot;") < shader.index(
+        "dot(eye, eye) * _AarisGrassInvRangeSq") < shader.index(
+        "Out *= 1.0 - t * t * (3.0 - 2.0 * t);") < shader.index(
+        "float inverseRadiusSq = _AarisGrassInteractor.w;")
+    for end in (40, 48 * 1.2 - 4, 64):
+        last = 1
+        for step in range(0, 801):
+            distance = step / 10
+            t = min(1, max(0, (distance ** 2 / end ** 2 - .25) * (4 / 3)))
+            size = 1 - t * t * (3 - 2 * t)
+            assert 0 <= size <= last and last - size < .01
+            if distance <= 20:
+                assert size == 1
+            if distance >= end:
+                assert size == 0
+            last = size
     assert "void AarisGrassInteraction_float" in shader
     assert "float4 _AarisGrassInteractor;" in shader
     assert "float inverseRadiusSq = _AarisGrassInteractor.w;" in shader

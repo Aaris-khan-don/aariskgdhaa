@@ -234,6 +234,8 @@ namespace Aaris.MapReview.Editor
             var data = new TerrainData { heightmapResolution = 33 };
             var host = Terrain.CreateTerrainGameObject(data);
             float lod = QualitySettings.lodBias;
+            int fade = Shader.PropertyToID("_AarisGrassInvRangeSq");
+            float originalFade = Shader.GetGlobalFloat(fade);
             try
             {
                 var tile = host.GetComponent<Terrain>();
@@ -267,7 +269,8 @@ namespace Aaris.MapReview.Editor
                 Call(flight, "SetPressure", true);
                 Call(flight, "SetResolutionPressure", false, true);
                 Call(flight, "LimitGroundVegetation");
-                Require(tile.treeDistance == 280f && tile.detailObjectDistance == 12f &&
+                Require(tile.treeDistance == 280f && tile.detailObjectDistance == 40f &&
+                    Mathf.Approximately(Shader.GetGlobalFloat(fade), 1f / (40f * 40f)) &&
                     pipeline.shadowDistance == 0f && Mathf.Approximately(pipeline.renderScale, .8f),
                     "Aerial preview did not bound the terrain and shadows");
                 Require(tile.basemapDistance == 72f && tile.heightmapPixelError == 12f,
@@ -283,6 +286,7 @@ namespace Aaris.MapReview.Editor
                 Call(flight, "SetResolutionPressure", false, true);
                 Call(flight, "Restore");
                 Require(tile.treeDistance == 850f && tile.detailObjectDistance == 145f &&
+                    Shader.GetGlobalFloat(fade) == originalFade &&
                     tile.basemapDistance == 500f && tile.heightmapPixelError == 3f &&
                     pipeline.shadowDistance == 120f && Mathf.Approximately(QualitySettings.lodBias, lod) &&
                     Mathf.Approximately(pipeline.renderScale, 1f),
@@ -314,29 +318,32 @@ namespace Aaris.MapReview.Editor
                 var rangeTier = type.GetProperty("GroundRangeTier", hidden);
                 Call(ground, "SetGroundRangeTier", 2, true);
                 Require(tile.treeDistance == 240f && tile.treeBillboardDistance == 40f &&
-                    tile.detailObjectDistance == 12f && (int)rangeTier.GetValue(ground) == 2,
+                    tile.detailObjectDistance == 40f && (int)rangeTier.GetValue(ground) == 2,
                     "Critical wide ground limits missing");
                 Call(ground, "SetGroundRangeTier", 1, true);
                 Require(tile.treeDistance == 360f && tile.treeBillboardDistance == 55f &&
-                    tile.detailObjectDistance == 16f, "Intermediate ground range missing");
+                    tile.detailObjectDistance == 40f, "Intermediate ground range missing");
                 Require((int)rangeTier.GetValue(ground) == 2, "Partially restored tiles published a larger range");
                 Call(ground, "SetGroundRangeTier", 1, true);
                 Require((int)rangeTier.GetValue(ground) == 1, "Empty tile blocked range recovery");
                 Call(ground, "SetGroundRangeTier", 0, false);
                 Require(tile.treeDistance == 510f && tile.treeBillboardDistance == 85f &&
-                    tile.detailObjectDistance == 68f, "Scope range did not recover");
-                Require(Mathf.Approximately(tile.treeLODBiasMultiplier, .75f),
-                    "SpeedTree LOD budget missing");
+                    tile.detailObjectDistance == 68f &&
+                    Mathf.Approximately(Shader.GetGlobalFloat(fade), 1f / (64f * 64f)),
+                    "Scope or grass range did not recover");
+                float groundBias = Mathf.Min(lod, .68f);
+                Require(Mathf.Approximately(tile.treeLODBiasMultiplier * QualitySettings.lodBias, groundBias),
+                    "Critical pressure moved the SpeedTree boundaries");
                 Call(ground, "SetPressureWithRecovery", true, false, false);
-                Require(Mathf.Approximately(tile.treeLODBiasMultiplier, .75f),
-                    "SpeedTree LOD expanded without admission");
+                Require(Mathf.Approximately(tile.treeLODBiasMultiplier * QualitySettings.lodBias, groundBias),
+                    "Denied recovery shifted SpeedTree detail");
                 Require(tile.basemapDistance == 48f && tile.heightmapPixelError == 16f,
                     "Critical terrain recovery bypassed admission");
                 Call(ground, "SetPressureWithRecovery", true, true, false);
                 Require(tile.basemapDistance == 72f && tile.heightmapPixelError == 12f,
                     "Admitted terrain did not recover");
-                Require(Mathf.Approximately(tile.treeLODBiasMultiplier, 1f),
-                    "SpeedTree LOD did not recover");
+                Require(Mathf.Approximately(tile.treeLODBiasMultiplier * QualitySettings.lodBias, groundBias),
+                    "An intermediate terrain recovery shifted SpeedTree detail");
                 Call(ground, "SetPressureWithRecovery", true, false, true);
                 tile.treeBillboardDistance = 65f;
                 pipeline.renderScale = .72f;
@@ -377,6 +384,7 @@ namespace Aaris.MapReview.Editor
             finally
             {
                 QualitySettings.lodBias = lod;
+                Shader.SetGlobalFloat(fade, originalFade);
                 UnityEngine.Object.DestroyImmediate(host);
                 UnityEngine.Object.DestroyImmediate(data);
                 UnityEngine.Object.DestroyImmediate(pipeline);

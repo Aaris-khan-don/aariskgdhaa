@@ -130,13 +130,27 @@ These are millions of fragment shader invocations per view from a Unity 6000.3.2
 | Forest approach at Y 155 | 7.35 | 7.36 | 7.41 | 7.21 |
 | Forest approach at Y 48 | 7.51 | 7.41 | 7.43 | 7.45 |
 
-The turn changes the amount of shading from the same location. Lowering the tree multiplier increased fragment work in the busier direction even as vertex work fell. The game retains its existing tree settings. This probe counts the full camera pipeline with the saved map and fallback buildings. It cannot isolate a single tree or measure phone GPU time, draw calls or FPS.
+The turn changes the amount of shading from the same location. Lowering the tree multiplier increased fragment work in the busier direction even as vertex work fell. These measurements predate the stable SpeedTree thresholds described below. This probe counts the full camera pipeline with the saved map and fallback buildings. It cannot isolate a single tree or measure phone GPU time, draw calls or FPS.
 
 The flight cap now releases at 115 m of clearance and resumes above 130 m. Lost support data releases it after the normal eject grace period. The 200 m district and 70 m loot rules still use unfiltered clearance. On the four-tile island the budget restores at most one terrain tile at a time, then the global shadow and LOD settings on a separate frame. Render target growth and late vegetation expansion also respect the frame already used. Renewed pressure can still reduce detail immediately.
 
 For a device comparison, open the performance overlay in the plane, select **60s now**, follow the forest approach and turn both ways at the same point. Compare the hitch rows by phase, world position, heading, terrain contact, frame activity and streaming work. A single turn without a camera jump can still contain a long render interval.
 
-### Detail patches during a turn
+### Grass and tree visibility during a turn
+
+The four island tiles each divide 1,000 m into 512 detail cells with eight cells per patch. The resulting 15.625 m patch is larger than the previous 12 m critical draw radius. The regular mobile radius is 48 m. Flight and repeated or critical misses now retain 40 m around the camera, including across a turn. Rotation needs no CPU scan, change to density or rebuild of the painted detail layers. Authored shorter limits still win.
+
+For ordinary instanced grass the vertex shader uses squared distance from the camera to the root. A clump keeps its size through 20 m and shrinks smoothly to zero by 40 m. The same fade on both wide budgets keeps the outer 8 m of ordinary grass invisible before the budget contracts. A scope can move the cap out to 68 m, with the fade ending at 64 m. The shader waits for all tiles before widening the fade. Shrub profiles, the 600 m tactical cover pass, native trees, colliders and combat queries retain their own rules.
+
+[Unity applies the terrain tree multiplier to the current LOD bias](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Terrain-treeLODBiasMultiplier.html). For an island tree with multiplier 1, the former critical product was 0.50 × 0.75 = 0.375. With the new compensation the product stays at 0.68 even when the general bias moves to 0.50. A lower starting bias is respected. Existing tree cross-fades, the 240 m minimum mobile tree cap and 50 full-LOD tree limit on constrained hardware still apply.
+
+To verify coverage, copy `Tools/Validation/AarisFoliageDistanceQA.cs` to `Assets/AarisWorld/Editor` in a disposable hydrated checkout. Launch a graphical batch with `-force-glcore -executeMethod AarisFoliageDistanceQA.Run`. The probe keeps a real instanced grass patch framed at 13 distances. It compares the painted density against the old critical cap, the active budget and the restored reference. Set `AARIS_RENDER_PROBE_OUT` to a fresh directory for the comparison images. A controlled patch measures visibility. Use the forest sweep and phone telemetry above to check camera motion and frame time separately.
+
+### Touch controls during the drop and on foot
+
+Run `AarisTacticalSystemsAcceptanceQA.Run` in the tactical QA environment with `AARIS_MAP_HUD_QA=1`, `AARIS_MAP_HUD_ONLY=1` and `AARIS_MOBILE_HUD_QA=1`. In the repeated-packet case a stationary event reports a stale −14 px delta, followed by a +7 px movement reporting zero delta. Fire must turn for exactly the seven new pixels. The canopy control must accept a small correction before the UI drag threshold while ignoring a second thumb. A reused finger ID needs a new press on that control.
+
+### Previous detail limits during a turn
 
 The forest probe can hold the eye at X −513.9745, Y 17.1, Z −136.9503 and turn between two headings. Use the same isolated project and direct GLCore flags as above. Set `AARIS_RENDER_PROBE_GRASS=1` with a fresh output directory. Each case has a warmup render. The table shows millions of fragment shader invocations at 640 × 360 in Unity 6000.3.26f1 with software GLCore. It holds tree distance at 240 m, the billboard transition at 55 m, the terrain tree LOD multiplier at 1 and shadows off.
 
@@ -147,9 +161,9 @@ The forest probe can hold the eye at X −513.9745, Y 17.1, Z −136.9503 and tu
 
 At 16 m the two views used 21.6% and 28.5% fewer fragment shader invocations than at 28 m. The change in vertex invocations was 26.2% and 35.8% respectively. These are two views in a software renderer. They do not predict the frame rate of a phone. For controls across seven poses use `AARIS_RENDER_PROBE_FOLIAGE=1` in a separate run. That mode also tests zero grass, zero trees and half tree distance. The zero ranges are confined to the probe.
 
-On Android the wide camera caps terrain details at 16 m under repeated pressure and at 12 m in the critical tier. The regular mobile 48 m cap, scope ranges, collision data and authored trees are unchanged. Recovery grows at most one terrain tile on an eligible frame. A new overload can immediately shrink partially restored tiles.
+The earlier Android profile capped terrain details at 16 m under repeated pressure and at 12 m in the critical tier. Those limits reduced submitted geometry but let whole patches appear close to a player. The following historical comparisons show why the wider view needs a separate performance check.
 
-Use `AARIS_RENDER_PROBE_GRASS=mobile` to replay both pressure tiers with the constrained limit of 50 fully detailed trees. Each sequence renders the old radius, the new radius and the old radius again. The critical tier also uses the existing shorter billboard distance, terrain settings and tree LOD multiplier. Compare columns within a tier.
+Use `AARIS_RENDER_PROBE_GRASS=mobile` to replay both historical pressure tiers with the constrained limit of 50 fully detailed trees. Each sequence renders the old radius, the new radius and the old radius again. The critical tier also uses the existing shorter billboard distance, terrain settings and tree LOD multiplier. Compare columns within a tier.
 
 | View | Busy 28 m | Busy 16 m | Repeat 28 m | Critical 20 m | Critical 12 m | Repeat 20 m |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

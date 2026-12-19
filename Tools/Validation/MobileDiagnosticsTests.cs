@@ -94,9 +94,25 @@ static class Mathf
     public static float Atan(float value) => (float)Math.Atan(value);
     public static bool Approximately(float x, float y) => Abs(x - y) < .000001f;
 }
+static class Shader
+{
+    public static float GrassRange;
+    public static int Writes;
+    public static int PropertyToID(string name) => name == "_AarisGrassInvRangeSq" ? 1 :
+        throw new Exception("Unexpected foliage global");
+    public static float GetGlobalFloat(int id) => GrassRange;
+    public static void SetGlobalFloat(int id, float value) { GrassRange = value; Writes++; }
+}
 sealed class Terrain
 {
-    public float treeDistance, treeBillboardDistance, detailObjectDistance, basemapDistance, heightmapPixelError;
+    public float treeDistance, treeBillboardDistance, basemapDistance, heightmapPixelError;
+    private float details;
+    public int detailWrites;
+    public float detailObjectDistance
+    {
+        get => details;
+        set { details = value; detailWrites++; }
+    }
     private float treeLod = 1f;
     public int lodWrites;
     public float treeLODBiasMultiplier
@@ -184,7 +200,11 @@ static class MobileDiagnosticsTests
             QualitySettings.lodBias = 1f;
             Time.timeScale = 1f;
             if (temporary) temporaryWorldBudget = new AarisMobileWorldBudget(androidPipeline, terrains, true);
-            else worldBudget = new AarisMobileWorldBudget(androidPipeline, terrains);
+            else
+            {
+                worldBudget = new AarisMobileWorldBudget(androidPipeline, terrains);
+                worldBudget.SetGrassRange(AarisMobileWorldBudget.WideDetails);
+            }
             mobileFoliageTiles = terrains;
             originalTreeDistances = Array.ConvertAll(terrains, t => 600f);
             appliedTreeDistances = Array.ConvertAll(terrains, t => AarisMobileWorldBudget.WideTrees);
@@ -235,7 +255,7 @@ static class MobileDiagnosticsTests
             worldBudget.SetPressure(true);
             appliedBusyView = true;
             terrains[0].treeDistance = appliedTreeDistances[0] = AarisMobileWorldBudget.BusyTrees;
-            terrains[0].detailObjectDistance = appliedDetailDistances[0] = AarisMobileWorldBudget.BusyDetails;
+            terrains[0].detailObjectDistance = appliedDetailDistances[0] = AarisMobileWorldBudget.PressureDetails;
             terrains[0].treeBillboardDistance = appliedBillboardDistances[0] = 55f;
         }
         private static void TestGroundProxyRecovery()
@@ -293,17 +313,17 @@ static class MobileDiagnosticsTests
                 Require(f.worldPressure.Critical && Mathf.Approximately(f.androidPipeline.renderScale, expected),
                     "15 FPS critical scale mismatch at height " + height + " cpuBound=" + cpuBound);
                 Require(tile.treeDistance == 240f && tile.treeBillboardDistance == 40f &&
-                    tile.detailObjectDistance == 12f, "Critical detail trim changed cover or missed geometry");
+                    tile.detailObjectDistance == 40f, "Critical relief changed close cover or missed geometry");
                 // A new report clears the timing counts. Do not reallocate a
                 // target on that boundary, or restore on an interaction frame.
                 f.timingSamples = f.cpuLimitedSamples = f.gpuLimitedSamples = 0;
                 for (int i = 136; i <= 285; i++) f.Tick(i, false);
                 Require(Mathf.Approximately(f.androidPipeline.renderScale, expected) &&
-                    tile.treeBillboardDistance == 40f && tile.detailObjectDistance == 12f,
+                    tile.treeBillboardDistance == 40f && tile.detailObjectDistance == 40f,
                     "Deferred recovery escaped the native-work reservation");
                 f.Tick(286);
                 Require(f.androidPipeline.renderScale == .65f && tile.treeBillboardDistance == 55f &&
-                    tile.detailObjectDistance == 16f, "Skipped the intermediate recovery tier");
+                    tile.detailObjectDistance == 40f, "Skipped the intermediate recovery tier");
                 for (int i = 287; i <= 380; i++) f.Tick(i);
                 Require(f.androidPipeline.renderScale == 1f && f.androidPipeline.shadowDistance == 0f,
                     "Heavy passes returned with the target resize");
@@ -479,15 +499,17 @@ static class MobileDiagnosticsTests
                 Require(budget.TerrainRecoveryPending == (i < 3), "Lost pending terrain level");
                 budget.SetPressureWithRecovery(true, false, false);
                 for (int j = 0; j < 4; ++j)
-                    Require(j <= i ? tiles[j].treeLODBiasMultiplier == 1f && tiles[j].basemapDistance == 72f :
-                        tiles[j].treeLODBiasMultiplier == .75f && tiles[j].basemapDistance == 48f,
-                        "Tree mesh detail returned in a burst or on a denied frame");
+                    Require(tiles[j].basemapDistance == (j <= i ? 72f : 48f) &&
+                        Mathf.Approximately(tiles[j].treeLODBiasMultiplier * QualitySettings.lodBias, .68f),
+                        "Tile recovery changed the effective tree bias or grew a second tile");
             }
             Require(!budget.TryFinishTemporaryProfile() && tiles[0].treeDistance == 850f &&
                 tiles[1].treeDistance == 280f, "Landing released all tiles together");
             budget.SetPressureWithRecovery(true, false, true);
             foreach (var tile in tiles)
-                Require(tile.treeDistance == 280f && tile.treeLODBiasMultiplier == .75f, "Interrupted landing relief");
+                Require(tile.treeDistance == 280f &&
+                    Mathf.Approximately(tile.treeLODBiasMultiplier * QualitySettings.lodBias, .68f),
+                    "Interrupted landing changed tree detail");
             tiles[2].detailObjectDistance = 7f;
             for (int i = 0; i < 4; ++i)
             {
@@ -497,7 +519,8 @@ static class MobileDiagnosticsTests
                     Require(tiles[j].treeDistance == (j <= i ? 850f : 280f) &&
                         tiles[j].basemapDistance == (j <= i ? 500f : 48f) &&
                         tiles[j].heightmapPixelError == (j <= i ? 3f : 16f) &&
-                        tiles[j].treeLODBiasMultiplier == (j <= i ? 1f : .75f), "Preview grew more than one tile");
+                        Mathf.Approximately(tiles[j].treeLODBiasMultiplier * QualitySettings.lodBias, .68f),
+                        "Preview grew more than one tile or split the tree LOD across a seam");
             }
             Time.frameCount++;
             Require(!budget.TryFinishTemporaryProfile() && pipeline.renderScale == 1f &&
@@ -505,16 +528,17 @@ static class MobileDiagnosticsTests
                 "Lost the target, shadow spacing or an external detail owner");
             Time.frameCount++;
             Require(budget.TryFinishTemporaryProfile() && pipeline.renderScale == 1f &&
-                pipeline.shadowDistance == 70f && tiles[2].detailObjectDistance == 7f,
+                pipeline.shadowDistance == 70f && tiles[2].detailObjectDistance == 7f &&
+                Array.TrueForAll(tiles, tile => tile.treeLODBiasMultiplier == 1f),
                 "Lost the target or an external detail owner");
             var ground = new AarisMobileWorldBudget(pipeline, tiles);
             ground.SetGroundRangeTier(2);
             ground.SetGroundRangeTier(1, true);
-            Require(tiles[0].treeDistance == 360f && tiles[0].detailObjectDistance == 16f &&
-                tiles[1].treeDistance == 240f && tiles[1].detailObjectDistance == 12f,
+            Require(tiles[0].treeDistance == 360f && tiles[0].detailObjectDistance == 40f &&
+                tiles[1].treeDistance == 240f && tiles[1].detailObjectDistance == 40f,
                 "Temporary range burst");
             ground.SetGroundRangeTier(2, true);
-            Require(tiles[0].treeDistance == 240f && tiles[0].detailObjectDistance == 12f,
+            Require(tiles[0].treeDistance == 240f && tiles[0].detailObjectDistance == 40f,
                 "Range did not contract on renewed pressure");
             ground.SetGroundRangeTier(0);
             for (int i = 0; i < tiles.Length; ++i)
@@ -644,7 +668,7 @@ static class MobileDiagnosticsTests
             camera.fieldOfView = 60f;
             f.Tick(++frame, false, .1f);
             foreach (var tile in f.terrains)
-                Require(tile.treeDistance == 240f && tile.detailObjectDistance == 12f &&
+                Require(tile.treeDistance == 240f && tile.detailObjectDistance == 40f &&
                     tile.treeBillboardDistance == 40f, "Wide lens retained its post-flight scope range");
             f.temporaryWorldBudget.Restore();
             foreach (var tile in f.terrains)
@@ -682,30 +706,114 @@ static class MobileDiagnosticsTests
                 QualitySettings.lodBias == 1f, "Final pass restoration was stranded");
         }
 
+        private static void TestGrassContinuity()
+        {
+            var pipeline = new UniversalRenderPipelineAsset();
+            var tiles = new Terrain[4];
+            for (int i = 0; i < tiles.Length; i++)
+                tiles[i] = new Terrain { treeDistance = 850f, detailObjectDistance = 145f, treeBillboardDistance = 175f };
+            Shader.GrassRange = .125f;
+            Shader.Writes = 0;
+            var budget = new AarisMobileWorldBudget(pipeline, tiles, preview: true);
+            Require(Shader.GrassRange == 1f / (40f * 40f), "Missing fade before landing");
+            budget.EndFlightPreview();
+            for (int step = 0; step < 600; step++)
+            {
+                budget.SetGroundRangeTier(1 + step % 2);
+                foreach (var tile in tiles)
+                    Require(tile.detailObjectDistance == 40f && tile.detailWrites == 2,
+                        "Turn or overload moved the detail ring or rewrote the native tile");
+            }
+            Require(Shader.Writes == 1, "Static view rewrote the grass global");
+            for (int i = 0; i < tiles.Length; ++i)
+            {
+                budget.SetGroundRangeTier(0, true);
+                Require(Shader.Writes == 1 && Shader.GrassRange == 1f / (40f * 40f),
+                    "Grass reached an unprepared tile during paced recovery");
+            }
+            budget.SetGroundRangeTier(0, true);
+            Require(Shader.GrassRange == 1f / (64f * 64f) && Shader.Writes == 2,
+                "The wide fade hid the scoped view");
+            budget.Restore();
+            Require(Shader.GrassRange == .125f && Array.TrueForAll(tiles, t => t.detailObjectDistance == 145f),
+                "Global or native detail cap leaked after teardown");
+            Shader.GrassRange = 0f;
+            var active = new WorldFrameFixture();
+            active.scopedVegetationRangeAvailable = true;
+            active.scopedViewPlayer = new AarisThirdPersonPlayer {
+                AimCamera = new Camera { fieldOfView = 16f }, AimLookScale = .21f };
+            for (int frame = 1; frame <= 8; frame++) active.Tick(frame);
+            Require(active.terrains[0].detailObjectDistance == 68f && Shader.GrassRange == 1f / (64f * 64f),
+                "Scope and grass fade did not agree");
+            active.scopedViewPlayer.AimLookScale = 1f;
+            active.Tick(9, false);
+            Require(active.terrains[0].detailObjectDistance == 48f && Shader.GrassRange == 1f / (40f * 40f),
+                "Scope exit left a hard cutoff");
+            Shader.GrassRange = .75f;
+            active.worldBudget.SetGrassRange(68f);
+            active.worldBudget.Restore();
+            Require(Shader.GrassRange == .75f, "Overwrote a newer global");
+            Shader.GrassRange = 0f;
+        }
+
         private static void TestTreeDetail()
         {
             var pipeline = new UniversalRenderPipelineAsset();
+            QualitySettings.lodBias = 1f;
             var normal = new Terrain();
             var lean = new Terrain { treeLODBiasMultiplier = .6f };
             var external = new Terrain { treeLODBiasMultiplier = 1.1f };
             var budget = new AarisMobileWorldBudget(pipeline, new[] { normal, null, lean, external });
             budget.SetPressure(true);
-            Require(normal.lodWrites == 0, "Brief slowdown changed tree meshes");
+            Require(QualitySettings.lodBias == .5f && normal.lodWrites == 1 &&
+                Mathf.Approximately(normal.treeLODBiasMultiplier * QualitySettings.lodBias, .68f),
+                "Global scene relief also moved SpeedTree thresholds");
             for (int i = 0; i < 600; i++) budget.SetPressureWithRecovery(true, false, true);
             budget.LimitGroundVegetation();
-            Require(normal.treeLODBiasMultiplier == .75f && normal.lodWrites == 1,
-                "Critical tree budget missed or repeatedly rewrote the native setting");
-            Require(lean.treeLODBiasMultiplier == .6f && lean.lodWrites == 1, "Raised a lower tree budget");
+            Require(Mathf.Approximately(normal.treeLODBiasMultiplier * QualitySettings.lodBias, .68f) &&
+                normal.lodWrites == 1, "Critical pressure rewrote the tree setting");
+            Require(Mathf.Approximately(lean.treeLODBiasMultiplier * QualitySettings.lodBias, .6f * .68f) &&
+                lean.lodWrites == 2, "Raised a lower effective tree budget");
             external.treeLODBiasMultiplier = .58f;
             budget.SetPressureWithRecovery(true, false, false);
             Require(normal.lodWrites == 1, "Restored tree detail on a denied frame");
             budget.SetPressureWithRecovery(true, true, false);
-            Require(normal.treeLODBiasMultiplier == 1f && normal.lodWrites == 2, "Tree detail did not recover");
+            Require(normal.lodWrites == 1, "Leaving critical moved the tree thresholds");
+            for (int i = 0; i < 5 && QualitySettings.lodBias == .5f; i++)
+            {
+                Time.frameCount++;
+                budget.SetPressure(false);
+                Require(Mathf.Approximately(normal.treeLODBiasMultiplier * QualitySettings.lodBias, .68f),
+                    "A paced recovery shifted the effective tree bias");
+            }
+            Require(normal.treeLODBiasMultiplier == 1f && normal.lodWrites == 2 &&
+                QualitySettings.lodBias == .68f, "Tree and global LOD did not recover together");
             budget.SetPressureWithRecovery(true, false, true);
             budget.Restore();
             Require(normal.treeLODBiasMultiplier == 1f && normal.lodWrites == 4,
                 "Teardown did not restore tree settings under pressure");
             Require(external.treeLODBiasMultiplier == .58f, "Overwrote newer tree settings");
+            Require(lean.treeLODBiasMultiplier == .6f, "Lost the authored tree multiplier");
+
+            foreach (float saved in new[] { .42f, .50f, .61f, .68f, 1.25f })
+            {
+                QualitySettings.lodBias = saved;
+                var tile = new Terrain { treeLODBiasMultiplier = .8f };
+                var trial = new AarisMobileWorldBudget(pipeline, new[] { tile });
+                float before = QualitySettings.lodBias * tile.treeLODBiasMultiplier;
+                for (int step = 0; step < 32; ++step)
+                {
+                    trial.SetPressureWithRecovery(step % 2 == 0, step % 3 != 0, step % 4 == 0);
+                    Require(Mathf.Approximately(QualitySettings.lodBias * tile.treeLODBiasMultiplier, before),
+                        "A pressure change shifted an authored SpeedTree threshold");
+                }
+                if (saved <= .5f) Require(tile.lodWrites == 1, "Redundant tree writes on an already low budget");
+                QualitySettings.lodBias = .33f;
+                trial.Restore();
+                Require(tile.treeLODBiasMultiplier == .8f && QualitySettings.lodBias == .33f,
+                    "Lost ownership on teardown after an external LOD change");
+            }
+            QualitySettings.lodBias = 1f;
         }
 
         private static void TestDeferredTiers()
@@ -821,11 +929,11 @@ static class MobileDiagnosticsTests
                 while (frame < fps * 3) f.Tick(++frame, true, 1f / fps);
                 Require(tile.treeDistance == 850f, "Brief misses affected the larger phone");
                 while (frame < fps * 6) f.Tick(++frame, true, 1f / fps);
-                Require(tile.treeDistance == 360f && tile.detailObjectDistance == 16f &&
+                Require(tile.treeDistance == 360f && tile.detailObjectDistance == 40f &&
                     tile.treeBillboardDistance == 55f, "Severe wide camera retained scope distances");
                 while (frame < fps * 10) f.Tick(++frame, false, 1f / fps);
                 Require(f.worldPressure.Critical && tile.treeDistance == 240f &&
-                    tile.detailObjectDistance == 12f && tile.treeBillboardDistance == 40f,
+                    tile.detailObjectDistance == 40f && tile.treeBillboardDistance == 40f,
                     "Critical wide camera left the full forest active");
                 camera.fieldOfView = 35f;
                 f.Tick(++frame, false, 1f / fps);
@@ -1007,7 +1115,7 @@ static class MobileDiagnosticsTests
             flight.temporaryWorldBudget.LimitGroundVegetation();
             flight.temporaryWorldBudget.SetGroundRangeTier(2);
             Require(flight.terrains[0].treeDistance == 280f &&
-                flight.terrains[0].detailObjectDistance == 12f, "Preview expanded under pressure");
+                flight.terrains[0].detailObjectDistance == 40f, "Preview expanded under pressure");
             flight.temporaryWorldBudget.Restore();
             Require(flight.terrains[0].treeDistance == 600f && flight.terrains[0].detailObjectDistance == 100f,
                 "Ground limits overwrote the preview's saved values");
@@ -1017,6 +1125,7 @@ static class MobileDiagnosticsTests
         {
             TestTerrainProfile();
             TestTreeDetail();
+            TestGrassContinuity();
             TestLandingAndForestRecovery();
             TestIslandDescent();
             TestTemporaryTargetRelease();
@@ -1103,7 +1212,7 @@ static class MobileDiagnosticsTests
                 f.mobileFoliageTiles[i] = new Terrain {
                     treeDistance = f.appliedTreeDistances[i] = 240f,
                     treeBillboardDistance = f.appliedBillboardDistances[i] = 55f,
-                    detailObjectDistance = f.appliedDetailDistances[i] = 16f
+                    detailObjectDistance = f.appliedDetailDistances[i] = 40f
                 };
             }
             f.Tick(210);
@@ -1117,7 +1226,7 @@ static class MobileDiagnosticsTests
             for (int i = 0; i < 90; i++) f.worldPressure.Observe(.10f);
             f.Tick(213, false);
             foreach (Terrain tile in f.mobileFoliageTiles)
-                Require(tile.treeDistance == 240f && tile.detailObjectDistance == 12f,
+                Require(tile.treeDistance == 240f && tile.detailObjectDistance == 40f,
                     "Urgent foliage contraction waited behind recovery");
             f.worldPressure = default;
             for (int i = 0; i < 4; i++)
@@ -1126,7 +1235,7 @@ static class MobileDiagnosticsTests
                 for (int j = 0; j < 4; j++)
                 {
                     Terrain tile = f.mobileFoliageTiles[j];
-                    Require(j > i ? tile.treeDistance == 240f && tile.detailObjectDistance == 12f :
+                    Require(j > i ? tile.treeDistance == 240f && tile.detailObjectDistance == 40f :
                         tile.treeDistance == 360f && tile.treeBillboardDistance == 85f && tile.detailObjectDistance == 48f,
                         "Tile admission missed a range or grew multiple tiles in one frame");
                 }
@@ -1183,7 +1292,8 @@ static class MobileDiagnosticsTests
             f.ObserveWorldFrame(1f / 30f);
             AarisMobileStreamingFrameGate.ContinuationAvailable = false;
             f.LateUpdate();
-            Require(f.terrains[0].treeDistance == 240f && f.vegetationRecoveryPending,
+            Require(f.terrains[0].treeDistance == 240f && f.terrains[0].detailObjectDistance == 40f &&
+                f.vegetationRecoveryPending,
                 "A later essential reservation failed to revoke vegetation growth");
             for (int i = 0; i < 90; i++) f.worldPressure.Observe(.1f);
             f.ObserveWorldFrame(1f / 30f);
@@ -1217,18 +1327,22 @@ static class MobileDiagnosticsTests
             f.appliedHighView = true;
             f.worldBudget.SetPressure(true);
             f.terrains[0].treeDistance = f.appliedTreeDistances[0] = 280f;
+            // Seed the legacy short radius explicitly. The current high
+            // profile no longer creates a mixed expansion on its own.
             f.terrains[0].detailObjectDistance = f.appliedDetailDistances[0] = 12f;
             f.terrains[0].treeBillboardDistance = f.appliedBillboardDistances[0] = 55f;
             for (int i = 0; i < 90; i++) f.worldPressure.Observe(.05f);
             f.Tick(100, false);
-            Require(f.terrains[0].treeDistance == 240f && f.vegetationRecoveryPending,
+            Require(f.terrains[0].treeDistance == 240f && f.terrains[0].detailObjectDistance == 12f &&
+                f.vegetationRecoveryPending,
                 "Mixed relief/recovery did not retain the withheld expansion");
             f.worldPressure = default;
             f.startupDrop = new AarisOfflineDrop { HighAltitudeView = true };
             f.monitorFromFlight = true;
             f.Tick(101, false);
             f.Tick(102);
-            Require(f.terrains[0].treeDistance == 280f && !f.vegetationRecoveryPending,
+            Require(f.terrains[0].treeDistance == 280f && f.terrains[0].detailObjectDistance == 40f &&
+                !f.vegetationRecoveryPending,
                 "A reverting pressure flag erased a pending vegetation recovery");
 
             f = new WorldFrameFixture();

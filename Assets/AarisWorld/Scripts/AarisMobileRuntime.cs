@@ -776,6 +776,7 @@ namespace Aaris.MapReview
             ConfigureLowMemoryVegetation();
             worldBudget = new AarisMobileWorldBudget(androidPipeline, mobileFoliageTiles,
                 adreno610: adreno610Terrain);
+            worldBudget.SetGrassRange(AarisMobileWorldBudget.WideDetails);
         }
 
         private void UpdateGroundCadence(float dt)
@@ -1373,8 +1374,7 @@ namespace Aaris.MapReview
                 }
                 float details = ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired);
                 if (desired == 0 && (busy || highView))
-                    details = Mathf.Min(details, highView ? AarisMobileWorldBudget.HighDetails :
-                        critical ? AarisMobileWorldBudget.CriticalDetails : AarisMobileWorldBudget.BusyDetails);
+                    details = Mathf.Min(details, AarisMobileWorldBudget.PressureDetails);
                 if (!allowGrowth)
                 {
                     vegetationRecoveryPending |= details > appliedDetailDistances[i];
@@ -1388,6 +1388,10 @@ namespace Aaris.MapReview
                     appliedDetailDistances[i] = details;
                 }
             }
+            // Do not expose the seam between a newly grown and a waiting tile.
+            if (!vegetationRecoveryPending || desired == 0)
+                worldBudget.SetGrassRange(ScopedVegetationDistance(
+                    AarisMobileWorldBudget.WideDetails, float.PositiveInfinity, desired));
         }
 
         // Android rounds requested FPS down to a divisor of the display rate.

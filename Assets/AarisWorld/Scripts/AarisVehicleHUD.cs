@@ -9,7 +9,7 @@ namespace Aaris.MapReview
     public sealed class AarisVehicleArrowButton : MonoBehaviour,
         IPointerDownHandler, IPointerUpHandler, ICancelHandler
     {
-        private readonly HashSet<int> fingers = new HashSet<int>(4);
+        private readonly Dictionary<int, int> fingers = new Dictionary<int, int>(4);
         // Reused only while an arrow is held; no per-frame allocation.
         private readonly List<int> staleFingers = new List<int>(4);
         private AarisVehicleHUD owner;
@@ -27,9 +27,10 @@ namespace Aaris.MapReview
         {
             // Touch and the primary mouse button are valid drive inputs.
             // A secondary mouse click must never latch throttle/steering.
-            if (!isActiveAndEnabled || e == null || e.button != PointerEventData.InputButton.Left ||
-                !fingers.Add(e.pointerId)) return;
-            if (fingers.Count == 1) State(true);
+            if (!isActiveAndEnabled || e == null || e.button != PointerEventData.InputButton.Left) return;
+            bool first = fingers.Count == 0;
+            fingers[e.pointerId] = Time.frameCount;
+            if (first) State(true);
         }
         public void OnPointerUp(PointerEventData e)
         {
@@ -68,31 +69,14 @@ namespace Aaris.MapReview
             }
 
             staleFingers.Clear();
-            foreach (int pointerId in fingers)
+            foreach (var contact in fingers)
             {
-                if (!IsPointerPhysicallyHeld(pointerId))
-                    staleFingers.Add(pointerId);
+                if (!AarisHudButton.IsPointerPhysicallyHeld(contact.Key, contact.Value))
+                    staleFingers.Add(contact.Key);
             }
             for (int i = 0; i < staleFingers.Count; i++)
                 ReleasePointer(staleFingers[i]);
             staleFingers.Clear();
-        }
-
-        private static bool IsPointerPhysicallyHeld(int pointerId)
-        {
-            if (pointerId == PointerInputModule.kMouseLeftId)
-                return Input.GetMouseButton(0);
-
-            int count = Input.touchCount;
-            for (int i = 0; i < count; i++)
-            {
-                Touch touch = Input.GetTouch(i);
-                if (touch.fingerId == pointerId &&
-                    touch.phase != TouchPhase.Ended &&
-                    touch.phase != TouchPhase.Canceled)
-                    return true;
-            }
-            return false;
         }
 
         public void OnCancel(BaseEventData e) => Reset();
