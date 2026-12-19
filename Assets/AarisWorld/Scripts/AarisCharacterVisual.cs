@@ -111,6 +111,19 @@ namespace Aaris.MapReview
         private float readyPoseBlend;
         private bool graphReady;
         private bool presentationPaused;
+        internal bool IsLobbyPreview { get; private set; }
+        internal AarisVanguardCoat Wardrobe { get; private set; }
+
+        internal static AarisCharacterVisual CreateLobbyPreview(GameObject actor)
+        {
+            // Reuse the real fitting pipeline without a player, input, combat
+            // or terrain. The required capsule contributes only its dimensions.
+            var capsule = actor.AddComponent<CharacterController>();
+            capsule.enabled = false;
+            var preview = actor.AddComponent<AarisCharacterVisual>();
+            preview.IsLobbyPreview = true;
+            return preview;
+        }
         public bool HasWorkingHumanoid => graphReady && visual != null && animator != null;
         private float runBlend;
         private float airborneBlend;
@@ -286,6 +299,11 @@ namespace Aaris.MapReview
             // deserializes the large, unchanged full-quality character mesh.
             StartCoroutine(LoadCharacterAsynchronously());
 #else
+            if (IsLobbyPreview)
+            {
+                StartCoroutine(LoadCharacterAsynchronously());
+                return;
+            }
             if (!TryInstantiateCharacter(PrimaryModel) &&
                 !TryInstantiateCharacter(PreviousPrimaryModel) &&
                 !TryInstantiateCharacter(LegacyPrimaryModel) &&
@@ -299,7 +317,6 @@ namespace Aaris.MapReview
 #endif
         }
 
-#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
         private IEnumerator LoadCharacterAsynchronously()
         {
             // One request at a time: do not load all fallback rigs into RAM.
@@ -312,31 +329,41 @@ namespace Aaris.MapReview
                 if (!isActiveAndEnabled) yield break;
                 GameObject source = request.asset as GameObject;
                 if (source == null) continue;
-                // The model is already resident; spread subasset hydration
-                // over frames before creating its animation PlayableGraph.
-                yield return PrewarmAndroidAnimationGroups(candidate);
-                if (!isActiveAndEnabled) yield break;
-                // Reserve a frame for the essential player rig so optional
-                // buildings, car imports and Foley cannot *start* a native
-                // integration on its costly Instantiate/PlayableGraph/BakeMesh
-                // frame. Already-running imports remain untouched.
-                if (AarisMobileStreamingFrameGate.ReserveNextFrameForEssentialRig())
-                    yield return null;
-                if (!isActiveAndEnabled) yield break;
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
+                if (!IsLobbyPreview)
+                {
+                    // The model is already resident; spread subasset hydration
+                    // over frames before creating its animation PlayableGraph.
+                    yield return PrewarmAndroidAnimationGroups(candidate);
+                    if (!isActiveAndEnabled) yield break;
+                    // Reserve a frame for the essential player rig so optional
+                    // buildings, car imports and Foley cannot *start* a native
+                    // integration on its costly Instantiate/PlayableGraph/BakeMesh
+                    // frame. Already-running imports remain untouched.
+                    if (AarisMobileStreamingFrameGate.ReserveNextFrameForEssentialRig())
+                        yield return null;
+                    if (!isActiveAndEnabled) yield break;
+                }
+#endif
                 if (TryInstantiateCharacter(candidate, source))
                 {
                     FinishVisualSetup();
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
                     androidClipGroups.Clear();
                     androidNaturalClips = null;
+#endif
                     yield break;
                 }
             }
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
             androidClipGroups.Clear();
             androidNaturalClips = null;
-            Debug.LogWarning("Aaris: no usable imported humanoid. Keeping original player visible.");
+#endif
+            Debug.LogWarning("Aaris: no usable imported humanoid.");
             enabled = false;
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
         private IEnumerator PrewarmAndroidAnimationGroups(string candidate)
         {
             androidClipGroups.Clear();
@@ -406,7 +433,7 @@ namespace Aaris.MapReview
             rightThigh = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
             rightShin = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
             rightFootBone = animator.GetBoneTransform(HumanBodyBones.RightFoot);
-            if (tacticalSoldierLoaded || realisticSoldierLoaded)
+            if (!IsLobbyPreview && (tacticalSoldierLoaded || realisticSoldierLoaded))
                 AarisSubjectContacts.Register(transform, new Vector2(.85f, .75f),
                     .20f, 18f, controller, visual.transform,
                     leftFoot: leftFootBone, rightFoot: rightFootBone);
@@ -432,7 +459,7 @@ namespace Aaris.MapReview
                 rightIndexBone = animator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
                 rightLittleBone = animator.GetBoneTransform(HumanBodyBones.RightLittleProximal);
                 CacheFreeGaitFingerBones();
-                AarisVanguardCoat.Attach(animator, transform);
+                Wardrobe = AarisVanguardCoat.Attach(animator, transform);
                 heroFace = AarisHeroFace.Attach(animator, transform);
             }
             // Hide the saved player only after a candidate has a usable
@@ -1044,6 +1071,20 @@ namespace Aaris.MapReview
         private void SetupAnimations()
         {
             idleClip = FindClip("idle", "idle");
+            if (IsLobbyPreview)
+            {
+                if (idleClip == null) return;
+                graph = PlayableGraph.Create("AarisLobbyIdle");
+                graph.SetTimeUpdateMode(DirectorUpdateMode.UnscaledGameTime);
+                idlePlayable = AnimationClipPlayable.Create(graph, idleClip);
+                idlePlayable.SetApplyFootIK(true);
+                idlePlayable.SetSpeed(0d);
+                var idleOutput = AnimationPlayableOutput.Create(graph, "Lobby", animator);
+                idleOutput.SetSourcePlayable(idlePlayable);
+                graphReady = true;
+                graph.Play();
+                return;
+            }
 
             // Use the single local 100STYLE container only as a complete
             // locomotion set. Mixing one or two mocap clips with older KayKit
@@ -2622,6 +2663,21 @@ namespace Aaris.MapReview
         private void LateUpdate()
         {
             if (presentationPaused || visual == null || controller == null) return;
+            if (IsLobbyPreview)
+            {
+                if (!graphReady) return;
+                LoopPlayable(idlePlayable, idleClip, Time.unscaledTimeAsDouble / idleClip.length);
+                if (tacticalSoldierLoaded)
+                {
+                    PolishUnarmedPosture(0f, 1f, 0f, 0f);
+                    // Anchor the lower boot at the runway plane. An inactive
+                    // CharacterController never reports a grounded state.
+                    float sole = Mathf.Min(leftFootBone.position.y, rightFootBone.position.y)
+                        - TacticalUprightAnkleClearanceMetres;
+                    visual.transform.position += Vector3.up * (transform.position.y - sole);
+                }
+                return;
+            }
             // Missing optional components are retried at most once per second,
             // instead of issuing native GetComponent calls at 60/120 Hz.
             if ((actions == null || aerialDrop == null ||

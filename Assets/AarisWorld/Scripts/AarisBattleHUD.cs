@@ -69,10 +69,11 @@ namespace Aaris.MapReview
             hud.Build(existing, state);
         }
 
-        private static void CreateEventSystemIfMissing()
+        internal static void CreateEventSystemIfMissing(Transform owner = null)
         {
             if (FindFirstObjectByType<EventSystem>() != null) return;
             var es = new GameObject("Aaris UI Event System");
+            if (owner != null) es.transform.SetParent(owner, false);
             es.AddComponent<EventSystem>();
             // The saved project explicitly uses Unity's classic Input Manager.
             es.AddComponent<StandaloneInputModule>();

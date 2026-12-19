@@ -105,7 +105,9 @@ namespace Aaris.MapReview
             restartButton = action.GetComponent<Button>();
             restartButton.targetGraphic = image;
             restartButton.onClick.AddListener(Restart);
-            restartLabel = MakeText(action.transform, "PLAY AGAIN", 22);
+            bool hasLobby = gameObject.scene.path == AarisMatchLoading.WorldScenePath &&
+                SceneUtility.GetBuildIndexByScenePath(AarisMatchLoading.LaunchScenePath) >= 0;
+            restartLabel = MakeText(action.transform, hasLobby ? "BACK TO LOBBY" : "PLAY AGAIN", 22);
             Fill(restartLabel.rectTransform);
             var director = AarisOfflineBRDirector.ForPlayer(transform);
             int place = winner ? 1 : director != null ? director.CurrentPlacement : 0;
@@ -158,7 +160,8 @@ namespace Aaris.MapReview
                     return;
                 }
             }
-            catch (ArgumentException error)
+            catch (Exception error) when (error is ArgumentException || error is UnityException ||
+                error is InvalidOperationException)
             {
                 Debug.LogWarning("Aaris match restart failed: " + error.GetType().Name);
             }
