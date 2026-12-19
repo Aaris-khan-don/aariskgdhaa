@@ -78,6 +78,7 @@ internal sealed class RivalPacingTests
     static int threatChecks;
     readonly AarisOfflineRival player = new AarisOfflineRival();
     bool HasPotentialPlayerAttacker() => true;
+    /* RIG_ADMISSION */
     /* THREAT_STATE */
     void RefreshPlayerAttackers() { /* THREAT_SCAN */ }
     /* SEARCH */
@@ -818,6 +819,15 @@ internal sealed class RivalPacingTests
 
     internal static void Run()
     {
+        var wave = new RivalPacingTests(false);
+        for (int frame = 0; frame < 7; frame++)
+        {
+            Check(wave.TryBeginDetailedRig(frame), "lost the next frame's rig slot");
+            for (int remaining = 6 - frame; remaining > 0; remaining--)
+                Check(!wave.TryBeginDetailedRig(frame), "stacked rival rigs during a camera turn");
+        }
+        Check(new RivalPacingTests(false).TryBeginDetailedRig(6), "rig admission leaked across matches");
+        Console.WriteLine("RIVAL_RIG_WAVE_PASS rivals=7 frames=7");
         new SightSweep().Test();
         new RivalPacingTests(false).TestThreatSelection();
         TestContactDecisions();

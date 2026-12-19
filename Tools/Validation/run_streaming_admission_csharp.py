@@ -28,6 +28,8 @@ def rival_pacing_fixture(director):
         return source[start:source.index(after, start)]
 
     parts = {
+        '/* RIG_ADMISSION */': section(director, 'private int lastDetailedRigFrame =',
+                                       'private Quaternion lastRivalWakeRotation;'),
         '/* THREAT_STATE */': section(director, 'private AarisOfflineRival attackerOne,',
                                       'private readonly bool[] populatedSlots'),
         '/* THREAT_SCAN */': braced(director, 'private void RefreshPlayerAttackers()'),

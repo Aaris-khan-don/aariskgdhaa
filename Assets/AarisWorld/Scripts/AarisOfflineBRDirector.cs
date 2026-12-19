@@ -485,6 +485,17 @@ namespace Aaris.MapReview
         private Camera rivalCameraThisFrame, lastRivalWakeCamera;
         private readonly Plane[] rivalFrustum = new Plane[6];
         private int rivalCameraFrame = -1, rivalFrustumFrame = -1;
+        // A sweep can reveal several nearby rivals together. Even when the
+        // shared Android budget is idle, spread detailed rig creation across
+        // frames. This belongs to the match, not the lifetime of the process.
+        private int lastDetailedRigFrame = -1;
+        internal bool TryBeginDetailedRig(int frame)
+        {
+            if (lastDetailedRigFrame == frame) return false;
+            lastDetailedRigFrame = frame;
+            return true;
+        }
+
         private Quaternion lastRivalWakeRotation;
         private Matrix4x4 lastRivalWakeProjection;
         private float lastRivalWakeTime;
@@ -5241,6 +5252,13 @@ namespace Aaris.MapReview
                         // retry for a full 550 ms after one busy frame.
                         else nextVisualCheck = now + 0.12f;
 #endif
+                        // Gate only the detailed model. Keep the proxy, hit
+                        // receiver and simulation paths below active on this frame.
+                        if (permitted && !owner.TryBeginDetailedRig(Time.frameCount))
+                        {
+                            permitted = false;
+                            nextVisualCheck = now;
+                        }
                         if (permitted)
                         {
                             long startedAt = AarisMobileStreamingFrameGate.Timestamp();
