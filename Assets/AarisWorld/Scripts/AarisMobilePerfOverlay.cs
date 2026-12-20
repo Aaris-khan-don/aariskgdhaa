@@ -704,22 +704,37 @@ namespace Aaris.MapReview
                 return;
             }
             if (gestureConsumed) return;
-            if (gesture == 0 || AarisBattleHUD.HasHeldButton)
+            if (gesture == 0 || gesture < gestureFingers || AarisBattleHUD.HasHeldButton)
             {
                 gestureConsumed = true;
                 return;
             }
+            // A stationary thumb can still be steering or holding a wall preview.
+            // A resting floating stick on blank ground has no movement intent.
+            var player = AarisBattleHUD.InputPlayer;
+            int steering = -1;
+            if (player != null)
+            {
+                if (player.isActiveAndEnabled)
+                {
+                    if (player.MoveStickInput.sqrMagnitude > 0f) steering = player.MoveFingerId;
+                }
+                else if (player.Flight != null) steering = player.Flight.MoveFingerId;
+            }
             bool starting = gesture != gestureFingers;
+            bool addedContact = false;
             float tolerance = Screen.height * .02f;
             for (int i = 0; i < gesture; i++)
             {
-                Touch touch = Input.GetTouch(i);
-                if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
+                Touch touch = AarisHudButton.FrameTouch(i);
+                if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled ||
+                    touch.fingerId == steering || AarisVehicleHUD.OwnsDrivePointer(touch.fingerId) ||
+                    AarisOfflineTacticalHUD.TryGetWallDragOrigin(touch.fingerId, out _))
                 {
                     gestureConsumed = true;
                     return;
                 }
-                if (starting)
+                if (gestureFingers == 0)
                 {
                     gestureStartTouches[i] = touch;
                     continue;
@@ -727,8 +742,16 @@ namespace Aaris.MapReview
                 // The touch array can reorder. Measure displacement from
                 // the original hold so even a slow swipe cancels it.
                 int slot = 0;
-                while (slot < gesture && gestureStartTouches[slot].fingerId != touch.fingerId) slot++;
-                if (slot == gesture || touch.phase == TouchPhase.Began ||
+                while (slot < gestureFingers && gestureStartTouches[slot].fingerId != touch.fingerId) slot++;
+                // Adding a fourth finger restarts the timer, never the other
+                // three origins. A second unknown ID means a replacement.
+                if (slot == gestureFingers && starting && !addedContact)
+                {
+                    gestureStartTouches[slot] = touch;
+                    addedContact = true;
+                    continue;
+                }
+                if (slot == gestureFingers || touch.phase == TouchPhase.Began ||
                     (touch.position - gestureStartTouches[slot].position).sqrMagnitude > tolerance * tolerance)
                 {
                     gestureConsumed = true;
