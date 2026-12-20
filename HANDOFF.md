@@ -1,3 +1,13 @@
+## 2026-12-21 — Camera obstruction checks while driving and descending
+
+[PR #410](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/410) merged as 87447862b816039938a5bbb1a0e9992cdf296a85 from d19ce50c1f0503385f39ad2c0bcf4ff8e972b257 on 7c548574a492247f847451bc1672ad1d84aeb7b0. Clean selected checkout fast-forwarded and all five files matched byte for byte. HEAD, origin/main and canonical main aligned at the tested tree 597f3baba333c88934cf829f0b96db2c004db116. Two branch, four PR and eight main workflows passed.
+
+Query the existing 128-slot vehicle camera buffer directly, retaining complete fallback on saturation. Both vehicle and airborne cameras reject hits that cannot reduce clearance before collider resolution and stop after an external contact fully compresses the arm. Keep player, aircraft and vehicle exclusions and both wall gaps. Updated source contracts including the full-buffer boundary.
+
+Two temporary C# replays used production sweep logic with 0–350 controlled contacts. For 30,000 cases each, recorded position and spring state matched byte for byte. Vehicle nonalloc sweeps went from 51,000 to 30,000, with 10,500 full queries unchanged. Descent collider reads went from 6,862,397 to 601,335. Separate hip-fire travel checks passed in 384 cases with four screen heights, simulated 15–120 Hz and controlled look and fire ownership. No sensitivity change.
+
+Passed 208 Python tests, Android release and development and Editor reference compilation (three existing Editor warnings), driving, HUD, runtime, physics buffers, streaming, diagnostics, tree clearance, foliage and hotpath checks. Merged checkout passed 87 focused tests plus vehicle hardening and physics probes. Synthetic work counts only. Native camera behavior and device frame times during canopy turns, travel, landing and combat still need on-device traces. No APK or release.
+
 ## 2026-12-21 — Bound airborne height and landing queries
 
 [PR #409](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/409) merged as 7c548574a492247f847451bc1672ad1d84aeb7b0 from d64d61fea2e8facb0b914a2f8b4706814cfe77e7 on 5f2b1e77dad1c22a4a90af2b9429987e5d244fd7. Recompiled and retested with #408 before publication. Clean selected checkout fast-forwarded and all three files matched byte for byte. HEAD, origin/main and canonical main matched the tested tree 67bb9c1e288d9c01b0cffe998aade394c709d36e. Two branch, five PR and seven main workflows passed.
