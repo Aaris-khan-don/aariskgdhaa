@@ -111,6 +111,11 @@ def fixture_source():
     fixture = fixture.replace('/* AIRDROP_UPDATE */', braced(drop, 'private void Update()'))
     director = (SRC / 'AarisOfflineBRDirector.cs').read_text()
     vehicles = (SRC / 'AarisVehicleWorld.cs').read_text()
+    expiry = vehicles.split('parkedCache[0].expiresAt <= now', 1)[1]
+    expiry = expiry[expiry.index('if (now >= parkedCacheAllowedAt)'):expiry.index('using var expiryTimer')]
+    index_slice = braced((SRC / 'AarisAdditiveChunkStreamer.cs').read_text(),
+                         'private void BuildSpatialIndexSlice()')
+    index_guard = index_slice.split('#if UNITY_ANDROID && !UNITY_EDITOR', 1)[1].split('#endif', 1)[0]
     poll = vehicles.split('private void Update()', 1)[1].split('PumpAuthoredBodyLoads();', 1)[1]
     queries = (SRC / 'AarisOfflineRival.HeadQueries.cs').read_text()
     query_body = braced(queries, 'private bool PrepareRivalQuery(int slot)')
@@ -127,10 +132,13 @@ def fixture_source():
         '/* WORLD_PRESSURE */': braced((SRC / 'AarisMobileWorldBudget.cs').read_text(),
                                       'internal struct Pressure'),
         '/* VEHICLE_STAGE */': braced(vehicles, 'private struct StagedBody'),
+        '/* VEHICLE_BUILD_WINDOW */': braced(vehicles, 'private struct VehicleBuildWindow'),
         '/* VEHICLE_PUBLISH */': braced(vehicles, 'private void PublishConvertedBody('),
         '/* VEHICLE_COMPLETE */': braced(vehicles, 'private void CompleteBodyMaterialPrewarm('),
         '/* VEHICLE_POLL */': braced(vehicles, 'private bool ShouldPollVehicles('),
         '/* VEHICLE_STAGE_FIT */': braced(vehicles, 'private bool CanStageFit('),
+        '/* VEHICLE_EXPIRY */': expiry.replace('parkedCache[0].expiresAt', 'expiresAt'),
+        '/* INDEX_GUARD */': index_guard,
         '/* RESIDENT_CLOCK */': braced(poll, 'if (paceVehicleTransitions)'),
         '/* RESIDENT_CHECK */': braced(vehicles, 'private bool CanUseResidentModel('),
         '/* PREPARE_QUERY */': query_body,

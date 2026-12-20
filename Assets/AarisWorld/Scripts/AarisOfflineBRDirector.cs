@@ -202,6 +202,9 @@ namespace Aaris.MapReview
         private readonly int[] dormantRivalHeap = new int[RivalCount];
         private readonly int[] dormantRivalHeapPositions = new int[RivalCount];
         private readonly float[] dormantRivalWakeTimes = new float[RivalCount];
+        // Only simultaneous close arrivals use this tie-breaker. Keep the
+        // distances fixed until the next relocation so the heap stays ordered.
+        private readonly float[] arrivalDistanceSq = new float[RivalCount];
         private int dormantRivalHeapCount;
         private int dormantRivalCount;
         // Keep the scheduler asleep between the earliest actual combat,
@@ -214,6 +217,9 @@ namespace Aaris.MapReview
         {
             float left = dormantRivalWakeTimes[leftSlot];
             float right = dormantRivalWakeTimes[rightSlot];
+            if (left == float.NegativeInfinity && right == left &&
+                arrivalDistanceSq[leftSlot] != arrivalDistanceSq[rightSlot])
+                return arrivalDistanceSq[leftSlot] < arrivalDistanceSq[rightSlot];
             return left < right || (left == right && leftSlot < rightSlot);
         }
 
@@ -324,6 +330,10 @@ namespace Aaris.MapReview
             for (int i = 0; i < RivalCount; i++)
             {
                 if (!dormantRivalSlots[i] || !rivalSpatialRegistered[i]) continue;
+                // On a second warp, keep the old probe due but release its
+                // priority before changing its distance or leaving the area.
+                if (dormantRivalWakeTimes[i] == float.NegativeInfinity)
+                    ScheduleDormantRival(i, 0f);
                 float square = (rivalSpatialPositions[i] - position).sqrMagnitude;
                 if (square >= 530f * 530f) continue;
                 AarisOfflineRival bot = rivals[i];
@@ -332,7 +342,10 @@ namespace Aaris.MapReview
                 // After a warp, resolve new close contacts ahead of any
                 // overdue distant work. The actual tick still uses now.
                 if (AarisOfflineRival.RequiresFrameMotion(square))
+                {
+                    arrivalDistanceSq[i] = square;
                     ScheduleDormantRival(i, float.NegativeInfinity);
+                }
                 else if (NeedsEarlierWake(i, now)) ScheduleDormantRival(i, now);
             }
         }
@@ -379,7 +392,10 @@ namespace Aaris.MapReview
             // A fast phone can become overloaded mid-match. Share the same
             // frame-stable signal as streaming while keeping roster size and
             // the deadlines for active fighters independent of presentation.
-            bool budgeted = AarisMobileStreamingFrameGate.PaceOptionalWork;
+            // The first encounter can precede the pressure detector. A new
+            // group of close contacts gets a time slice on every device.
+            bool budgeted = AarisMobileStreamingFrameGate.PaceOptionalWork ||
+                nextDormantSweepAt == float.NegativeInfinity;
             int turnLimit = RivalCount;
             float catchupMs = 5f, normalMs = 1f;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -417,7 +433,10 @@ namespace Aaris.MapReview
                 if (budgeted)
                 {
                     if (processed >= 32) break;
-                    if (processed >= 8 || (processed != 0 && wakeAt != float.NegativeInfinity))
+                    // A promoted contact still goes first and gets the
+                    // catch-up allowance. Charge its actual cost before
+                    // waking the next controller, including during a warp.
+                    if (processed != 0)
                     {
                         bool canCatchUp = processed < 8 && now - wakeAt >= .12f;
                         float spent = AarisMobileStreamingFrameGate.ElapsedMs(start);
