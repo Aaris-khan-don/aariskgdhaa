@@ -649,7 +649,9 @@ internal static class StreamingAdmissionTests
 
     private static void VehicleArrivalDuringJitter()
     {
-        foreach (int hz in new[] { 60, 90, 120, 144, 165 })
+        // Some fractional driver clocks round the raw tick and the paced
+        // budget in opposite directions on the way to float seconds.
+        foreach (double hz in new[] { 60d, 90d, 120d, 144d, 165d, 89.9753d, 119.9753d })
         {
             Configure(8192, "Adreno 740", 60, hz);
             var world = new VehicleWait();
@@ -657,11 +659,13 @@ internal static class StreamingAdmissionTests
             car.type.useEmbeddedAuthoredWheels = true;
             var pressure = new WorldPressure();
             var work = AarisMobileStreamingFrameGate.Work.RoadVehicle;
-            int admitted = 0, turns = 0;
+            int admitted = 0, turns = 0, ticks = (int)Math.Ceiling(hz / 60d);
             float clock = 0f;
             for (int f = 1; clock < 18f; f++)
             {
-                float dt = ((hz + 59) / 60 + (clock < 6f && f % 4 == 0 ? 1 : 0)) / (float)hz;
+                float dt = (float)((ticks + (clock < 6f && f % 4 == 0 ? 1 : 0)) / hz);
+                // Move 0.1 ms across a sample boundary without changing throughput.
+                dt += f % 2 == 0 ? -.0001f : .0001f;
                 Frame(f, dt);
                 clock += dt;
                 Time.unscaledTime = clock;

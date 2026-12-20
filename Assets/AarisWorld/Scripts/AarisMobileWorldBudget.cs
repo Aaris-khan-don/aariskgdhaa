@@ -240,8 +240,10 @@ namespace Aaris.MapReview
                 // faster panels. Count the same tick as the streaming gate
                 // only for fast targets spanning multiple display refreshes.
                 bool late = dt >= AarisMobileStreamingFrameGate.LateInterval(pacedBudget, displayPeriod);
-                if (dt > pacedBudget * 1.5f || (late && pacedBudget < budget &&
-                    displayPeriod > 0f && displayPeriod <= pacedBudget * .5f)) longPresents++;
+                // Use the midpoint between integer divisors. The two clock
+                // readings can round in opposite directions near 2:1.
+                bool multiTick = displayPeriod > 0f && pacedBudget > displayPeriod * 1.5f;
+                if (dt > pacedBudget * 1.5f || (late && multiTick && pacedBudget < budget)) longPresents++;
                 if (late && dt < LongHitchSeconds) missedPresent = true;
                 if (dt > budget * 1.35f) slowFrames++;
                 // Count a long load as one ordinary frame for the clustered
