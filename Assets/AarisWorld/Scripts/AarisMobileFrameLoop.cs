@@ -67,9 +67,10 @@ namespace Aaris.MapReview
                 move = player.Flight.MoveFingerId;
                 look = player.Flight.LookFingerId;
             }
+            float lookMotion = 0f, fireMotion = 0f, wallMotion = 0f, fallbackMotion = 0f;
             for (int i = 0; i < count; i++)
             {
-                Touch touch = Input.GetTouch(i);
+                Touch touch = AarisHudButton.FrameTouch(i);
                 // Reserve the input frame before optional scene/model work
                 // on both thumbs. Holding or dragging the stick must leave
                 // subsequent frames available for nearby tile preparation.
@@ -92,6 +93,11 @@ namespace Aaris.MapReview
                     {
                         fire = AarisBattleHUD.TryGetFireDragOrigin(touch.fingerId, out origin, out bool captured);
                         if (captured && !fire) continue;
+                        if (!captured && AarisOfflineTacticalHUD.TryGetWallDragOrigin(touch.fingerId, out origin))
+                        {
+                            wallMotion = (touch.position - origin).sqrMagnitude;
+                            continue;
+                        }
                     }
                     else if (touch.position.x >= lookSide && AarisVehicleHUD.OwnsDrivePointer(touch.fingerId))
                         continue;
@@ -99,17 +105,26 @@ namespace Aaris.MapReview
                 if (touch.fingerId == look || touch.position.x >= lookSide || fire)
                 {
                     if (touch.fingerId == look)
+                    {
                         origin = onFoot ? player.LastLookPosition : player.Flight.LastLookPosition;
-                    float motion = touch.fingerId == look || fire
-                        ? (touch.position - origin).sqrMagnitude : touch.deltaPosition.sqrMagnitude;
-                    if (motion >= threshold)
-                        AarisMobileStreamingFrameGate.ProtectInteraction(
-                            AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
-                    else if (motion >= 4f)
-                        AarisMobileStreamingFrameGate.MarkActivity(
-                            AarisMobileStreamingFrameGate.FrameActivity.Turn);
+                        lookMotion = (touch.position - origin).sqrMagnitude;
+                    }
+                    else if (fire)
+                        fireMotion = Mathf.Max(fireMotion, (touch.position - origin).sqrMagnitude);
+                    else
+                        fallbackMotion = Mathf.Max(fallbackMotion, touch.deltaPosition.sqrMagnitude);
                 }
             }
+            // Match the motor's free look, Fire and cover priority after seeing
+            // every finger. A resting trigger leaves the wall free to aim.
+            float motion = lookMotion > 0f ? lookMotion : fireMotion >= .0001f ? fireMotion : wallMotion;
+            motion = Mathf.Max(motion, fallbackMotion);
+            if (motion >= threshold)
+                AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
+            else if (motion >= 4f)
+                AarisMobileStreamingFrameGate.MarkActivity(
+                    AarisMobileStreamingFrameGate.FrameActivity.Turn);
         }
     }
 }

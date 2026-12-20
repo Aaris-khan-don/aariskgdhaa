@@ -79,6 +79,9 @@ def fixture_source():
                            for signature in methods)
     assert fixture.count('/* GPU_POLICY */') == 1
     frame_loop = (SRC / 'AarisMobileFrameLoop.cs').read_text()
+    hud = (SRC / 'AarisHudButton.cs').read_text()
+    samples = hud.index('private static readonly Touch[] frameTouches')
+    fixture = fixture.replace('/* FRAME_TOUCH */', hud[samples:hud.index('internal static bool ContinuesPress(', samples)])
     assert fixture.count('/* READ_GESTURE */') == 1
     fixture = fixture.replace('/* READ_GESTURE */', braced(frame_loop, 'private static void ReadGesture()'))
     loot = (SRC / 'AarisWeaponLootWorld.cs').read_text()
