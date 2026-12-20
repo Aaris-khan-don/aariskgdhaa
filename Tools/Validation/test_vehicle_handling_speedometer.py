@@ -55,7 +55,7 @@ class RealVehicleTelemetry(unittest.TestCase):
         self.assertIn("if (percent != lastRenderedConditionPercent)", render)
         self.assertLess(render.index("if (percent != lastRenderedConditionPercent)"),
                         render.index("conditionCaption.text = ConditionNumbers[Mathf.Clamp(percent, 0, 100)];"))
-        self.assertIn("else lastRenderedConditionPercent = -1;", render)
+        self.assertIn("if (!conditionCaption.enabled) conditionCaption.enabled = true;", render)
         # After entering, a stable parked car should update each label once.
         last_speed = -1
         last_dir = None
@@ -64,7 +64,7 @@ class RealVehicleTelemetry(unittest.TestCase):
         for speed, direction, condition in (
             [(0, "N", 100)] * 240 +
             [(12, "F", 98)] * 240 +
-            [(12, "F", None)] * 240 +
+            [(12, "F", 72)] * 240 +
             [(12, "F", 98)] * 240
         ):
             if (speed, direction) != (last_speed, last_dir):
@@ -76,7 +76,7 @@ class RealVehicleTelemetry(unittest.TestCase):
                 condition_updates += 1
                 last_condition = condition
         self.assertEqual(speed_updates, 2)
-        self.assertEqual(condition_updates, 3)
+        self.assertEqual(condition_updates, 4)
         toggle = HUD.split("if (speedPanel != null && speedPanel.activeSelf != driving)", 1)[1].split(
             "if (driving) UpdateSpeedIndicator();", 1)[0]
         for s in ("lastRenderedKmh = -1;", "lastRenderedDirection = null;",

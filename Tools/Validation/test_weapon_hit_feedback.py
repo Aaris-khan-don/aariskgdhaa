@@ -16,7 +16,12 @@ class WeaponFeedbackContract(unittest.TestCase):
         self.assertIn("!health.IsDead", fn)
         self.assertIn("float actualLoss = victim.ApplyHitDamageAndGetLoss(", fn)
         self.assertIn("damageable.ApplyDamage(damage, attacker);", fn)
-        self.assertIn("canRegister = tracked.CurrentHealth < before;", fn)
+        self.assertIn("float loss = before - tracked.CurrentHealth;", fn)
+        self.assertIn("canRegister = loss > 0f;", fn)
+        self.assertLess(fn.index("damageable.ApplyDamage(damage, attacker);"),
+                        fn.index("float loss = before - tracked.CurrentHealth;"))
+        self.assertIn("canRegister && attacker != null && damageable is AarisVehicleMotor", fn)
+        self.assertIn("NotifyOutgoingDamage(attacker, loss, false,", fn)
         self.assertLess(fn.index("victim.ApplyHitDamageAndGetLoss("),
                         fn.index("AarisWeaponHUD.NotifyHit(attacker, headshot);"))
         self.assertIn("!node.IsChildOf(attacker.transform)", fn)

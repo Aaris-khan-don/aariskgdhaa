@@ -42,6 +42,7 @@ namespace Aaris.MapReview
         private float nextVehicleSearch;
         private float touchMove, touchSteer;
         private AarisVehicleMotor nearbyCar;
+        private float nextWreckExitAttempt;
         private AarisVehicleHUD vehicleHud;
         private Vector3 cameraVelocity;
         // Car-to-car camera framing is measured ONCE at successful entry.
@@ -57,10 +58,11 @@ namespace Aaris.MapReview
         // Hide DRIVE for overturned, still-moving or unsupported vehicles.
         // The final authority remains AarisVehicleMotor.TryTakeDriver.
         public bool CanEnter => nearbyCar != null &&
-            nearbyCar.isActiveAndEnabled && !nearbyCar.IsOccupied && nearbyCar.IsSafeToExit &&
+            nearbyCar.isActiveAndEnabled && !nearbyCar.IsOccupied && !nearbyCar.IsWrecked && nearbyCar.IsSafeToExit &&
             (nearbyCar.transform.position - transform.position).sqrMagnitude <= 16f &&
             !IsDriving && footMotor != null && footMotor.isActiveAndEnabled;
         public AarisVehicleMotor DrivenCar => car;
+        internal AarisVehicleMotor NearbyCar => nearbyCar;
 
         public void Configure(AarisVehicleWorld vehicleWorld, AarisThirdPersonPlayer player)
         {
@@ -100,6 +102,18 @@ namespace Aaris.MapReview
                 if (!car.isActiveAndEnabled)
                 {
                     CancelDrivingInput();
+                    return;
+                }
+                if (car.IsWrecked)
+                {
+                    CancelDrivingInput();
+                    // Brake first; only restore walking at an actually safe
+                    // exit. Retry at a bounded cadence if blocked by cover.
+                    if (Time.unscaledTime >= nextWreckExitAttempt)
+                    {
+                        nextWreckExitAttempt = Time.unscaledTime + .25f;
+                        TryExit();
+                    }
                     return;
                 }
                 // Four arrow keys / WASD match the four touchscreen arrows.
@@ -289,7 +303,7 @@ namespace Aaris.MapReview
                 FindObjectsByType<AarisVehicleMotor>(FindObjectsSortMode.None))
             {
                 if (candidate == null || !candidate.isActiveAndEnabled ||
-                    candidate.IsOccupied) continue;
+                    candidate.IsOccupied || candidate.IsWrecked) continue;
                 float d2 = (candidate.transform.position - origin).sqrMagnitude;
                 if (d2 >= nearestSquared || !candidate.IsSafeToExit) continue;
                 Vector3 target = candidate.transform.position + Vector3.up * 1.1f;

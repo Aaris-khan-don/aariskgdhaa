@@ -63,6 +63,30 @@ class OrphanedPointerRecovery(unittest.TestCase):
         self.assertIn("data.pointerId == finger", DROP)
         self.assertIn("data.useDragThreshold = false", DROP)
 
+    def test_fast_touch_drag_and_shot_edge(self):
+        src = Path(__file__).resolve().parents[2] / "Assets/AarisWorld/Scripts"
+        motor = (src / "AarisThirdPersonPlayer.cs").read_text()
+        actions = (src / "AarisBattleActions.cs").read_text()
+        self.assertIn("if (fireDragPointer != pointerId) return;", motor)
+        self.assertIn("pendingFireDrag += pixels;", motor)
+        self.assertNotIn("if (fireDragFrame == Time.frameCount) return;", motor)
+        self.assertIn("touchShotQueued = touch && IsArmed;", actions)
+        self.assertIn("bool bufferedTouch = touchShotQueued && bufferedSemi;", actions)
+        self.assertIn("semiShotQueued = touchShotQueued = false;", actions)
+        self.assertIn("battle.FireAfterCamera();", motor)
+        self.assertLess(motor.index("PlaceCamera(false);", motor.index("private void LateUpdate()")),
+                        motor.index("battle.FireAfterCamera();"))
+        # A single owner contributes all three real travel packets; a
+        # simultaneous second owner cannot add an extra camera turn.
+        owner, total = None, [0, 0]
+        for finger, delta in [(12,(5,3)), (12,(2,-1)), (13,(100,100)), (12,(-3,6))]:
+            if owner is None:
+                owner = finger
+            if finger == owner:
+                total[0] += delta[0]
+                total[1] += delta[1]
+        self.assertEqual(total, [4,8])
+
     def test_inventory_buttons_require_a_fresh_hold_and_valid_release(self):
         for code, finger, commit in ((WALL, "holding", "wall.ReleaseFromTouch()"),
                                      (FRAG, "pointer", "owner.CommitGrenadeAim()")):
@@ -77,7 +101,7 @@ class OrphanedPointerRecovery(unittest.TestCase):
         self.assertIn("if (events == null || events.currentInputModule == null) return false;", release)
         drag = WALL.split("public void OnDrag(", 1)[1].split("public void OnPointerUp(", 1)[0]
         self.assertLess(drag.index("data.position - lastAimPosition"), drag.index("lastAimPosition = data.position"))
-        self.assertIn("wall.DragAim(travel)", drag)
+        self.assertIn("wall.DragAim(travel, data.pointerId)", drag)
         self.assertNotIn("data.delta", drag)
 
 

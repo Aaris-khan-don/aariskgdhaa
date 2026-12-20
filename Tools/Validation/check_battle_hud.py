@@ -534,10 +534,10 @@ def check() -> None:
         "if (!focused) Release();",
         "private void OnDisable() => Release();",
         "heldPointers.Clear();",
-        "if (owner != null) owner.Up(kind);",
+        "if (owner != null) owner.Cancel(kind);",
     ):
         assert fragment in button, "Missing held-touch interruption cleanup: " + fragment
-    assert "SetFireHeld(false)" in hud and "CapturesScreenPosition" in hud
+    assert "InterruptForTacticalAction()" in hud and "CapturesScreenPosition" in hud
     # Lost touch snapshots must be reconciled without cancelling surviving
     # fingers, and desktop right-click look must never press HUD actions.
     for fragment in (
@@ -546,7 +546,7 @@ def check() -> None:
         "if (heldPointers.Count == 0) return;",
         "heldPointers.Add(id, Time.frameCount);",
         "if (!IsPointerPhysicallyHeld(contact.Key, contact.Value))",
-        "ReleasePointer(stalePointers[i]);",
+        "ReleasePointer(stalePointers[i], true);",
         "touch.fingerId == pointerId",
         "ContinuesPress(touch.phase, pressedFrame, Time.frameCount)",
         "phase == TouchPhase.Moved || phase == TouchPhase.Stationary",
@@ -554,14 +554,16 @@ def check() -> None:
         "Input.GetMouseButton(0)",
         "if (!heldPointers.Remove(pointerId)) return;",
         "if (pointerId == aimPointerId)",
-        "if (heldPointers.Count == 0 && owner != null) owner.Up(kind);",
+        "if (heldPointers.Count == 0 && owner != null)",
+        "if (cancelled) owner.Cancel(kind);",
+        "else owner.Up(kind);",
     ):
         assert fragment in button, "Missing orphaned-pointer recovery: " + fragment
 
     # The HUD forwards Fire-button drag to the player's ONLY look motor.
     # Without this exact player method Unity fails compilation (CS1061),
     # even when tree-sitter accepts every individual C# source file.
-    assert "player.ForwardLookDelta(pixels);" in hud
+    assert "player.ForwardLookDelta(pixels, pointerId);" in hud
     assert "owner.ForwardLookDelta(eventData.delta);" not in button
     # Claw controls: holding Jump and Fire simultaneously must NEVER add
     # two camera drags. The Fire thumb is allowed to aim; the Jump thumb
@@ -574,13 +576,14 @@ def check() -> None:
     assert jump_drag.index("eventData.pointerId == aimPointerId") < jump_drag.index(
         "eventData.position - lastAimPosition") < jump_drag.index(
         "lastAimPosition = eventData.position;") < jump_drag.index(
-        "if (travel.sqrMagnitude > 0f) owner.ForwardLookDelta(travel);")
+        "if (travel.sqrMagnitude > 0f) owner.ForwardLookDelta(travel, eventData.pointerId);")
     assert "public void ForwardLookDelta(Vector2 pixels)" in motor
     forwarded = motor.split("public void ForwardLookDelta(Vector2 pixels)", 1)[1]
     forwarded = forwarded.split("private void ReadInput()", 1)[0]
     assert "if (!isActiveAndEnabled" in forwarded
-    assert "if (lookFinger >= 0) return;" in forwarded
-    assert forwarded.index("if (lookFinger >= 0) return;") < forwarded.index("Look(pixels);")
+    assert "if (fireDragPointer != pointerId) return;" in forwarded
+    assert "if (lookFinger >= 0) pendingFireDrag += pixels;" in forwarded
+    assert forwarded.index("if (fireDragPointer != pointerId) return;") < forwarded.index("Look(pixels);")
     assert "Look(pixels);" in forwarded
     assert "standaloneInputModule" not in hud  # Do not rely on arbitrary user-provided code.
     # Disabling the HUD releases held fire/jump and clears the singleton.
@@ -675,18 +678,18 @@ def check() -> None:
     assert "fireBufferUntil = Time.time + SemiTapBufferSeconds;" in press
     assert "private const float SemiTapBufferSeconds = 0.16f;" in state
     assert "if (!newPress) return;" in press
-    assert "Time.time < nextAttack) return;" in press
+    assert "Time.time < nextAttack || touchShotQueued) return;" in press
     assert "if (IsArmed) ShootEquippedWeapon();" in press
     assert "else QueuePunch();" in press
     assert "ShootEquippedWeapon();" in press
     assert "QueuePunch();" in combat_update
     assert combat_update.count("lastPunchTime = Time.time;") == 1
-    assert "bool bufferedSemi = IsArmed && !equippedGun.Automatic &&" in combat_update
+    assert "bool bufferedSemi = semiShotQueued && Time.time <= fireBufferUntil;" in combat_update
     assert "semiShotQueued && Time.time <= fireBufferUntil;" in combat_update
     assert "if ((!fireHeld && !bufferedSemi) || Time.time < nextAttack) return;" in combat_update
-    assert "if (!equippedGun.Automatic && !bufferedSemi) return;" in combat_update
+    assert "if (equippedGun.Automatic ? !fireHeld && !bufferedTouch : !bufferedSemi) return;" in combat_update
     # Consume the trigger edge only when TryFire actually succeeds.
-    assert combat_update.index("if (equippedGun.TryFire(motor.AimCamera, gameObject))") < combat_update.index("semiShotQueued = false;")
+    assert combat_update.index("if (equippedGun.TryFire(motor.AimCamera, gameObject))") < combat_update.index("semiShotQueued = touchShotQueued = false;", combat_update.index("if (equippedGun.TryFire(motor.AimCamera, gameObject))"))
     assert "fireBufferUntil = 0f;" in combat_update
     assert "ShootEquippedWeapon();" in combat_update
     assert combat_update.count("equippedGun.TryFire(motor.AimCamera, gameObject)") == 1

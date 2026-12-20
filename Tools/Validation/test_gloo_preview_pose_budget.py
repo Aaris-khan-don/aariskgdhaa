@@ -54,7 +54,7 @@ class GlooPreviewPoseBudget(unittest.TestCase):
         self.assertIn("releaseAfterLook = true;", release)
         self.assertIn("else ReleaseAndDeploy();", release)
         self.assertIn("if (releaseAfterLook) { ReleaseAndDeploy(); return; }", S)
-        self.assertLess(fire.index("break;"), fire.index("actions.SetFireHeld(true);"))
+        self.assertLess(fire.index("break;"), fire.index("actions.SetTouchFireHeld(true);"))
 
     def test_pose_cache_is_short_and_uses_camera_and_player(self):
         body = part("private void UpdatePlacement()", "private float FindOpenDistance(")

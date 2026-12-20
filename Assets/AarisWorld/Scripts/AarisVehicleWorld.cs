@@ -3761,7 +3761,7 @@ namespace Aaris.MapReview
             foreach (var record in plans)
             {
                 AarisVehicleMotor motor = record.visible;
-                if (motor == null || !motor.isActiveAndEnabled || motor.IsOccupied) continue;
+                if (motor == null || !motor.isActiveAndEnabled || motor.IsOccupied || motor.IsWrecked) continue;
                 Vector3 position = motor.transform.position;
                 Vector3 delta = position - origin;
                 if (delta.x * delta.x + delta.z * delta.z > limit) continue;
@@ -3781,7 +3781,7 @@ namespace Aaris.MapReview
                 // cannot accept a live driver. Skip it before distance/ground
                 // queries and continue seeking other usable cars.
                 if (record.visible == null || !record.visible.isActiveAndEnabled ||
-                    record.visible.IsOccupied) continue;
+                    record.visible.IsOccupied || record.visible.IsWrecked) continue;
                 float d = (record.visible.transform.position - origin).sqrMagnitude;
                 // An unusable closer car must not hide a safe DRIVE target.
                 // Check distance first to avoid wheel-ground probes for far cars.

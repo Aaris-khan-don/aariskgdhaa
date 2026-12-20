@@ -45,7 +45,7 @@ namespace Aaris.MapReview
             // sequence. It is not needed for the cold drop frame, but must be
             // resident before the player can reasonably reach the first fight.
             "first_kill", "one_more_kill",
-            "grenade_pin", "grenade_throw", "grenade_bounce", "grenade_boom",
+            "grenade_pin", "grenade_throw", "grenade_bounce", "grenade_boom", "grenade_tick",
             "step_dirt", "step_road",
             "step_water", "jump_start", "land_thud", "smg_shot",
             "ar_shot", "battle_rifle_shot", "sniper_shot", "shotgun_shot",
@@ -225,6 +225,7 @@ namespace Aaris.MapReview
             planeLoop = MakeSource(audioRoot.transform, "Plane Engine Loop");
             windLoop = MakeSource(audioRoot.transform, "Drop Wind Loop");
             engineLoop = MakeSource(audioRoot.transform, "Vehicle Engine Loop");
+            engineLoop.priority = 48; // local vehicle engine must survive world-voice virtualization
             planeLoop.loop = windLoop.loop = engineLoop.loop = true;
             // These loops represent the local player's occupied vehicle or canopy.
             // Keep them audible at the different camera offsets for each mode.
@@ -264,7 +265,8 @@ namespace Aaris.MapReview
         {
             return key == "plane_engine_loop" || key == "jump_whoosh" ||
                    key == "wind_rush_loop" || key == "canopy_glide_loop" ||
-                   key == "parachute_open" || key == "parachute_land" || key == "grenade_boom";
+                   key == "parachute_open" || key == "parachute_land" || key == "grenade_boom" ||
+                   key == "grenade_tick" || key == "car_engine_loop";
         }
 
         // One Android audio staging pipeline. Both base cues and optional
@@ -446,6 +448,7 @@ namespace Aaris.MapReview
             if (key == "magazine_latch" || key == "bolt_reload") return local ? 44 : 130;
             if (IsFootstep(key)) return local ? 70 : 54 + (int)Mathf.Clamp(distance, 0f, 35f);
             if (key == "grenade_boom") return 72;
+            if (key == "grenade_tick") return 78;
             if (key == "grenade_throw") return distance <= 10f ? 76 : 120;
             if (key == "grenade_bounce" && distance <= 24f) return 84;
             if (IsGunshot(key)) return distance <= TacticalAudioDistance
@@ -502,7 +505,7 @@ namespace Aaris.MapReview
             bool local = IsLocalCue(name) && !forceWorld;
             bool shot = IsGunshot(name), footstep = IsFootstep(name);
             bool explosion = name == "grenade_boom";
-            bool grenade = !local && (explosion || name == "grenade_throw" || name == "grenade_bounce");
+            bool grenade = !local && (explosion || name == "grenade_throw" || name == "grenade_bounce" || name == "grenade_tick");
             AudioListener ear = grenade ? FindActiveListener() : null;
             float distanceSquared = local ? 0f :
                 (point - (ear != null ? ear.transform.position : transform.position)).sqrMagnitude;
@@ -623,7 +626,7 @@ namespace Aaris.MapReview
         }
 
         private bool GrenadeVoice(int index) => explosionVoice[index] ||
-            voiceKeys[index] == "grenade_throw" || voiceKeys[index] == "grenade_bounce";
+            voiceKeys[index] == "grenade_throw" || voiceKeys[index] == "grenade_bounce" || voiceKeys[index] == "grenade_tick";
 
         private float WorldScale(int index) => index >= WorldStepVoiceStart ? worldStepMixScale :
             GrenadeVoice(index) ? grenadeMixScale : worldMixScale;
@@ -1125,6 +1128,12 @@ namespace Aaris.MapReview
                     Mathf.Lerp(.24f, .72f, Mathf.InverseLerp(1.3f, 11f, speed)), forceWorld: true);
         }
 
+        public static void GrenadeTick(Vector3 position)
+        {
+            if (instance != null && instance.isActiveAndEnabled)
+                instance.OneShot("grenade_tick", position, .65f, forceWorld: true);
+        }
+
         public static void GrenadeExplosion(Vector3 position)
         {
             AarisAudioDirector director = instance;
@@ -1504,6 +1513,7 @@ namespace Aaris.MapReview
         private void TickVehicle(bool driving, float dt)
         {
             var car = driving ? vehicle.DrivenCar : null;
+            if (car != null && car.IsWrecked) car = null;
             if (car == null)
             {
                 if (wasDriving) wasDriving = false;
@@ -1516,10 +1526,13 @@ namespace Aaris.MapReview
             if (!wasDriving)
             {
                 OneShot("car_start", car.transform.position, 0.8f);
-                BeginLoop(engineLoop, GetClip("car_engine_loop"));
                 vehicleGear = 1;
                 wasDriving = true;
             }
+            // A deferred import, app audio interruption or native voice stop
+            // must not leave the whole drive silent until the next entry.
+            if (engineLoop.clip == null || !engineLoop.isPlaying)
+                BeginLoop(engineLoop, GetClip("car_engine_loop"));
             float speed = Mathf.Abs(car.SpeedMetresPerSecond);
             float normalized = Mathf.Clamp01(speed /
                 Mathf.Max(1f, car.TopSpeedMetresPerSecond));

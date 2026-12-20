@@ -19,10 +19,12 @@ class DeferredGlooArt(unittest.TestCase):
         self.assertIn("EnsureGhostCreated();", start)
         self.assertIn("yield return null;", start)
         self.assertIn("yield return AarisGlooWallVisuals.PrewarmAuthoredArt();", start)
-        # Prewarm only the original assets; no transient preview hierarchy
-        # or imported mesh instance until the first valid BeginAim call.
+        # Instantiate only the single reusable preview on an admitted
+        # post-landing frame, not on the cold terrain boot frame.
         preload = between("private IEnumerator PrepareGhostAcrossFrames()", "#endif")
-        self.assertNotIn("EnsureGhostCreated();", preload)
+        self.assertIn("EnsureGhostCreated();", preload)
+        self.assertLess(preload.index("TryClaimMeasuredWork("), preload.index("EnsureGhostCreated();"))
+        self.assertIn("WorkTimer", preload)
         self.assertNotIn("AarisGlooWallVisuals.Create(", preload)
         self.assertNotIn("Instantiate(", preload)
         self.assertIn('AarisGlooWallVisuals.Create("GlooWall_Ghost_Local", true)', start)
