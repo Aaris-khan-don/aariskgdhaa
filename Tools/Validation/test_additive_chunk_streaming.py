@@ -16,6 +16,9 @@ for token in ('LoadSceneAsync(path, LoadSceneMode.Additive)',
 assert 'ownedScene.handle != states[index].ownedHandle' in streamer
 assert 'if (states[index].loadedByThisStreamer &&' in streamer
 assert 'existing.handle == states[index].ownedHandle) return false;' in streamer
+dispatch = streamer[streamer.index('private void StartOperation('):]
+assert dispatch.count('AarisMobileStreamingFrameGate.RecordMeasuredWork(') == 1
+assert dispatch.index('finally') < dispatch.index('if (operation == null)')
 for disallowed in ('Resources.UnloadUnusedAssets(', 'WaitForCompletion(',
                    'TerrainData.treeInstances', 'QualitySettings.',
                    'transform.Find(', 'GetComponentsInChildren(', 'FindObjectsOfType('):
