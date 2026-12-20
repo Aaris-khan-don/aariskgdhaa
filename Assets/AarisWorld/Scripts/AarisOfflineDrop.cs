@@ -73,6 +73,7 @@ namespace Aaris.MapReview
         private const float AircraftVisualRadius = 50f;
         private int lookFinger = -1;
         internal int LookFingerId => controlsSuspended ? lookFinger : -1;
+        internal Vector2 LastLookPosition => lastLookPosition;
         private Vector2 lastLookPosition;
         private Vector3 previousMouse;
         private DropPhase phase = DropPhase.InPlane;

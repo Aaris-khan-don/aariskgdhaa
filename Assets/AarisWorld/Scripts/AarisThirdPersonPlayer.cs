@@ -69,6 +69,7 @@ namespace Aaris.MapReview
         private int moveFinger = -1, lookFinger = -1;
         internal int MoveFingerId => moveFinger;
         internal int LookFingerId => lookFinger;
+        internal Vector2 LastLookPosition => lastLookPosition;
         internal AarisOfflineDrop Flight { get; set; }
         private Vector2 moveInput, lastLookPosition;
         private float pendingOrbitYaw, pendingOrbitPitch;

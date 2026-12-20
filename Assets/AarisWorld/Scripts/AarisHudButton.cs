@@ -41,7 +41,11 @@ namespace Aaris.MapReview
 
         internal AarisBattleHUD.Action Kind => kind;
         internal bool HasPointers => heldPointers.Count > 0;
-        internal bool OwnsFireDrag(int id) => id == aimPointerId && dragAim && HasPointers;
+        internal bool TryGetFireDragOrigin(int id, out Vector2 origin)
+        {
+            origin = lastAimPosition;
+            return id == aimPointerId && dragAim && aimPositionKnown && HasPointers;
+        }
 
         internal void Configure(AarisBattleHUD controller, AarisBattleHUD.Action action,
             Image image, Image icon, bool canDragAim)
