@@ -1,3 +1,11 @@
+## 2026-12-20 — GA read-only Gemini bug audits
+
+[PR #395](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/395) merged as 742a6302fe879b21f478fc5cd926183ee0399055 from d5ef7fdcac8febecd810ff5558eb37e3fc5cc3a6. Termux pins runtime 45697644520a8f44c100af3bb08bdc9153e1e952. Both PR and branch checks and all three main workflows passed. The selected clean checkout, origin/main and canonical main matched the reviewed tree ce40f79ff513b61ffbee519452e4139ba7b6e54a. Verified the release manifest and installer via the phone's download route.
+
+The owner's GA role is read-only bug review. Only ChatGPT applies separately authorized fixes. Use the GA section of AGENTS.md and Docs/TERMUX_ACCOUNT_SWITCH.md. The isolated CLI saw 1,028 eligible source paths. The CLI and login URL path worked on Linux, and sandbox probes denied project reads, writes outside its private profile and shell execution. Fourteen GA tests passed locally and on the selected host with simulated provider responses. Existing terminal/bootstrap and installer regression tests also passed. No game changes or package build.
+
+Pending owner action on the phone is Google sign-in and explicit model selection. No authenticated model run or handset installation has been verified. Keep approval and the report private. Never collect credentials or auto-select a model.
+
 ## 2026-12-20 — Aerial swipe touch reads and handoff
 
 [PR #394](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/394) merged as 35ef2384904776c43166551b5847815b515a3f08 from ee695674a3c65213fe3ba1e63afe0290a7a365d0 on 3f0f1a1571f19de6379d85fccbfabdb7bd4c2788. Passed 5 PR, 2 branch and 7 main workflows. Fast-forwarded the clean checkout and compared the three tested files. HEAD, origin/main and canonical main matched the tested tree 05c8561c6c6f224477bc797896e99e97ccacd8d9.
