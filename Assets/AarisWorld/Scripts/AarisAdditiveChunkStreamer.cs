@@ -142,7 +142,7 @@ namespace Aaris.MapReview
                     float.IsInfinity(cell.center.x) || float.IsInfinity(cell.center.y) ||
                     float.IsNaN(cell.halfExtents.x) || float.IsNaN(cell.halfExtents.y) ||
                     float.IsInfinity(cell.halfExtents.x) || float.IsInfinity(cell.halfExtents.y) ||
-                    SceneUtility.GetBuildIndexByScenePath(cell.scenePath) < 0)
+                    !IsBuiltScenePath(cell.scenePath))
                 {
                     Debug.LogWarning("AARIS_CHUNK_INVALID: chunk must be a separate built scene");
                     continue;
@@ -164,6 +164,14 @@ namespace Aaris.MapReview
                 states[i].externallyOwned = preloaded.IsValid() && preloaded.isLoaded;
                 if (states[i].externallyOwned) TrackResident(i);
             }
+        }
+
+        private static bool IsBuiltScenePath(string path)
+        {
+            // Load accepts shorthand, but residency and ownership are keyed
+            // by exact path. Reject aliases (including the host) at startup.
+            int index = SceneUtility.GetBuildIndexByScenePath(path);
+            return index >= 0 && SceneUtility.GetScenePathByBuildIndex(index) == path;
         }
 
         private void OnEnable()

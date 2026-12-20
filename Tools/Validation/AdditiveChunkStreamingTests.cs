@@ -80,8 +80,17 @@ namespace UnityEngine.SceneManagement
     }
     public static class SceneUtility
     {
+        private static readonly List<string> paths = new List<string> { "Assets/Boot.unity" };
         public static int GetBuildIndexByScenePath(string path)
-        { return path.StartsWith("Assets/Cell") ? 1 : -1; }
+        {
+            if (path == "Assets/CellBootAlias.unity") return 0;
+            if (!path.StartsWith("Assets/Cell")) return -1;
+            int index = paths.IndexOf(path);
+            if (index >= 0) return index;
+            paths.Add(path);
+            return paths.Count - 1;
+        }
+        public static string GetScenePathByBuildIndex(int index) => paths[index];
     }
     public static class SceneManager
     {
@@ -1095,6 +1104,14 @@ internal static class AdditiveChunkStreamingTests
             "large-manifest index must preserve invalid and duplicate warnings");
         Check(ResidentCount(manager) == 3,
             "indexed dedupe must keep one resident owner plus case-distinct cells");
+        ResetScene();
+        const string alias = "Assets/CellBootAlias.unity";
+        SceneManager.loaded[alias] = true;
+        int warningsBeforeAlias = Debug.warnings.Count;
+        manager = MakeMultiple(target, new AarisAdditiveChunkStreamer.Chunk {
+            scenePath = alias, halfExtents = new Vector2(100f, 100f) });
+        Check(ResidentCount(manager) == 0 && Debug.warnings.Count == warningsBeforeAlias + 1,
+            "a host alias must not become an independently managed scene");
 
         // Real open worlds can contain thousands of authored subscenes.
         // Compare bucket retrieval against the EXACT outside-AABB oracle,
