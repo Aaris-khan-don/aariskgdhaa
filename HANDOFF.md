@@ -1,3 +1,13 @@
+## 2026-12-20 — Keep painted grass and shrubs visible beyond the native detail range
+
+[PR #392](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/392) merged as e3ff5d933e29dd42eda05435a153f6a21215e30d from 5d78854a3d65dfb838fd50efa89a5485b3bfb344 on 1787454246ea0b00d03fb3ab67af4806c4a960e7. The selected Codespace advanced by fast-forward to the tested tree 2f3ea3eeab955c3e6bba67fdfb18ef1263ff4c12. All nine files matched and Git was clean. One branch workflow, six PR workflows and nine main workflows passed.
+
+The mobile scene bake now represents dry grass, bushes, ferns, heather and shrubs with six-byte world anchors. The native and distant shapes share a fade. Dedicated tactical cover retains its size. The regular mobile profile avoids the redundant native ring from 40 to 48 m while the replacement is active. The distant silhouettes recede from 50 to 72 m. The fallback, zoom and tree assets remain intact.
+
+Unity 6000.3.26f1 software GLCore checks covered four terrain tiles, five island views and 256 travel poses. Distant submissions fell from 198,249 to 164,314, vertices per instance from 72 to 48 and batches from 1,155 to 981. The warmed callback allocated zero managed bytes. Its mean time varied between runs. In the equal-framing sweep Bush_A had 570 then 0 pixels at 42 and 44 m before the fix, and 1,037 then 1,029 after. All seven tree types retained silhouettes across the sampled LOD transitions. Some distant needles changed coverage. All 51 terrain and distant grass shader variants compiled. Mobile diagnostics passed 253,825 assertions and the Android streaming replay passed 43,110.
+
+Separate headless Editor Play Mode passes recorded no camera jumps after landing and firing beside a tree at fixed 30 and 60 Hz. Combat with 100 initial rivals recorded 10,800 loaded intervals over 180 seconds, p99 16.764 ms and maximum 18.31 ms. Prewarm reached 44.95 ms. These tests exclude phone GPU and thermal load. No APK built. Next device check is the same descent, forest turn and scope route with recording off and on. Compare frame intervals and colour stability in motion.
+
 ## 2026-12-20 — Ground contact when walking into a stance change
 
 [PR #387](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/387) merged as 1787454246ea0b00d03fb3ab67af4806c4a960e7 from 4d676f23a4dffd3b3e2a6f14e6d9c74f6457c224 on 3fa762087f9d6de39d011a32120928a2e6bee35d. The work continues 27c7437082b8e817ef3698b7dd095444fddf96d6. The selected checkout was fast-forwarded to the verified merge tree ed6f0c15b25e107bfa55d607da95b8c7a79e3ee8. All four changed files matched the tested sources.
