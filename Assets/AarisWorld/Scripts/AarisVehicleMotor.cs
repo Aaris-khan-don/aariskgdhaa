@@ -2006,7 +2006,7 @@ namespace Aaris.MapReview
             // The player may still be seated during a temporary disable.
             // OnDisable brakes and zeros the motor. Reject subsequent UI
             // callbacks until re-enabled to prevent stale throttle resuming.
-            if (driver == null || IsWrecked || !isActiveAndEnabled ||
+            if (driver == null || !isActiveAndEnabled || IsWrecked ||
                 !driver.isActiveAndEnabled || Time.timeScale <= 0f)
             {
                 forward = steering = 0f;
