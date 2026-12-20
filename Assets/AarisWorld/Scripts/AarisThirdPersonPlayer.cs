@@ -639,9 +639,6 @@ namespace Aaris.MapReview
                 AarisMobileStreamingFrameGate.ProtectInteraction(
                     AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
 #endif
-            // A deliberate swipe always has the normal on-foot response.
-            if (yawStep * yawStep + pitchStep * pitchStep > .01f)
-                aerialCameraHandoffUntil = -10f;
             yaw += yawStep;
             if (Mathf.Abs(yaw) > 720f) yaw %= 360f;
             pendingOrbitYaw += yawStep;
@@ -1598,9 +1595,12 @@ namespace Aaris.MapReview
             Vector3 carried = followCamera.transform.position + travel;
             priorViewArm = carried - pivot;
             Vector3 orbitTravel = Vector3.zero;
-            if (!instant && !landingHandoff && (swipe != 0f || verticalSwipe != 0f))
+            // A swipe rotates the current arm immediately. Keep the landing
+            // spring for the remaining distance back from the canopy.
+            Quaternion turn = Quaternion.identity;
+            if (!instant && (swipe != 0f || verticalSwipe != 0f))
             {
-                Quaternion turn = Quaternion.Euler(0f, swipe, 0f);
+                turn = Quaternion.Euler(0f, swipe, 0f);
                 if (verticalSwipe != 0f)
                     turn = Quaternion.AngleAxis(verticalSwipe, shoulderAxis) * turn;
                 Vector3 rotatedArm = turn * priorViewArm;
@@ -1635,7 +1635,8 @@ namespace Aaris.MapReview
             UpdatePlayerNearClipVisibility(pivot, next);
             Quaternion rotation = Quaternion.LookRotation(aimReference - next, Vector3.up);
             if (landingHandoff)
-                rotation = Quaternion.Slerp(followCamera.transform.rotation, rotation, 1f - Mathf.Exp(-17f * recoilDt));
+                rotation = Quaternion.Slerp(turn * followCamera.transform.rotation, rotation,
+                    1f - Mathf.Exp(-17f * recoilDt));
             priorOrbit = orbit;
             priorPivot = pivot;
             followCamera.transform.SetPositionAndRotation(next, rotation);
