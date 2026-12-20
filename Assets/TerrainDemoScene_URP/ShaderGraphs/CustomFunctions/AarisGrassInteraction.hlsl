@@ -6,6 +6,7 @@
 // per-blade scripts, extra texture samples or rendering passes.
 float4 _AarisGrassInteractor;  // World xyz, inverse interaction radius squared.
 float _AarisGrassInvRangeSq;   // Zero outside a mobile vegetation budget.
+float _AarisPaintedCanopies;   // Active baked layer, overridden for tactical draws.
 
 void AarisGrassInteraction_float(float3 WindPositionOS, float3 BasePositionOS,
     float GroundHeight, float4 Profile, out float3 Out, out float3 BendSlopeOS)
@@ -13,11 +14,11 @@ void AarisGrassInteraction_float(float3 WindPositionOS, float3 BasePositionOS,
     Out = WindPositionOS;
     BendSlopeOS = 0.0;
 #ifndef SHADERGRAPH_PREVIEW
-    // Every vertex in an instanced clump uses the same root. Fade ordinary
-    // grass in the vertex passes, leaving the shrub and tactical cover meshes
-    // alone. The cubic has zero slope at both ends (20..40 m in wide view).
+    // Each native clump and its baked replacement use the same distance
+    // envelope. Only fade shrubs when their replacement is available.
     float3 pivot = float3(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[1].w, UNITY_MATRIX_M[2].w);
-    UNITY_BRANCH if (Profile.x < 0.001 && _AarisGrassInvRangeSq > 0.0)
+    UNITY_BRANCH if ((Profile.x < 0.001 && _AarisGrassInvRangeSq > 0.0) ||
+        (_AarisPaintedCanopies > 0.0 && _AarisGrassInvRangeSq > 0.0))
     {
         float3 eye = _WorldSpaceCameraPos.xyz - pivot;
         float t = saturate((dot(eye, eye) * _AarisGrassInvRangeSq - 0.25) * (4.0 / 3.0));

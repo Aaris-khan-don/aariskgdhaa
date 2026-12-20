@@ -28,6 +28,7 @@ namespace Aaris.MapReview
         private const float Outer = 72f;
         private const int Side = 15;
         private static readonly int RangeId = Shader.PropertyToID("_AarisGrassInvRangeSq");
+        internal static readonly int CanopyId = Shader.PropertyToID("_AarisPaintedCanopies");
 
         // The island bake supplies one layer. Keep the normal native range
         // when the device, material or scene cannot draw the replacement.
@@ -48,12 +49,14 @@ namespace Aaris.MapReview
         public int SubmittedTufts { get; private set; }
         public int SubmittedBatches { get; private set; }
         public int BulkSplitTufts { get; private set; }
+        public int OutsideViewTufts { get; private set; }
 #endif
 
         private struct Slot
         {
             public int tile, patch, count;
             public Bounds bounds;
+            public float radius;
         }
 
         public void Configure(Tile[] source, Material blades)
@@ -82,12 +85,15 @@ namespace Aaris.MapReview
             };
             RenderPipelineManager.beginCameraRendering += Submit;
             activeLayer = this;
+            Shader.SetGlobalFloat(CanopyId, 1f);
         }
 
         private void OnDisable()
         {
             RenderPipelineManager.beginCameraRendering -= Submit;
-            if (ReferenceEquals(activeLayer, this)) activeLayer = null;
+            if (!ReferenceEquals(activeLayer, this)) return;
+            activeLayer = null;
+            Shader.SetGlobalFloat(CanopyId, 0f);
         }
 
         private void OnDestroy()
@@ -100,7 +106,7 @@ namespace Aaris.MapReview
         private void Submit(ScriptableRenderContext context, Camera camera)
         {
 #if UNITY_EDITOR
-            CandidateTufts = SubmittedTufts = SubmittedBatches = BulkSplitTufts = 0;
+            CandidateTufts = SubmittedTufts = SubmittedBatches = BulkSplitTufts = OutsideViewTufts = 0;
 #endif
             if (!camera || camera.cameraType != CameraType.Game || camera.orthographic ||
                 (camera.cullingMask & (1 << draw.layer)) == 0) return;
@@ -156,7 +162,7 @@ namespace Aaris.MapReview
 
         // The shader collapses every vertex onto the root outside its fade
         // interval. Keep those roots resident for turns and scope changes,
-        // but don't submit 72 vertices per invisible tuft to each pass.
+        // but don't submit invisible tufts to either pass.
         private void AppendPatch(in Slot cell, int start, Vector3 eye, float nearestSq, float inverseRangeSq)
         {
             Vector3 delta = cell.bounds.center - eye;
@@ -167,7 +173,8 @@ namespace Aaris.MapReview
             float farthestSq = x * x + y * y + z * z;
             // Leave a small rounding margin at both shader cutoffs.
             if (farthestSq * inverseRangeSq < .2499f) return;
-            if (nearestSq * inverseRangeSq >= .25f && farthestSq <= Outer * Outer)
+            int edge = CuttingPlane(cell.bounds);
+            if (edge < 0 && nearestSq * inverseRangeSq >= .25f && farthestSq <= Outer * Outer)
             {
                 // Every root is already known to be eligible. Even when the
                 // patch straddles a batch boundary, copy two contiguous spans
@@ -178,6 +185,9 @@ namespace Aaris.MapReview
 
             // Filter boundary patches and use the remaining room in each
             // batch, including when one patch straddles two draw calls.
+            Plane plane = edge < 0 ? default : planes[edge];
+            Vector3 normal = plane.normal;
+            float limit = -plane.distance - cell.radius;
             bool included = false;
             for (int k = start; k < start + cell.count; ++k)
             {
@@ -185,6 +195,13 @@ namespace Aaris.MapReview
                 float dx = m.m03 - eye.x, dy = m.m13 - eye.y, dz = m.m23 - eye.z;
                 float d2 = dx * dx + dy * dy + dz * dz;
                 if (IsCollapsed(d2, inverseRangeSq)) continue;
+                if (edge >= 0 && m.m03 * normal.x + m.m13 * normal.y + m.m23 * normal.z < limit)
+                {
+#if UNITY_EDITOR
+                    OutsideViewTufts++;
+#endif
+                    continue;
+                }
                 if (visibleCount == BatchSize)
                 {
                     Flush();
@@ -197,6 +214,25 @@ namespace Aaris.MapReview
                 }
                 batch[visibleCount++] = m;
             }
+        }
+
+        // A cluster crossing one edge used to submit even the roots on the
+        // other side of that edge. Only test the most restrictive side plane.
+        // At corners this can leave extra work, but cannot discard a visible
+        // blade. Use the largest enclosing sphere of the patch's plants.
+        private int CuttingPlane(Bounds bounds)
+        {
+            Vector3 centre = bounds.center;
+            float closest = float.PositiveInfinity;
+            int edge = -1;
+            for (int i = 0; i < 4; ++i)
+            {
+                float distance = planes[i].GetDistanceToPoint(centre);
+                if (distance >= closest) continue;
+                closest = distance;
+                edge = i;
+            }
+            return closest >= 0f && closest * closest >= bounds.extents.sqrMagnitude ? -1 : edge;
         }
 
         private static bool IsCollapsed(float distanceSquared, float inverseRangeSq) =>
@@ -238,12 +274,26 @@ namespace Aaris.MapReview
             byte[] data = tile.roots;
             float scale = tile.patchSize / 256f, dy = tile.height / 65535f;
             float low = float.PositiveInfinity, high = float.NegativeInfinity;
+            float radiusSq = 0f;
             for (int k = first; k < end; k += RootBytes)
             {
                 float y = corner.y + (data[k + 2] | data[k + 3] << 8) * dy;
                 ref Matrix4x4 m = ref resident[start++];
-                m.m00 = m.m22 = data[k + 4] * (1f / 128f);
-                m.m11 = data[k + 5] * (1f / 255f);
+                // Encode the palette as proper rotations about Y. Grass uses
+                // 0/180 degrees, bushes +/-90 and red bushes 45. No extra
+                // property arrays or draw per material. Reset both axes when
+                // a rolling slot changes between grass and shrubs.
+                int w = data[k + 4], h = data[k + 5];
+                bool shrub = h >= 128, red = h >= 192;
+                float width = (w & 127) * (shrub ? 6.4f / 127f : 1.6f / 127f);
+                float axis = red ? .70710678f * width : w >= 128 ? -width : width;
+                m.m00 = m.m22 = shrub && !red ? 0f : axis;
+                m.m02 = shrub ? axis : 0f;
+                m.m20 = -m.m02;
+                m.m11 = shrub ? (h & 63) * .05f : h * (.72f / 127f);
+                // Both mesh profiles lie inside a cylinder of radius .55
+                // and height 1. Account for the widest and tallest roots.
+                radiusSq = Mathf.Max(radiusSq, width * width * (.55f * .55f) + m.m11 * m.m11);
                 m.m03 = corner.x + (data[k] + .5f) * scale;
                 m.m13 = y;
                 m.m23 = corner.z + (data[k + 1] + .5f) * scale;
@@ -251,9 +301,11 @@ namespace Aaris.MapReview
                 low = Mathf.Min(low, y);
                 high = Mathf.Max(high, y);
             }
+            cell.radius = Mathf.Sqrt(radiusSq) + .02f;
             float half = tile.patchSize * .5f;
+            float padding = cell.radius * 2f;
             cell.bounds = new Bounds(new Vector3(corner.x + half, (low + high) * .5f, corner.z + half),
-                new Vector3(tile.patchSize + 3f, high - low + 3f, tile.patchSize + 3f));
+                new Vector3(tile.patchSize + padding, high - low + padding, tile.patchSize + padding));
         }
 
         private void Flush()
@@ -271,21 +323,33 @@ namespace Aaris.MapReview
         // camera-facing card and cost no texture fetch or transparency pass.
         private static Mesh CreateTuft()
         {
-            const int blades = 24;
+            const int blades = 16;
             var positions = new Vector3[blades * 3];
+            var crown = new Vector3[positions.Length];
             var triangles = new int[positions.Length];
             for (int i = 0; i < blades; ++i)
             {
                 float angle = i * 2.399963f;
                 Vector3 outwards = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
                 Vector3 root = outwards * (.42f * Mathf.Sqrt((i + .5f) / blades));
-                Vector3 across = new Vector3(-outwards.z, 0f, outwards.x) * (.035f + .009f * (i % 3));
+                Vector3 across = new Vector3(-outwards.z, 0f, outwards.x) * (.052f + .014f * (i % 3));
                 positions[3*i] = root - across - Vector3.up * .15f;
                 positions[3*i+1] = root + across - Vector3.up * .15f;
                 positions[3*i+2] = root + outwards * .09f + Vector3.up * (.58f + .06f * (i * 5 % 8));
+                // Stagger leafy ends and gaps around the crown. Joining
+                // every triangle at the pivot makes a solid, identical
+                // polygon on the skyline and a dark band across ferns.
+                Vector3 side = new Vector3(-outwards.z, 0f, outwards.x);
+                Vector3 spread = side * (.055f + .018f * (i % 4));
+                Vector3 stem = outwards * (.07f + .037f * (i % 5));
+                float reach = .19f + .046f * (i * 3 % 8);
+                crown[3*i] = stem - spread + Vector3.up * (.12f * (i % 3) - .05f);
+                crown[3*i+1] = stem + spread + Vector3.up * (.22f + .08f * (i % 4));
+                crown[3*i+2] = outwards * reach + Vector3.up * (1.14f - reach - .055f * (i % 3));
             }
             for (int i = 0; i < triangles.Length; ++i) triangles[i] = i;
             var mesh = new Mesh { name = "Aaris distant grass", vertices = positions, triangles = triangles };
+            mesh.SetUVs(0, crown);
             mesh.UploadMeshData(true);
             return mesh;
         }

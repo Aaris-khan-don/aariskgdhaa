@@ -48,6 +48,7 @@ namespace Aaris.MapReview.Editor
         private struct Candidate
         {
             public float x, z, elevation, width, height;
+            public bool dry, shrub, red;
         }
 
         private static AarisDistantGrass.Tile Bake(Terrain terrain)
@@ -64,15 +65,30 @@ namespace Aaris.MapReview.Editor
             var best = new Candidate[cells * cells];
             var prototypes = data.detailPrototypes;
             var extents = new Vector2[prototypes.Length];
+            var dry = new bool[prototypes.Length];
+            var shrub = new bool[prototypes.Length];
+            var red = new bool[prototypes.Length];
             for (int i = 0; i < prototypes.Length; ++i)
             {
                 var p = prototypes[i];
-                if (!p.useInstancing || !p.prototype ||
-                    !p.prototype.name.StartsWith("Grass_", StringComparison.Ordinal)) continue;
+                if (!p.useInstancing || !p.prototype) continue;
+                string name = p.prototype.name;
+                dry[i] = name.StartsWith("GrassDry_", StringComparison.Ordinal) ||
+                    name.StartsWith("BushDry_", StringComparison.Ordinal);
+                red[i] = name == "Bush_Red";
+                shrub[i] = name.StartsWith("Bush_", StringComparison.Ordinal) ||
+                    name.StartsWith("BushDry_", StringComparison.Ordinal) ||
+                    name.StartsWith("Fern_", StringComparison.Ordinal) ||
+                    name.StartsWith("Heather_", StringComparison.Ordinal) || name == "Shrub";
+                if (!shrub[i] && !dry[i] && !name.StartsWith("Grass_", StringComparison.Ordinal)) continue;
                 var filter = p.prototype.GetComponentInChildren<MeshFilter>();
                 if (!filter || !filter.sharedMesh) continue;
                 Bounds bounds = filter.sharedMesh.bounds;
                 extents[i] = new Vector2(Mathf.Max(bounds.size.x, bounds.size.z), bounds.max.y);
+                // Mesh bounds include empty space on the cutout cards.
+                // Account for the sparser leaf coverage of dry branches.
+                if (shrub[i] && dry[i]) extents[i] *= .52f;
+                else if (name == "Bush_A" || name == "Bush_B") extents[i].x *= .74f;
             }
 
             for (int z = 0; z < columns; ++z)
@@ -96,7 +112,8 @@ namespace Aaris.MapReview.Editor
                         float height = size.y * instance.scaleY;
                         if (height <= best[index].height) continue;
                         best[index] = new Candidate { x = u, z = v, elevation = instance.posY,
-                            width = size.x * instance.scaleXZ, height = height };
+                            width = size.x * instance.scaleXZ, height = height,
+                            dry = dry[layer], shrub = shrub[layer], red = red[layer] };
                     }
                 }
 
@@ -108,8 +125,15 @@ namespace Aaris.MapReview.Editor
                     roots.Add((byte)Mathf.Min(255, (int)(256f * root.z)));
                     roots.Add((byte)(elevation & 255));
                     roots.Add((byte)(elevation >> 8));
-                    roots.Add((byte)Mathf.RoundToInt(128f * Mathf.Min(1.6f, root.width)));
-                    roots.Add((byte)Mathf.RoundToInt(255f * Mathf.Min(.72f, root.height)));
+                    // Keep the six-byte record and one representative per cell.
+                    // The high bits select the silhouette and its colour family.
+                    float span = root.shrub ? 6.4f : 1.6f;
+                    int width = Mathf.Clamp(Mathf.RoundToInt(root.width * (127f / span)), 1, 127);
+                    int height = root.shrub
+                        ? 128 | (root.red ? 64 : 0) | Mathf.Clamp(Mathf.RoundToInt(root.height * 20f), 1, 63)
+                        : Mathf.Clamp(Mathf.RoundToInt(root.height * (127f / .72f)), 1, 127);
+                    roots.Add((byte)(width | (root.dry ? 128 : 0)));
+                    roots.Add((byte)height);
                 }
                 offsets[z * columns + x + 1] = roots.Count;
             }

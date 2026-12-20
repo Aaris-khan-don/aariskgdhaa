@@ -304,6 +304,7 @@ namespace Aaris.MapReview
         private float[] originalTreeDistances, appliedTreeDistances;
         private AarisThirdPersonPlayer scopedViewPlayer;
         private bool scopedVegetationRangeAvailable;
+        private bool appliedMeadow;
         private float nextScopedViewCheck;
         private int scopedVegetationTier;
         private int[] originalFullLodTreeCounts;
@@ -1164,6 +1165,7 @@ namespace Aaris.MapReview
             mobileWindData = new TerrainData[count];
             originalGrassWindStrength = new float[count];
             scopedVegetationRangeAvailable = SystemInfo.systemMemorySize > 3072 && count > 0;
+            appliedMeadow = AarisDistantGrass.Available;
             for (int i = 0; i < count; i++)
             {
                 Terrain tile = mobileFoliageTiles[i];
@@ -1173,6 +1175,8 @@ namespace Aaris.MapReview
                 originalTreeDistances[i] = tile.treeDistance;
                 originalFullLodTreeCounts[i] = tile.treeMaximumFullLODCount;
                 appliedDetailDistances[i] = Mathf.Min(originalDetailDistances[i], AarisMobileWorldBudget.WideDetails);
+                if (appliedMeadow) appliedDetailDistances[i] = Mathf.Min(appliedDetailDistances[i],
+                    AarisMobileWorldBudget.PressureDetails);
                 appliedBillboardDistances[i] = Mathf.Min(originalBillboardDistances[i], 85f);
                 // Live cover and collisions are untouched. Scope extensions
                 // start from the same wide-view radius on entry and exit.
@@ -1234,7 +1238,8 @@ namespace Aaris.MapReview
                       SystemInfo.graphicsDeviceName + " tiles=" + count +
                       " grass_wind_disabled=" + suppressedGrassTiles +
                       " wind_zones_disabled=" + suppressedWindZones +
-                      " details_max_m=" + AarisMobileWorldBudget.WideDetails +
+                      " details_max_m=" + (appliedMeadow ? AarisMobileWorldBudget.PressureDetails :
+                          AarisMobileWorldBudget.WideDetails) +
                       " trees_max_m=" + AarisMobileWorldBudget.WideTrees +
                       " tree_billboards_m=85 tree_full_lod_cap=" +
                       LowMemoryFullLodTreeLimit +
@@ -1300,12 +1305,13 @@ namespace Aaris.MapReview
             if (worldBudget == null || Time.timeScale <= 0f) return;
             bool busy = worldPressure.Heavy;
             bool critical = worldPressure.Critical;
-            bool compactGrass = worldPressure.CompactGround && !highView && AarisDistantGrass.Available;
+            bool meadow = AarisDistantGrass.Available;
+            bool compactGrass = worldPressure.CompactGround && !highView && meadow;
             if (scopedVegetationTier == 0)
                 worldBudget.BlendWideGrass(compactGrass, appliedCompactGrass || vegetationRecoveryPending);
             compactGrass &= worldBudget.CompactGrassReady;
             bool changed = vegetationRecoveryPending || busy != appliedBusyView || compactGrass != appliedCompactGrass ||
-                highView != appliedHighView || critical != appliedCriticalView;
+                highView != appliedHighView || critical != appliedCriticalView || meadow != appliedMeadow;
             float now = Time.unscaledTime;
             // Poll cheaply in normal view. During zoom, contract the range
             // on the frame the lens widens so the view never keeps a wide
@@ -1338,7 +1344,7 @@ namespace Aaris.MapReview
                 !TryClaimWorldBudgetWork(false)) return;
             bool recovering = vegetationRecoveryPending || (appliedBusyView && !busy) ||
                 (appliedHighView && !highView) || (appliedCriticalView && !critical) ||
-                (appliedCompactGrass && !compactGrass);
+                (appliedCompactGrass && !compactGrass) || (appliedMeadow && !meadow);
             // A narrow lens can request its first tile on a slow frame. Give
             // the remaining tiles the same chance or the first stays alone
             // forever at 15-20 FPS and the shared fade never reaches the scope.
@@ -1357,6 +1363,7 @@ namespace Aaris.MapReview
             appliedBusyView = busy;
             appliedCriticalView = critical;
             appliedCompactGrass = compactGrass;
+            appliedMeadow = meadow;
             // A single recovery used to expand all four terrain tiles at
             // once on descent and after pressure cleared in a dense forest.
             // Give one tile the growth slot. Shrinks still apply to every tile,
@@ -1401,7 +1408,10 @@ namespace Aaris.MapReview
                     appliedBillboardDistances[i] = billboards;
                 }
                 float details = ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired);
-                if (desired == 0 && (busy || highView))
+                // All painted details reach zero by 40 m with the baked
+                // layer. Avoid submitting a 40–48 m ring of collapsed
+                // native meshes every frame. Preserve both scoped ranges.
+                if (desired == 0 && (busy || highView || meadow))
                     details = Mathf.Min(details, compactGrass ? AarisMobileWorldBudget.CompactDetails :
                         AarisMobileWorldBudget.PressureDetails);
                 if (!allowGrowth)

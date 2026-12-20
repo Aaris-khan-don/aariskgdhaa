@@ -12,6 +12,7 @@ Shader "Aaris/Distant Grass"
         struct Attributes
         {
             float3 positionOS : POSITION;
+            float3 crownOS : TEXCOORD0;
             UNITY_VERTEX_INPUT_INSTANCE_ID
         };
 
@@ -26,7 +27,7 @@ Shader "Aaris/Distant Grass"
             // Complement of the native clump envelope, including scoped views.
             float nearFade = smoothstep(0.25, 1.0, d2 * _AarisGrassInvRangeSq);
             float farFade = 1.0 - smoothstep(50.0 * 50.0, 72.0 * 72.0, d2);
-            float3 blade = input.positionOS;
+            float3 blade = UNITY_MATRIX_M[0].z != 0.0 ? input.crownOS : input.positionOS;
             // A shrinking clump loses width and height together. Bring its
             // replacement in slightly faster to keep coverage even midway.
             float weight = nearFade * (2.0 - nearFade) * farFade;
@@ -60,8 +61,16 @@ Shader "Aaris/Distant Grass"
                 // Static variation in world space. No camera-facing rotation,
                 // lighting texture, cutout, blending or extra shadow caster.
                 half variation = frac(dot(root.xz, float2(.1749, .3571)));
-                half3 leaf = lerp(half3(.037, .071, .015), half3(.19, .255, .062),
-                    saturate(input.positionOS.y + .06h));
+                // Match the orientation codes in Fill. Material and rest
+                // height stay independent of distance and camera rotation.
+                bool bush = UNITY_MATRIX_M[0].z != 0.0;
+                half dry = UNITY_MATRIX_M[0].x + UNITY_MATRIX_M[0].z < 0.0 ? 1.0h : 0.0h;
+                half3 baseLeaf = lerp(half3(.037, .071, .015), half3(.085, .062, .025), dry);
+                half3 tip = lerp(half3(.19, .255, .062), half3(.39, .30, .115), dry);
+                half height = bush ? input.crownOS.y : input.positionOS.y;
+                half3 leaf = lerp(baseLeaf, tip, saturate(height + .06h));
+                if (bush && UNITY_MATRIX_M[0].x != 0.0)
+                    leaf = lerp(half3(.027, .015, .009), half3(.19, .085, .037), height);
                 Light sun = GetMainLight();
                 half3 light = SampleSH(half3(0, 1, 0)) + sun.color * saturate(sun.direction.y) * .61h;
                 half3 colour = leaf * (.83h + .32h * variation) * light;

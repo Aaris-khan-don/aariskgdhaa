@@ -182,6 +182,7 @@ static class MobileDiagnosticsTests
         private bool lowMemoryPending, criticalAssetCleanupPending;
         private bool vegetationRecoveryPending;
         private bool scopedVegetationRangeAvailable;
+        private bool appliedMeadow;
         private float flightResolutionUntil, nextScopedViewCheck;
         private int scopedVegetationTier, worldBudgetWorkFrame = -1;
         private Terrain[] mobileFoliageTiles;
@@ -650,7 +651,24 @@ static class MobileDiagnosticsTests
                         (before == 4 || Shader.GrassRange == compact), "Revealed an unready terrain seam");
                 }
                 Require(Shader.GrassRange == normal &&
+                    Array.TrueForAll(f.terrains, t => t.detailObjectDistance == 40f),
+                    "Wide recovery submitted fully collapsed native detail");
+                AarisDistantGrass.Available = false;
+                f.Tick(++frame, false);
+                Require(Array.TrueForAll(f.terrains, t => t.detailObjectDistance == 40f),
+                    "Restored native detail in a reserved frame");
+                for (int tile = 0; tile < 4; ++tile)
+                {
+                    f.Tick(++frame);
+                    Require(Array.FindAll(f.terrains, t => t.detailObjectDistance == 48f).Length == tile + 1,
+                        "Missing or unpaced native fallback");
+                }
+                Require(Shader.GrassRange == normal &&
                     Array.TrueForAll(f.terrains, t => t.detailObjectDistance == 48f), "Missing wide recovery");
+                AarisDistantGrass.Available = true;
+                f.Tick(++frame);
+                Require(Array.TrueForAll(f.terrains, t => t.detailObjectDistance == 40f),
+                    "Layer reactivation retained the redundant ring");
                 f.worldBudget.Restore();
                 AarisDistantGrass.Available = false;
             }

@@ -38,6 +38,35 @@ public static class AarisDistantGrassQA
     private static AarisDistantGrass.Tile[] Layers(AarisDistantGrass target) =>
         (AarisDistantGrass.Tile[])typeof(AarisDistantGrass).GetField("tiles", Hidden).GetValue(target);
 
+    // The same instance transform selects a silhouette in both GPU passes.
+    // Check the actual stream, including slots that were occupied by a
+    // different kind of plant before the camera crossed a patch boundary.
+    private static void CheckResidentBounds(AarisDistantGrass layer, Matrix4x4[] matrices)
+    {
+        var mesh = (Mesh)typeof(AarisDistantGrass).GetField("tuft", Hidden).GetValue(layer);
+        Check(mesh.vertexCount == 48, "Unexpected distant vertex budget");
+        var slots = (Array)typeof(AarisDistantGrass).GetField("slots", Hidden).GetValue(layer);
+        var type = slots.GetType().GetElementType();
+        int slot = 0;
+        foreach (var cell in slots)
+        {
+            int count = (int)type.GetField("count").GetValue(cell);
+            float radius = (float)type.GetField("radius").GetValue(cell);
+            var bounds = (Bounds)type.GetField("bounds").GetValue(cell);
+            for (int i = 0; i < count; i++)
+            {
+                Matrix4x4 m = matrices[slot * 64 + i];
+                float widthSq = m.m00 * m.m00 + m.m02 * m.m02;
+                float envelope = Mathf.Sqrt(.55f * .55f * widthSq + m.m11 * m.m11);
+                Check(m.m00 == m.m22 && m.m02 == -m.m20 && widthSq > 0f && m.m11 > 0f,
+                    "Degenerate or stale silhouette rotation");
+                Check(envelope <= radius && bounds.Contains(new Vector3(m.m03, m.m13, m.m23)),
+                    "Foreground silhouette can cross the rejection plane");
+            }
+            slot++;
+        }
+    }
+
     // Verify the actual runtime predicate in both normal and scoped views.
     // Float roundoff may keep zero-weight roots, never drop positive ones.
     private static void CheckFadeBoundaries()
@@ -89,7 +118,7 @@ public static class AarisDistantGrassQA
         Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 1600f);
         Call(layer, "OnEnable");
         int samples = 0;
-        long candidates = 0, submitted = 0, batches = 0, splitTufts = 0;
+        long candidates = 0, submitted = 0, batches = 0, splitTufts = 0, outside = 0;
         long allocated = 0, ticks = 0;
         try
         {
@@ -115,13 +144,15 @@ public static class AarisDistantGrassQA
                     submit(default, eye);
                     long elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - started;
                     long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-                    Check(layer.SubmittedTufts <= layer.CandidateTufts, "Duplicated grass instances");
+                    Check(layer.SubmittedTufts + layer.OutsideViewTufts <= layer.CandidateTufts,
+                        "Duplicated grass instances");
                     Check(layer.SubmittedBatches == (layer.SubmittedTufts + 191) / 192,
                         "Empty or partially packed interior batch");
                     if (step >= 0)
                     {
                         candidates += layer.CandidateTufts;
                         submitted += layer.SubmittedTufts;
+                        outside += layer.OutsideViewTufts;
                         batches += layer.SubmittedBatches;
                         splitTufts += layer.BulkSplitTufts;
                         allocated += bytes;
@@ -132,10 +163,12 @@ public static class AarisDistantGrassQA
             }
             var matrices = (Matrix4x4[])typeof(AarisDistantGrass).GetField("resident", Hidden).GetValue(layer);
             Check(Array.Exists(matrices, m => m.m33 == 1f), "No painted roots resident");
+            CheckResidentBounds(layer, matrices);
             Debug.Log($"AARIS_GRASS_TRAVEL samples={samples} managedBytes={allocated} " +
                 $"meanCpuMs={ticks * 1000d / System.Diagnostics.Stopwatch.Frequency / samples:F4}");
             Debug.Log($"AARIS_GRASS_SUBMISSION candidates={candidates} submitted={submitted} " +
-                $"batches={batches} fullPatchSplitTufts={splitTufts}");
+                $"batches={batches} fullPatchSplitTufts={splitTufts} outside={outside}");
+            Check(outside > 0, "No partially visible patch was trimmed");
             Check(submitted > 0 && submitted * 100 < candidates * 95,
                 "Island traversal did not remove at least 5% collapsed roots");
             Check(splitTufts > 0 && splitTufts <= submitted, "Fully visible split path was not exercised");
@@ -184,7 +217,8 @@ public static class AarisDistantGrassQA
             CheckFadeBoundaries();
             CheckMovement(world);
             var source = Terrain.activeTerrains[0];
-            var grass = Array.Find(source.terrainData.detailPrototypes, p => p.prototype &&
+            var prototypes = source.terrainData.detailPrototypes;
+            var grass = Array.Find(prototypes, p => p.prototype &&
                 p.prototype.name == "Grass_B" && p.useInstancing);
             Check(grass != null, "Missing production meadow mesh");
             var template = source.materialTemplate;
@@ -306,6 +340,28 @@ public static class AarisDistantGrassQA
             Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 1600f);
             Call(layer, "OnDisable");
             Check(Sample("disabled", 50, 0, false) == 0, "Camera callback leaked");
+            Check(Shader.GetGlobalFloat("_AarisPaintedCanopies") == 0f, "Left painted bushes shortened");
+
+            foreach (string name in new[] { "GrassDry_A", "Bush_A", "Fern_A" })
+            {
+                var plant = Array.Find(prototypes, p => p.prototype && p.prototype.name == name && p.useInstancing);
+                Check(plant != null, "Missing production detail " + name);
+                Object.DestroyImmediate(layer.gameObject);
+                data.detailPrototypes = new[] { plant };
+                data.SetDetailLayer(0, 0, 0, counts);
+                tile.Flush();
+                int close = Sample(name + "Native", 10, 0, false);
+                layer = AarisDistantGrassBake.Prepare(scene);
+                Check(layer, "Unrepresented detail " + name);
+                Call(layer, "OnEnable");
+                int near = Sample(name, 10, 0, false);
+                Check(close > 100 && Math.Abs(near - close) < close * .05f, "Lost close detail " + name);
+                int[] path = Sweep(name, false);
+                for (int i = 0; i < Stops.Length; ++i)
+                    if (Stops[i] <= 60) Check(path[i] > 0, "Missing " + name + " at " + Stops[i]);
+                Check(path[13] == 0, "Exceeded horizon for " + name);
+                Call(layer, "OnDisable");
+            }
             Debug.Log("AARIS_DISTANT_GRASS_PASS");
             exit = 0;
         }

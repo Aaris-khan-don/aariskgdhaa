@@ -23,6 +23,7 @@ namespace Aaris.MapReview
 
         private readonly Plane[] planes = new Plane[6];
         private readonly Matrix4x4[] visible = new Matrix4x4[BatchSize];
+        private MaterialPropertyBlock coverProperties;
         private Bush[] bushes;
         private AarisChunkSpatialIndex spatialIndex;
         private Vector2 queryOrigin;
@@ -86,6 +87,10 @@ namespace Aaris.MapReview
                 }
             }
             bushes = loaded;
+            // This mesh shares the terrain graph but is never represented
+            // in the painted detail layer. Keep rifle cover at full size.
+            coverProperties ??= new MaterialPropertyBlock();
+            coverProperties.SetFloat(AarisDistantGrass.CanopyId, 0f);
             RenderPipelineManager.beginCameraRendering += Submit;
         }
 
@@ -109,6 +114,7 @@ namespace Aaris.MapReview
             var render = new RenderParams(material)
             {
                 camera = camera,
+                matProps = coverProperties,
                 layer = gameObject.layer,
                 renderingLayerMask = 257,
                 receiveShadows = true,
