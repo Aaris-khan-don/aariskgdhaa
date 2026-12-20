@@ -81,6 +81,25 @@ namespace Aaris.MapReview.Editor
                     UpdateIndex.Invoke(fixture.Index, null);
                     Check(fixture.Roof.enabled && fixture.Queries == 1,
                         "cached-world-ceiling-protects-tall-roof-despite-terrain-only-altitude");
+                    Physics.SyncTransforms();
+                    var probe = typeof(AarisOfflineDrop).GetMethod("LandingProbeLength",
+                        BindingFlags.Static | BindingFlags.NonPublic);
+                    foreach (float speed in new[] { 3f, 9.5f, 18f })
+                    {
+                        object[] args = { -speed, 0f };
+                        float length = (float)probe.Invoke(null, args);
+                        float prepareHeight = (float)args[1];
+                        float clearance = .48f + speed * .14f - .05f;
+                        Vector3 start = fixture.Roof.bounds.center;
+                        start.y = fixture.Roof.bounds.max.y + clearance + .75f;
+                        Check(clearance < prepareHeight && clearance > .48f &&
+                            physics.Raycast(start, Vector3.down, out RaycastHit hit, length) &&
+                            hit.collider == fixture.Roof &&
+                            Mathf.Abs(hit.distance - .75f - clearance) < .001f,
+                            "roof-detected-before-contact-at-" + speed);
+                        Check(!physics.Raycast(start + Vector3.up * .1f, Vector3.down, out _, length),
+                            "roof-probe-stays-bounded-at-" + speed);
+                    }
                     Check(fixture.ReachesFloor(250f), "native-capsule-lands-on-raised-roof");
                 }
 
