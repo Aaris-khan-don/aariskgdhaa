@@ -118,17 +118,28 @@ running while `CF` saves a new broker or `CD` selects a hosting account.
 
 ## Gemini bug audit
 
-On a phone with the existing CD release updater, run this once in Termux Bash.
+On a phone with the CD release updater, run this once at the Android Termux
+Bash prompt. Load only the shortcut file. Replaying the entire shell startup
+file can launch another tmux session or Linux guest before GA runs.
 
 ```bash
-CD --terminal && . ~/.bashrc && GA
+CD --terminal && . ~/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh && GA
 ```
 
-Subsequent sessions use **GA**. If your shell startup file is a symlink and
-doesn't load the installed functions, use the explicit source line in the
-install section above. A new phone needs the normal command installation
-and a saved CD selection. When changing machines, use **GA logout** on the
-old host before switching, then **CD** and **GA**. GA can run the existing
+If CD already verified the terminal and you see a tmux status bar, use the
+default detach keys **Ctrl+B**, then **D**. Return to the Termux prompt.
+If Google sign-in has started, continue there. Otherwise run just this line
+to activate the installed shortcut without repeating the handover.
+
+```bash
+. ~/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh && GA
+```
+
+Use **GA** in subsequent Termux sessions. The second command also works if
+your shell startup file skips the shortcuts. A new phone needs the normal
+command installation and a saved CD selection. When changing machines,
+use **GA logout** on the old host before switching, then **CD** and **GA**.
+GA can run the existing
 terminal-only connection for the saved selection. It never searches other
 accounts. Use a host you trust with the Google session.
 
