@@ -42,7 +42,11 @@ class BalancedGtAndFleet(unittest.TestCase):
         self.assertIn("new Vector3(lateral, rolling, rolling)", build)
         self.assertIn("widthMetres / bounds.size.x", build)
         self.assertIn("lengthMetres / bounds.size.z", build)
-        self.assertIn("mesh.transform.localScale *= Mathf.Clamp(scale, .01f, 50f)", build)
+        gt, uniform = build.split("new Vector3(lateral, rolling, rolling));", 1)[1].split(
+            "float uniform = Mathf.Clamp(scale, .01f, 50f);", 1)
+        self.assertIn("if (!TryGetVisualBoundsLocal(root.transform, out bounds))", gt)
+        self.assertIn('FallBackToVerifiedModel(typeIndex, "model scale");', gt)
+        self.assertIn("mesh.transform.localScale *= uniform;", uniform)
         self.assertIn("AlignEmbeddedTyresToRoad(root.transform, mesh.transform, embeddedWheels)", build)
         self.assertIn("motor.FitShellAndWheelbase(bounds)", build)
         gt = next(i for i in CATALOG["vehicles"] if i["id"] == "GT")

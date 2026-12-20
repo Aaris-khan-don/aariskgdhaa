@@ -30,6 +30,8 @@ def fixture_source():
         ("/* PRODUCTION_BOUNDS_METHOD */",
          "internal static bool TryGetVisualBoundsLocal(Transform localSpace,\n"
          "            Transform subtree, out Bounds combined)"),
+        ("/* PRODUCTION_SCALE_METHOD */",
+         "internal static Bounds ScaleVehicleBounds(Bounds measured, Vector3 pivot, float factor)"),
         ("/* PRODUCTION_ACCUMULATE_METHOD */",
          "private static void AccumulateLocalBounds(Bounds meshBounds, Matrix4x4 toLocal,\n"
          "            ref Bounds combined, ref bool found)"),

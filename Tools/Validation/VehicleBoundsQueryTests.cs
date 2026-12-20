@@ -104,6 +104,7 @@ namespace Aaris.MapReview
         /* PRODUCTION_BOUNDS_FIELDS */
         /* PRODUCTION_BOUNDS_METHOD */
         /* PRODUCTION_ACCUMULATE_METHOD */
+        /* PRODUCTION_SCALE_METHOD */
         public static bool BuffersClear =>
             (visualBoundsFilters==null || visualBoundsFilters.Count==0) &&
             (visualBoundsSkins==null || visualBoundsSkins.Count==0);
@@ -153,6 +154,17 @@ internal static class VehicleBoundsMethodTests
                   "mesh axes or authored skin bounds changed");
             Check(Aaris.MapReview.AarisVehicleWorld.BuffersClear,
                   "component references survived a bounds query");
+        }
+        // An off-centre model includes geometry on both sides of its pivot.
+        // Check transformed corners independently of the centre/size formula.
+        var measured=new Bounds(new Vector3(2,3,-4),new Vector3(8,2,6));
+        var pivot=new Vector3(1,-2,-3);
+        foreach(float scale in new[]{.01f,.75f,1f,2f,50f})
+        {
+            Bounds fit=Aaris.MapReview.AarisVehicleWorld.ScaleVehicleBounds(measured,pivot,scale);
+            Check(Near(fit.min.x,1-3*scale)&&Near(fit.max.x,1+5*scale),"lateral fit");
+            Check(Near(fit.min.y,-2+4*scale)&&Near(fit.max.y,-2+6*scale),"vertical fit");
+            Check(Near(fit.min.z,-3-4*scale)&&Near(fit.max.z,-3+2*scale),"longitudinal fit");
         }
         Check(Transform.filterQueries==80&&Transform.skinQueries==80,
               "unexpected repeated component searches");
