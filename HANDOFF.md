@@ -1,3 +1,13 @@
+## 2026-12-20 — Final swipe travel before Android loading
+
+[PR #401](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/401) merged as c7498d71e20ac0dd86c2cb3b736701ae0c118c1b from ea54fd6cfbcc88c784bcf7beb8ecf260c685a07f on 42429457acfd6f1813cb1a81d7671be5501c34db. The selected checkout fast-forwarded cleanly. All three changed files matched the tested versions. HEAD, origin/main and canonical main matched tree b6020dcc8c270ebdae19b9af58723bc5c7f2d51a. The branch workflow, three PR workflows and five main workflows passed.
+
+PreUpdate now recognizes an owned Ended sample using the same TryFinishLook rule as the foot, flight, Fire and Gloo Wall handlers. A short swipe can deliver its entire turn in that sample. Keep the previous owner priority, sensitivity, shot timing, normal loading windows and bounded turn protection. Unowned, contradictory and canceled releases do not create extra turn reservations.
+
+The old Android pass missed 32/32 valid turns in 120 controlled release cases. The new pass marked all 32 and none of the other 88. At 720p the next-frame optional model request was admitted in 16/16 fast cases before and 0/16 after. An expanded 5,760-case simulation across eight directions at 15–120 Hz passed against matched frame budgets. Slow frames can independently block loading. Merged source passed 43,842 Android and 606 each Editor and desktop streaming checks. Also passed 194 Python tests, 24,758 tree clearance comparisons, 853,524 runtime checks, 337,513 diagnostics assertions and mobile hotpaths. Android release and development reference compilation passed. Editor reference compilation had three existing unused-field warnings.
+
+No APK built. Phone touch routing, CPU/GPU frame times and visible hitches around foliage, descent, travel and combat still need device evidence. These checks measure admission decisions and simulated inputs.
+
 ## 2026-12-20 — Android performance gestures during travel and combat
 
 [PR #400](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/400) merged as 42429457acfd6f1813cb1a81d7671be5501c34db from 7bf8d3ede819d775c159e832668227eeb175abd0 on ec556a58310c39f72261784f82bbc1ad5c0c0d03. The selected checkout fast-forwarded cleanly. All three changed files matched the tested versions. HEAD, origin/main and canonical main matched tree 74913a829cf5325746c6be1eb7de70c189f3ef9c. The branch workflow, three PR workflows and five main workflows passed.
