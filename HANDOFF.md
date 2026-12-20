@@ -1,3 +1,11 @@
+## 2026-12-20 — Immediate swipe without a touchdown camera snap
+
+[PR #376](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/376) merged as 866a8ba2a7c62ab7d494a7834dd4389cb9c0216d from c6a3ab9cc93f4850b6e8d3e469f1e97bc2e12df9 on 2ba8c4c50db2c0f1770c6387b0c517ea6ccbb00f. Four PR, one branch push and seven main workflows passed. Fast-forwarded the existing clean checkout. Verified HEAD, origin/main, canonical main, both files and the tested tree 8a9b6f412ccb70449175c46d6976bdd3daf99c8c.
+
+A quarter-degree first-frame swipe cancelled the landing spring. On the Unity island route the old 30 Hz motor moved the camera up to 2.0381 m in a frame. Keep the gesture rotation on the arm, velocity and sight immediately while bounding the residual recentering. No change to swipe sensitivity, the collision sweep or active fire and ADS precedence. The new firing-route fixture checks first-frame response and keeps the no-input route available.
+
+Unity 6000.3.26f1 showed maxima of 0.7000 m at 30 Hz and 0.3500 m at 60 Hz with 0.3840 and 0.3715 degrees of first-frame yaw including natural shoulder drift. Hip fire and iron sights passed at the native tree with 114/234 contact frames and no flagged jumps. The first rerun with tightened test bounds was interrupted by a host shutdown. After recovery the shared validation of the same PR passed both tightened routes and reproduced a 1.9702 m pre-fix failure. Android and development symbol compiles, 57 Python cases, jump contact and hot path guards passed. Multi-rate testing requires fresh ammo per sweep. No APK or device timing evidence. Next useful evidence is matched cold and warmed frame traces on device during arrivals and turns.
+
 ## 2026-12-20 — Raised-surface landing preparation
 
 [PR #373](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/373) merged as 2ba8c4c50db2c0f1770c6387b0c517ea6ccbb00f from 547ec9415d0a0bb7a9400412c309d3de5df1313b on 39e9cf9f7842d9103509c59d0bffb70a402e310a. Updated the isolated copy after #372 landed, reran validation, then fast-forwarded the existing checkout. Verified clean main, origin/main, canonical remote, tested tree 77a0a69c51f45b1d62fead114d49ea98974bfe1c and both changed files. All three PR, two branch push and six main push checks passed.
