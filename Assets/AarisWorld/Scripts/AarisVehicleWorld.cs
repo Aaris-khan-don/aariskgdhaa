@@ -241,6 +241,44 @@ namespace Aaris.MapReview
         private Terrain[] terrainCache;
         private float nextTerrainRefresh;
         private float nextPoll;
+        private VehicleBuildWindow buildWindow;
+
+        // A poll may have two ready cars, even on the first frame after
+        // a move. Carry the remaining work across one frame without opening
+        // a new 300 ms window or keeping a stale bay, motor or parking victim.
+        private struct VehicleBuildWindow
+        {
+            private float deadline;
+            private int probesSpent, unloadsSpent;
+            internal bool Resumed { get; private set; }
+            internal bool attempted;
+
+            internal void Begin(float now, ref float nextPoll, ref int probes, ref int unloaded)
+            {
+                attempted = false;
+                Resumed = now < deadline;
+                if (Resumed)
+                {
+                    probes = probesSpent;
+                    unloaded = unloadsSpent;
+                    nextPoll = deadline;
+                }
+                deadline = 0f;
+            }
+
+            internal bool YieldIfAttempted(int limit, float now, ref float nextPoll, int probes, int unloaded)
+            {
+                if (!attempted) return false;
+                if (!Resumed && limit > 1)
+                {
+                    probesSpent = probes;
+                    unloadsSpent = unloaded;
+                    deadline = nextPoll;
+                    nextPoll = now;
+                }
+                return true;
+            }
+        }
 #if UNITY_ANDROID && !UNITY_EDITOR
         // Prediction is ONLY a low-priority vehicle FBX prefetch hint.
         // Spawn/unload distance, physical gameplay and original art stay unchanged.
@@ -3284,7 +3322,7 @@ namespace Aaris.MapReview
                 // teardown slot. Critical memory still drains immediately.
                 if (now >= parkedCacheAllowedAt)
                 {
-                    if (AarisMobileStreamingFrameGate.IsConstrainedDevice())
+                    if (AarisMobileStreamingFrameGate.PaceOptionalWork)
                     {
                         if (!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement()) return;
                     }
@@ -3315,6 +3353,9 @@ namespace Aaris.MapReview
             if (now < nextPoll) return;
 #endif
             nextPoll = now + .3f;
+            int spawnProbes = 0;
+            int unloaded = 0;
+            buildWindow.Begin(now, ref nextPoll, ref spawnProbes, ref unloaded);
             // One native Transform read per poll, not one per vehicle record.
             Vector3 playerPosition = player.position;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -3333,7 +3374,7 @@ namespace Aaris.MapReview
             // Sample once per existing 300 ms poll; never add Update-time
             // physics, visibility queries, allocations or predictive spawns.
             Vector3 predictedPrewarmPosition = playerPosition;
-            if (hasPrewarmSample)
+            if (!buildWindow.Resumed && hasPrewarmSample)
             {
                 float elapsed = now - previousPrewarmTime;
                 if (elapsed >= 0.15f && elapsed <= 1.5f)
@@ -3353,12 +3394,14 @@ namespace Aaris.MapReview
                     }
                 }
             }
-            previousPrewarmPosition = playerPosition;
-            previousPrewarmTime = now;
-            hasPrewarmSample = true;
+            if (!buildWindow.Resumed)
+            {
+                previousPrewarmPosition = playerPosition;
+                previousPrewarmTime = now;
+                hasPrewarmSample = true;
+            }
 #endif
-            int active = 0, built = 0, unloaded = 0;
-            int spawnProbes = 0;
+            int active = 0, built = 0;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Compare pacing to the actual display/target combination, not
             // a fixed 45 FPS threshold. On 60 Hz at target 30 FPS, a healthy
@@ -3473,7 +3516,11 @@ namespace Aaris.MapReview
             // No speculative imports on sustained slow frames.
             if (deferCosmetics) closestType = -1;
 #endif
-            if (closestType >= 0) StartAuthoredBodyPrewarm(closestType);
+            // Finish the queued placement without starting a second preload.
+            if (!buildWindow.Resumed)
+            {
+                if (closestType >= 0) StartAuthoredBodyPrewarm(closestType);
+            }
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (AarisMobileStreamingFrameGate.IsConstrainedDevice())
             {
@@ -3553,6 +3600,10 @@ namespace Aaris.MapReview
                     if (parkedVictim == null) break;
                 }
 
+                // Only schedule the follow-up if another candidate exists.
+                // Recheck its distance and ownership before any native work.
+                if (buildWindow.YieldIfAttempted(spawnBudgetPerPoll, now, ref nextPoll, spawnProbes, unloaded))
+                    break;
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // Never race a synchronous second copy of the same model
                 // against async activation. A stuck clone gets a bounded
@@ -3652,6 +3703,8 @@ namespace Aaris.MapReview
                 // fail here, even after five-ray placement succeeded.
                 // Evicting the old car first would leave the player with
                 // zero visible vehicles in a formerly full 10-car stream.
+                // A failed build can already have instantiated a hierarchy.
+                buildWindow.attempted = true;
                 if (!Build(record, pos))
                 {
                     record.nextProbe = now + 3.0f;

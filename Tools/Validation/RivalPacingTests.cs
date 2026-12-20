@@ -573,6 +573,46 @@ internal sealed class RivalPacingTests
         Console.WriteLine("CAMERA_PROBE_PASS actors=100 swipe=2 quiet=3 outlier=1 warp=2");
     }
 
+    static void TestCrowdedArrival()
+    {
+        foreach (bool limited in new[] { true, false })
+        {
+            AarisMobileStreamingFrameGate.constrained = limited;
+            var wave = CameraWave();
+            // Six contacts enter together. Roster order is the reverse of range.
+            for (int i = 0; i < 6; ++i)
+                wave.rivalSpatialPositions[i] = new Vector3(75 - 14 * i, 0, 0);
+            probeMs = 9f;
+            wave.WakeDormantRivalsNearPlayer(Vector3.zero, .1f);
+            wave.Step(.1f, 60);
+            Console.WriteLine("RIVAL_ARRIVAL limited=" + limited + " probes=" + probes + " first=" + firstSlot);
+            Check(probes == 1 && turns == 0, "Slow contact stacked more wakeups on its frame");
+            Check(firstSlot == 5, "Roster order delayed the closest contact");
+            wave.Step(.12f, 60);
+            Check(probes == 1 && firstSlot == 4, "Remaining arrivals lost priority");
+
+            // A second relocation can arrive before the first backlog drains.
+            wave.rivalSpatialPositions[99] = new Vector3(1001, 0, 0);
+            wave.WakeDormantRivalsNearPlayer(new Vector3(1000, 0, 0), .14f);
+            wave.Step(.14f, 60);
+            Check(firstSlot == 99 && probes == 1, "Obsolete contacts blocked the current location");
+            probeMs = 0f;
+            for (int i = 0; i < 8; i++) wave.Step(.16f + i / 60f, 60);
+            foreach (var actor in wave.rivals)
+                Check(float.IsPositiveInfinity(actor.probeAt) && actor.count == 0,
+                    "Arrival lost a probe or advanced the independent combat clock");
+
+            wave = CameraWave();
+            wave.rivalSpatialPositions[99] = wave.rivalSpatialPositions[98] =
+                wave.rivalSpatialPositions[97] = Vector3.zero;
+            wave.WakeDormantRivalsNearPlayer(Vector3.zero, .1f);
+            wave.Step(.1f, 60);
+            Check(firstSlot == 97 && float.IsPositiveInfinity(wave.rivals[99].probeAt),
+                "Cheap tied contacts failed to share a frame");
+        }
+        AarisMobileStreamingFrameGate.constrained = true;
+    }
+
     void TestThreatSelection()
     {
         var random = new System.Random(68410);
@@ -884,6 +924,7 @@ internal sealed class RivalPacingTests
         TestContendedDormantTurns();
         TestSwipePressure();
         TestCameraProbeCost();
+        TestCrowdedArrival();
         new RivalPacingTests(true).TestMeasuredSearches();
         new RivalPacingTests(true).TestPrimaryBudget();
         TestPatrolProgress();

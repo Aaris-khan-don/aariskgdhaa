@@ -645,6 +645,17 @@ internal static class StreamingAdmissionTests
         {
             /* VEHICLE_STAGE_FIT */
         }
+        internal int retired, indexed;
+        internal void Expire(float now, float expiresAt)
+        {
+            /* VEHICLE_EXPIRY */
+            retired++;
+        }
+        internal void Index()
+        {
+            /* INDEX_GUARD */
+            indexed++;
+        }
         internal VehicleWait()
         {
             prefabs[0] = safeBodyPrefabs[0];
@@ -658,6 +669,90 @@ internal static class StreamingAdmissionTests
             /* RESIDENT_CLOCK */
             /* RESIDENT_CHECK */
         }
+    }
+
+    private struct VehicleBuildWindow { /* VEHICLE_BUILD_WINDOW */ }
+
+    private static void VehicleBuildSlices()
+    {
+        foreach (int hz in new[] { 20, 30, 45, 60, 90, 120 })
+        {
+            var window = new VehicleBuildWindow();
+            float deadline = 0f;
+            int placed = 0, windows = 0, probes = 0, unloaded = 0;
+            for (int f = 1; f <= hz * 3; ++f)
+            {
+                float now = (float)f / hz;
+                if (now < deadline) continue;
+                deadline = now + .3f;
+                probes = unloaded = 0;
+                window.Begin(now, ref deadline, ref probes, ref unloaded);
+                bool fresh = !window.Resumed;
+                Check(fresh == (probes == 0), "Wrong continuation state");
+                if (fresh) windows++;
+                else Check(probes == 3 && unloaded == 1, "Second frame reset the probe or retirement limit");
+                Check(!window.YieldIfAttempted(2, now, ref deadline, probes, unloaded), "Skipped first car");
+                window.attempted = true;
+                placed++;
+                Check(window.YieldIfAttempted(2, now, ref deadline, probes + 3, unloaded + 1),
+                    "Two vehicle builds shared one frame");
+                Check(fresh ? deadline == now : Math.Abs(deadline - (now - 1f / hz + .3f)) < .0001f,
+                    "Continuation slipped or restarted the original polling deadline");
+            }
+            Check(windows >= 9 && windows <= 10 && placed == windows * 2, "Vehicle throughput changed");
+
+            window = new VehicleBuildWindow();
+            probes = unloaded = 0;
+            deadline = 1.3f;
+            window.Begin(1f, ref deadline, ref probes, ref unloaded);
+            window.attempted = true; // Failure after native construction also consumes a frame.
+            Check(window.YieldIfAttempted(1, 1f, ref deadline, 1, 0) && deadline == 1.3f,
+                "Single-build device inherited a second native slot");
+            window.Begin(2f, ref deadline, ref probes, ref unloaded);
+            deadline = 2.3f;
+            window.attempted = true;
+            window.YieldIfAttempted(2, 2f, ref deadline, 7, 3);
+            deadline = 4.3f;
+            window.Begin(4f, ref deadline, ref probes, ref unloaded);
+            Check(probes == 0 && unloaded == 0 && deadline == 4.3f && !window.attempted,
+                "Expired arrival carried work through a long pause");
+        }
+        Console.WriteLine("VEHICLE_BUILD_WINDOW_PASS clocks=6");
+    }
+
+    private static void TemporaryPressureExclusions()
+    {
+        Configure(8192, "Adreno 740", 60);
+        var world = new VehicleWait();
+        for (int f = 1; f <= 5; ++f)
+        {
+            Frame(f);
+            AarisMobileStreamingFrameGate.MarkSeverePressure();
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            if (f == 1) AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Turn, 0);
+            if (f == 2) Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(), "Missing scene owner");
+            if (f == 3) AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
+            if (f < 5) world.Expire(4f, 1f);
+            world.Index();
+            Console.WriteLine("TEMPORARY_BUDGET frame=" + f + " retired=" + world.retired + " indexed=" + world.indexed);
+            Check(world.retired == (f >= 4 ? 1 : 0), "Parked cache expired on a protected frame");
+            Check(world.indexed == (f == 5 ? 1 : 0), "District index escaped the shared frame budget");
+        }
+        Frame(6);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(!AarisMobileStreamingFrameGate.PaceOptionalWork, "Temporary protection stuck");
+        world.Expire(4f, 1f);
+        world.Index();
+        Check(world.retired == 2 && world.indexed == 2, "Healthy parallel policy changed");
+
+        Frame(7);
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        AarisMobileStreamingFrameGate.ReserveLowMemoryNotificationFrame();
+        world.parkedCacheAllowedAt = 60f;
+        world.Expire(4f, 1f);
+        Check(world.retired == 3, "Low memory eviction deferred");
     }
 
     private static void VehicleArrivalDuringJitter()
@@ -3145,6 +3240,8 @@ internal static class StreamingAdmissionTests
         LateMainThread();
         VehicleFrameRecovery();
         VehicleArrivalDuringJitter();
+        VehicleBuildSlices();
+        TemporaryPressureExclusions();
         VehicleProgress();
         RosterProgress();
         IntermittentPacing();

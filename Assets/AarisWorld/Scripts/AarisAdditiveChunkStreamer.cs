@@ -699,7 +699,7 @@ namespace Aaris.MapReview
             if (spatialReady || spatialIndex == null) return;
 #if UNITY_6000_0_OR_NEWER
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (AarisMobileStreamingFrameGate.IsConstrainedDevice() &&
+            if (AarisMobileStreamingFrameGate.PaceOptionalWork &&
                 !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.Index))
                 return;
 #endif
