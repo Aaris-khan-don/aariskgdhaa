@@ -1,3 +1,13 @@
+## 2026-12-20 — Mobile grass range, tree detail and tactical controls
+
+[PR #365](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/365) merged as 110bb6a80c9798d968ef90e338e39e77ee797687 from 90dda5aea280fa86db98fa4dd285dbf951b79d11 on 8951483e5df033887dd21420db0a2d1809ab44fa. The fetched main tree 191afb26df2088c42aedce3d22c1434141e1fc02 exactly matches the reviewed change. Seven PR workflows passed, two were skipped by their conditions, and all twelve main push workflows passed.
+
+The Android island build copy now bakes real meadow roots and draws instanced tufts through the native grass fade, with a 50 to 72 m outer fade and an extra prepared patch around the camera. The seven tree prefabs blend with projected size. Terrain data, trunk colliders and mesh references are unchanged. Tactical controls now cancel interrupted holds and steer cover by absolute pointer travel.
+
+Unity 6000.3.26f1 processed all four terrain tiles. The native grass probe passed wide, scoped, turn and teardown checks with zero managed bytes over 256 warmed camera submissions. The fixed 58-degree test view retained visible blades at 50 m. Seven standalone tree types rendered before and after. The terrain LOD sweep ran, but the separate distance loop initially held the camera still. The corrected probe's final run was interrupted. Play Mode passed 239 combat checks, 43 compact HUD checks and 419 tactical checks over three matches. Both Android-symbol C# configurations compiled. All 35 local validation suites passed again on the merged sources.
+
+Pending work when the original selected host is available again includes verifying its working state and safely fast-forwarding the existing checkout to main. The last confirmed clean host revision was 8951483e5df033887dd21420db0a2d1809ab44fa. Reconcile the interrupted probe before repeating AarisTreeTravelQA. Use the forest firing sweeps and an owner-authorized Android test to check rapid turns, tree transitions, native touch and GPU frame times. No player build ran.
+
 ## 2026-12-20 — Empty vehicle support queries during travel
 
 [PR #362](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/362) merged as 8951483e5df033887dd21420db0a2d1809ab44fa from 2dff23dd1504fe7611726c7a6be42389808b27d6 on 1b3f63f71f59c5c79d5b25e19d6ce7f0c0e4f62b. Canonical main and the clean selected checkout matched tree e09d474369a4e8efd07471fe985cbb5f2379169e and both tested files after fast-forward. Four PR checks and one branch workflow passed.
