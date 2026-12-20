@@ -71,7 +71,11 @@ class RealMetreVehicleFit(unittest.TestCase):
         self.assertIn("Mathf.Clamp(lengthMetres, 3.35f, 5.50f)", fit)
         self.assertIn("Mathf.Min(widthMetres / bounds.size.x,", fit)
         self.assertIn("lengthMetres / bounds.size.z)", fit)
-        self.assertIn("mesh.transform.localScale *= Mathf.Clamp(scale, .01f, 50f)", fit)
+        uniform = fit.split("float uniform = Mathf.Clamp(scale, .01f, 50f);", 1)[1].split(
+            "Vector3 measuredPosition =", 1)[0]
+        self.assertIn("mesh.transform.localScale *= uniform;", uniform)
+        self.assertIn("bounds = ScaleVehicleBounds(bounds, mesh.transform.localPosition, uniform);", uniform)
+        self.assertNotIn("TryGetVisualBoundsLocal(", uniform)
         # The physical fit still preserves the rolling tyre axes. A later
         # source-specific GT correction may widen only the detached body shell.
         pre_physics, post_physics = fit.split("motor.FitShellAndWheelbase(bounds);", 1)

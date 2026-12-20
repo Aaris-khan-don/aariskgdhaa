@@ -9,8 +9,7 @@ namespace Aaris.MapReview
 {
     // A single construction owns these four authored identities. This value
     // never survives in a static cache or retains a streamed-out hierarchy.
-    // Bounds stay live: facing, uniform fit and tyre grounding still measure
-    // the geometry after each transform change, exactly as before.
+    // Facing and tyre grounding still measure the current wheel geometry.
     internal readonly struct AarisResolvedVehicleWheels
     {
         internal readonly Transform Root, FrontLeft, FrontRight, RearLeft, RearRight;
@@ -507,6 +506,14 @@ namespace Aaris.MapReview
                 filters.Clear();
                 skins.Clear();
             }
+        }
+
+        // All geometry measured during fitting belongs to one direct child.
+        // A positive uniform scale preserves its projected extrema, even if
+        // the model pivot is offset or its local axes have been rotated.
+        internal static Bounds ScaleVehicleBounds(Bounds measured, Vector3 pivot, float factor)
+        {
+            return new Bounds(pivot + (measured.center - pivot) * factor, measured.size * factor);
         }
 
         private static void AccumulateLocalBounds(Bounds meshBounds, Matrix4x4 toLocal,
@@ -2995,17 +3002,18 @@ namespace Aaris.MapReview
                     .01f, 50f);
                 mesh.transform.localScale = Vector3.Scale(
                     mesh.transform.localScale, new Vector3(lateral, rolling, rolling));
+                if (!TryGetVisualBoundsLocal(root.transform, out bounds))
+                {
+                    FallBackToVerifiedModel(typeIndex, "model scale");
+                    Destroy(root);
+                    return false;
+                }
             }
             else
             {
-                // All other cars preserve original uniform isotropic fit.
-                mesh.transform.localScale *= Mathf.Clamp(scale, .01f, 50f);
-            }
-            if (!TryGetVisualBoundsLocal(root.transform, out bounds))
-            {
-                FallBackToVerifiedModel(typeIndex, "model scale");
-                Destroy(root);
-                return false;
+                float uniform = Mathf.Clamp(scale, .01f, 50f);
+                mesh.transform.localScale *= uniform;
+                bounds = ScaleVehicleBounds(bounds, mesh.transform.localPosition, uniform);
             }
             // Keep the body centered in chassis X/Z without dropping the
             // tyres to an arbitrary pivot height. Actual authored wheel
