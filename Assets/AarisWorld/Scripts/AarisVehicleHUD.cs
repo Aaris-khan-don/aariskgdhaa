@@ -14,6 +14,7 @@ namespace Aaris.MapReview
         private readonly List<int> staleFingers = new List<int>(4);
         private AarisVehicleHUD owner;
         private int direction;
+        internal bool OwnsPointer(int id) => fingers.ContainsKey(id);
         private Image ring;
         private Color idleTint;
         public void Initialize(AarisVehicleHUD hud, int command, Image image)
@@ -140,6 +141,15 @@ namespace Aaris.MapReview
             session != null && session.isActiveAndEnabled &&
             !AarisTacticalAwareness.BlocksPlayerInput(session.transform) &&
             session.DrivenCar != null && session.DrivenCar.isActiveAndEnabled && !session.DrivenCar.IsWrecked;
+
+        internal static bool OwnsDrivePointer(int id)
+        {
+            if (activeHud == null || activeHud.session == null || !activeHud.session.IsDriving)
+                return false;
+            foreach (var arrow in activeHud.arrows)
+                if (arrow != null && arrow.OwnsPointer(id)) return true;
+            return false;
+        }
 
         internal static bool CapturesEnter(Vector2 position) => activeHud != null &&
             activeHud.isActiveAndEnabled && activeHud.driveBounds != null &&

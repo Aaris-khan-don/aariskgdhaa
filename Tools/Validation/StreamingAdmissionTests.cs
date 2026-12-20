@@ -67,13 +67,19 @@ namespace UnityEngine
         public bool TryReserveRetirement(float due) { /* FLIGHT_RETIRE */ }
 #endif
     }
+    public static class AarisVehicleHUD
+    {
+        public static int arrow = -1;
+        public static bool OwnsDrivePointer(int id) => id == arrow;
+    }
     public static class AarisBattleHUD
     {
         public static bool HasDueFireInput;
-        public static int fireDrag = -1;
+        public static int fireDrag = -1, button = -1;
         public static Vector2 fireOrigin;
-        public static bool TryGetFireDragOrigin(int id, out Vector2 origin)
+        public static bool TryGetFireDragOrigin(int id, out Vector2 origin, out bool captured)
         {
+            captured = id == button || id == fireDrag;
             origin = fireOrigin;
             return id == fireDrag;
         }
@@ -1357,6 +1363,56 @@ internal static class StreamingAdmissionTests
                     label + " admission");
             AarisBattleHUD.fireDrag = -1;
             AarisBattleHUD.fireOrigin = default;
+        }
+        AarisBattleHUD.InputPlayer = null;
+        Input.touches = Array.Empty<Touch>();
+    }
+
+    private static void ButtonDragTiming()
+    {
+        // Right-side fallback applies only to unclaimed motion. One pointer
+        // holding an action must not swallow another thumb's real turn.
+        foreach (bool driving in new[] { false, true })
+        {
+            Configure();
+            var player = new AarisThirdPersonPlayer { isActiveAndEnabled = !driving };
+            AarisBattleHUD.InputPlayer = player;
+            if (driving) AarisVehicleHUD.arrow = 12;
+            else AarisBattleHUD.button = 12;
+            var held = new Touch { fingerId = 12, phase = TouchPhase.Moved,
+                position = new Vector2 { x = 1150 }, deltaPosition = new Vector2 { x = 40 } };
+            Input.touches = new[] { held };
+            Frame(10);
+            ReadGesture();
+            Check(!AarisMobileStreamingFrameGate.CameraTurning &&
+                AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+                driving ? "Throttle blocked model work" : "Held action blocked model work");
+
+            var other = held;
+            other.fingerId = 13;
+            if (!driving)
+            {
+                AarisBattleHUD.fireDrag = 13;
+                other.position.x = 250;
+                other.deltaPosition = default;
+            }
+            Frame(11);
+            Input.touches = new[] { held, other };
+            ReadGesture();
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Button hid a separate swipe");
+            AarisBattleHUD.fireDrag = -1;
+
+            Frame(15);
+            held.phase = TouchPhase.Ended;
+            Input.touches = new[] { held };
+            ReadGesture();
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Lost button release frame");
+            AarisBattleHUD.button = AarisVehicleHUD.arrow = -1;
+            Frame(16);
+            held.phase = TouchPhase.Moved;
+            Input.touches = new[] { held };
+            ReadGesture();
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Released button blocked fallback");
         }
         AarisBattleHUD.InputPlayer = null;
         Input.touches = Array.Empty<Touch>();
@@ -3244,6 +3300,7 @@ internal static class StreamingAdmissionTests
         LateColliderRelease();
         RivalPacingTests.Run();
         StickTiming();
+        ButtonDragTiming();
         OwnedSwipeTiming();
         RoomStreamDuringTurn();
         RidgeApproach();
