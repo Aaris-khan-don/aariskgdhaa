@@ -2601,8 +2601,18 @@ namespace Aaris.MapReview
                 raise = Mathf.Max(raise, knee - socket);
             }
             float hipSupport = Mathf.Max(.165f - hip, .112f - socket);
-            // The centre ray can be downhill of the chest on a convex bank.
-            // Protect the upper body before bracing the hands or solving feet.
+            // On a crest the centre plane can be below just one hip
+            // socket. Use the same terrain as the knees before solving
+            // the legs, and leave room for the fitted trouser seam.
+            if (flat > .001f)
+            {
+                Vector3 left = leftThigh.position, right = rightThigh.position;
+                hipSupport = Mathf.Max(hipSupport, .174f + actions.ProneSurfaceRise(locomotionHipsBone.position) - hip);
+                hipSupport = Mathf.Max(hipSupport, .122f + actions.ProneSurfaceRise(left) -
+                    Vector3.Dot(left - surface, normal));
+                hipSupport = Mathf.Max(hipSupport, .122f + actions.ProneSurfaceRise(right) -
+                    Vector3.Dot(right - surface, normal));
+            }
             if (flat > .001f && proneChestBone != null)
             {
                 Vector3 chest = proneChestBone.position;

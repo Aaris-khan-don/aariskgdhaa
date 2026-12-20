@@ -29,6 +29,11 @@ namespace Aaris.MapReview
         }
         const int SamplesPerPanel = 9;
         readonly SeamSample[] hemSamples = new SeamSample[4 * SamplesPerPanel];
+        // The front panels can touch halfway up the coat while the hem
+        // stays clear. These rows are weighted mostly to the panel root.
+        const int FrontSamples = 6;
+        readonly SeamSample[] frontSamples = new SeamSample[2 * FrontSamples];
+
         struct StepSupport
         {
             public Vector3 point, normal;
@@ -157,19 +162,24 @@ namespace Aaris.MapReview
                 tailRoots[i]=MakeBone("Coat "+(front?"Front ":"Back ")+(left?"L":"R"),World(anchor),actor.rotation);
                 tailTips[i]=MakeTip("Flexible hem",tailRoots[i],panelLengths[i]*.53f);
                 tailAnchors[i]=hips.InverseTransformPoint(tailRoots[i].position);
+                SeamSample Sample(float u, float v)
+                {
+                    Vector3 seam=World(PanelPoint(wc,i,u,v));
+                    BoneWeight weights=TailWeight(v,0,1);
+                    return new SeamSample {
+                        root=tailRoots[i].InverseTransformPoint(seam),
+                        tip=tailTips[i].InverseTransformPoint(seam),
+                        tipWeight=weights.boneIndex0==1 ? weights.weight0 : weights.weight1
+                    };
+                }
                 for(int row=0;row<3;row++)
                 {
-                    float v=1f-row/9f;
-                    float tipWeight=TailWeight(v,0,1).weight0;
                     for(int col=0;col<3;col++)
-                    {
-                        Vector3 seam=World(PanelPoint(wc,i,col*.5f,v));
-                        hemSamples[i*SamplesPerPanel+row*3+col]=new SeamSample {
-                            root=tailRoots[i].InverseTransformPoint(seam),
-                            tip=tailTips[i].InverseTransformPoint(seam),
-                            tipWeight=tipWeight
-                        };
-                    }
+                        hemSamples[i*SamplesPerPanel+row*3+col]=Sample(col*.5f,1f-row/9f);
+                    if(!front) continue;
+                    float v=(4+row)/9f;
+                    frontSamples[i*FrontSamples+row*2]=Sample(0f,v);
+                    frontSamples[i*FrontSamples+row*2+1]=Sample(.3f,v);
                 }
                 bones[FirstTail+i*2]=tailRoots[i]; bones[FirstTail+i*2+1]=tailTips[i];
             }
@@ -989,6 +999,28 @@ namespace Aaris.MapReview
                     Vector3 floorNormal=supported ? normal : step.normal;
                     Matrix4x4 rootMatrix=tailRoots[i].localToWorldMatrix;
                     Matrix4x4 tipMatrix=tip.localToWorldMatrix;
+                    if(front && supported && laid>.5f)
+                    {
+                        // These points barely follow the flexible tip. Move
+                        // the root and its child together, then solve the hem
+                        // with the remaining clearance on the same frame.
+                        float raise=0f;
+                        for(int j=i*FrontSamples;j<(i+1)*FrontSamples;j++)
+                        {
+                            SeamSample seam=frontSamples[j];
+                            Vector3 p=Vector3.Lerp(rootMatrix.MultiplyPoint3x4(seam.root),
+                                tipMatrix.MultiplyPoint3x4(seam.tip),seam.tipWeight);
+                            float gap=Vector3.Dot(p-floorPoint,floorNormal);
+                            if(gap+raise<.10f)
+                                raise=Mathf.Max(raise,.010f+actions.ProneSurfaceRise(p)-gap);
+                        }
+                        if(raise>0f)
+                        {
+                            tailRoots[i].position+=floorNormal*Mathf.Min(.045f,raise);
+                            rootMatrix=tailRoots[i].localToWorldMatrix;
+                            tipMatrix=tip.localToWorldMatrix;
+                        }
+                    }
                     float lift=0f;
                     int start=i*SamplesPerPanel;
                     for(int j=start;j<start+SamplesPerPanel;j++)
