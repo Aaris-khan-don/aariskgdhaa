@@ -160,6 +160,11 @@ source "$HOME/.bashrc"
 [[ "$OWNER_SETTING" == preserved && "$OLD_SOURCE_READ" == 1 ]] || exit 81
 [[ "$(type -t GA)" == function ]] || exit 84
 [[ "$(GA status 2>&1)" == GA_RUN_CD_FIRST ]] || exit 85
+[[ "$(type -t GH)" == function && "$(type -t gh)" != function ]] || exit 86
+[[ "$(GH status 2>&1)" == GA_RUN_CD_FIRST ]] || exit 87
+GH() { echo existing; }
+source "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh"
+[[ "$(GH)" == existing ]] || exit 88
 CCF --status
 CF --status
 cf --status
@@ -337,6 +342,32 @@ os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
 
     def test_resume_updates_only_reviewed_release_and_uses_new_controller(self):
         self.check_saved_machine_release_update('--resume')
+
+    def test_recovery_only_after_successful_saved_cd(self):
+        self.write_tool("python3", """
+import os, sys
+if sys.argv[1].endswith("switch_controller.py"):
+    print("CD")
+    sys.exit(int(os.environ.get("RC",0)))
+assert sys.argv[1] == "-I" and sys.argv[2].endswith("termux_ga.py")
+assert sys.argv[3:] == ["recover"] and sys.stdin.read() == ""
+print("RECOVER")
+sys.exit(1)
+""")
+        command = ["bash", str(ROOT/"Tools/Codespaces/termux_controller.sh"), "codespace"]
+        def run(option, rc=0):
+            result = subprocess.run([*command, option], env={**self.environment, "RC": str(rc)},
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, rc)
+            return result.stdout.splitlines()
+        self.assertEqual(run("--resume"), ["CD"])
+        marker = self.home/".config/aaris-ai/repos/1476186335/ga-selection.json"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text('"saved"')
+        self.assertEqual(run("--resume"), ["CD", "RECOVER"])
+        self.assertEqual(run("--terminal"), ["CD", "RECOVER"])
+        self.assertEqual(run("--terminal", 2), ["CD"])
+        self.assertEqual(run("--status"), ["CD"])
 
     def test_terminal_updates_reviewed_release_without_account_operations(self):
         self.check_saved_machine_release_update('--terminal')

@@ -59,4 +59,13 @@ if { [[ $# -eq 2 && "$1" == codespace && ( "$2" == --resume || "$2" == --termina
   SCRIPT_DIR="$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces"
 fi
 # Controller reconciles the saved journal under the same transaction lock.
+if [[ $# -eq 2 && "$1" == codespace && ( "$2" == --resume || "$2" == --terminal ) &&
+      -s "$HOME/.config/aaris-ai/repos/1476186335/ga-selection.json" ]]; then
+  python3 "$SCRIPT_DIR/switch_controller.py" "$@" || exit $?
+  # Revalidate the selection after CD releases the lock. Never block a
+  # successful terminal handover on an optional, noninteractive recovery.
+  python3 -I "$SCRIPT_DIR/termux_ga.py" recover </dev/null ||
+    echo 'GA · ऑडिट की स्थिति के लिए GA status चलाएँ।' >&2
+  exit 0
+fi
 exec python3 "$SCRIPT_DIR/switch_controller.py" "$@"

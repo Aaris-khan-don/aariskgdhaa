@@ -149,19 +149,30 @@ exact account, machine ID and name, then checks that fork's ID, owner and
 upstream relationship with the canonical repository. A real identity change
 still blocks the connection. The audit always uses canonical main.
 
-Open the Google URL on your phone. Paste the reply only into the same
-interactive Termux session. Sign-in uses the official Antigravity CLI.
+Use `GA` or uppercase `GH` if that name is free. Lowercase `gh` stays
+with GitHub. For a phone that already has GA, use `CD --terminal && GA status`
+once to refresh the release and register this phone's current CD selection.
+The new Bash shortcut loads in a fresh Termux session.
+
+When Antigravity requires sign-in, Termux tries to copy the initial Google
+link and open it on Android. Clipboard support depends on Termux:API or
+the terminal's OSC 52 support. If Android blocks the action, use the
+displayed Google link. Only enter the reply at that same Termux prompt.
+Input is hidden and the shortcut never reads the clipboard. Treat the link
+as private on devices with shared clipboard history.
+
 Choose a number or an exact Gemini ID from the live list. Enter cancels.
 The first item prioritizes max, xhigh, then high reasoning settings and
-keeps the provider order within a level. This is a preference, not a model
-benchmark. No automatic choice, orchestrators or third-party models.
+keeps the provider order within a level. This ranking reflects a preference
+for reasoning depth. Availability varies by subscription and trial. GA
+excludes orchestrators and third-party models. It waits for your choice.
 
 | Termux | Result |
 | --- | --- |
 | `GA models` | Refresh the numbered list without starting work. |
 | `GA use 2` | Select item 2 from the last verified list. A changed list requires a new selection. |
 | `GA best` | Explicitly select the first ranked option. |
-| `GA status` | Check the worker lock, selected model, last phase, main SHA and completed passes. |
+| `GA status` | Check worker and watchdog liveness, selected model, phase, main SHA and completed passes. |
 | `GA report` | Read private findings with lines, causes, suggested fixes and test ideas. |
 | `GA stop` / `GA resume` | Stop or resume on the same available host, retaining progress. |
 | `GA logout` | Stop the worker and sign out of the dedicated CLI profile. |
@@ -178,13 +189,19 @@ cross-file or cross-chunk issues can be missed. Only valid responses count.
 
 The worker checks for updates between reviews, prioritizes changed source
 and covers logic, performance and edge cases. It repeats a completed sweep
-after 24 hours. Quota errors pause work with increasing waits. Model errors
+after one minute. Quota errors pause work with increasing waits. Model errors
 require manual selection. A different model starts a fresh review. The
 private `audit_reports/BUG_REPORT.md` and progress live under the same GA
-directory. Deleting the host loses that state. The detached process survives
-closing Termux while the Codespace is running. After a shutdown and restart,
-use `GA resume` or `GA` if login is needed. Codespaces runtime and plan limits
-still apply. Run `python3 Tools/Codespaces/test_ga.py` for offline tests.
+directory. Deleting or rebuilding the host can lose that state.
+
+The detached worker can continue after Termux closes. A watchdog restarts
+it after a crash with a bounded delay and uses the saved checkpoint. A
+stopped Codespace runs no processes. After the phone has registered its
+selection, a successful `CD --terminal` or `CD --resume` can restart the
+same audit on that selection. Recovery never prompts, changes models or
+overrides `GA stop` or `GA logout`. If needed use `GA resume` or `GA` for
+sign-in. Codespaces runtime and plan limits apply. Run
+`python3 Tools/Codespaces/test_ga.py` for offline tests.
 
 ## Resuming on a disposable Codespace
 

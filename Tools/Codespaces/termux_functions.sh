@@ -15,6 +15,9 @@ if [[ $- == *i* ]]; then
   GA() {
     python3 -I "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_ga.py" "$@"
   }
+  if ! type -t GH >/dev/null 2>&1; then
+    function GH { GA "$@"; }
+  fi
   CD() {
     if [[ $# -eq 1 && "$1" == resume ]]; then
       _aaris_control codespace --resume
