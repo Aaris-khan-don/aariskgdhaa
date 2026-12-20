@@ -485,6 +485,22 @@ namespace Aaris.MapReview.Editor
                 var footstep = (Footstep)Delegate.CreateDelegate(typeof(Footstep),
                     typeof(AarisAudioDirector).GetMethod("RivalFootstep", Methods));
                 Check(voices.Length == 16 && cues.Length == 5, "Fixed combat sources and five original cues are prewarmed");
+                var observeClock = (Action<double>)Delegate.CreateDelegate(typeof(Action<double>), audio,
+                    typeof(AarisAudioDirector).GetMethod("ObserveAudioClock", Fields));
+                observeClock(400d);
+                var worldUntil = (double[])Read(audio, "worldVoiceUntil");
+                keys[6] = "grenade_boom";
+                starts[6] = 400d;
+                explosions[6] = true;
+                until[6] = worldUntil[6] = 403d;
+                Check(choose(6, 1, 6, 100, true, 400d) < 0, "Initial DSP attack reservation");
+                observeClock(0d);
+                Check(choose(6, 1, 6, 100, true, 0d) == 6 && !explosions[6] && keys[6] == null &&
+                    until[6] == 0d && worldUntil[6] == 0d && (double)Read(audio, "nextWorldMixAt") == 0d,
+                    "DSP reset releases stopped sources and obsolete mix deadlines");
+                play("hit_tick", Vector3.zero, 1f, float.NaN, false);
+                play("hit_tick", Vector3.zero, float.NaN, 1f, false);
+                Check(keys[0] == null && until[0] == 0d, "Invalid audio pitch and gain cannot reserve a voice");
                 for (int i = 0; i < voices.Length; i++)
                     Check(voices[i] != null && voices[i].spatialBlend == (i < 6 ? 0f : 1f) &&
                         (i < 6 ? filters[i] == null : filters[i] != null), "Prewarmed source routing " + i);

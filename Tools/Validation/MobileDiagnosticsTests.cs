@@ -2128,6 +2128,48 @@ static class MobileDiagnosticsTests
         Console.WriteLine("FAST_DISPLAY_JITTER_PASS cases=" + cases);
     }
 
+    private static void TestUnevenFastCadence()
+    {
+        // A fast frame, two or three late frames, then another fast one.
+        // Unlike stable 30 FPS, this changes the time between steps constantly.
+        int cases = 0;
+        foreach (int panel in new[] { 60, 90, 120, 144, 165 })
+        foreach (int period in new[] { 3, 4 })
+        for (int offset = 0; offset < period; ++offset)
+        {
+            float tick = 1f / panel;
+            float target = tick * ((panel + 59) / 60);
+            var p = new Pressure();
+            int entries = 0;
+            int presentedTicks = 0;
+            for (int i = offset; presentedTicks < 15 * panel; ++i)
+            {
+                bool active = p.Heavy;
+                int ticks = (panel + 59) / 60 + (i % period == 0 ? 0 : 1);
+                float dt = ticks * tick;
+                p.Observe(dt, target, false, tick);
+                presentedTicks += ticks;
+                if (p.Heavy && !active) entries++;
+                if (presentedTicks < 3 * panel) Require(!p.Heavy, "Fast mix skipped its dwell");
+                if (presentedTicks > 3.25f * panel) Require(p.Heavy && p.PaceRecovery,
+                    "Fast minority escaped pacing at " + panel + " Hz, period=" + period);
+                Require(!p.Severe && !p.Sustained && !p.LimitDistantWork && !p.CompactTarget,
+                    "Display jitter selected the low throughput tier");
+            }
+            Require(entries == 1, "Relief oscillated in the same run");
+            for (int i = 0; i < 800; ++i) p.Observe(target + tick, target, false, tick);
+            Require(!p.Heavy && !p.PaceRecovery, "Steady lower divisor failed to recover");
+            // One fast frame per 120 frames is not persistent alternation.
+            for (int i = 0; i < 1200; ++i)
+            {
+                p.Observe(target + (i % 120 == 0 ? 0f : tick), target, false, tick);
+                Require(!p.Heavy, "An occasional fast frame changed detail");
+            }
+            cases++;
+        }
+        Console.WriteLine("FAST_MINORITY_JITTER_PASS cases=" + cases);
+    }
+
     private static void TestAlternatingRefreshMisses()
     {
         // Every busy frame loses one display tick. Vary the length of
@@ -2765,6 +2807,7 @@ static class MobileDiagnosticsTests
         TimingFixture.Test();
         TestWorldPressure();
         TestFastDisplayMisses();
+        TestUnevenFastCadence();
         TestAlternatingRefreshMisses();
         TestWarmMatch();
         TestPeriodicHitches();

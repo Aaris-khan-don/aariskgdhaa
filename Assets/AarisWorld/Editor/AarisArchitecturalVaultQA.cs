@@ -21,7 +21,7 @@ namespace Aaris.MapReview.Editor
     public static class AarisArchitecturalVaultQA
     {
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-        const string Folder = "/tmp/aaris-architectural-vault-qa";
+        static readonly string Folder = Path.Combine(Path.GetTempPath(), "aaris-architectural-vault-qa");
         const float Dt = 1f / 60f;
         // Outside the authored two-kilometre terrain: the real authoring helper
         // must sample this fixture tile even when the saved map is also open.
@@ -293,6 +293,10 @@ namespace Aaris.MapReview.Editor
                                 for (int mode = 0; mode < 4; mode++) Motion(fixture, direction == 0, mode);
                             if (style == 0)
                             {
+                                Check(!fixture.reserve(0, 1, -1f, 1.5f) &&
+                                    !fixture.reserve(0, 1, float.NaN, 1.5f) &&
+                                    !fixture.reserve(0, 1, float.MaxValue, 1.5f),
+                                    "Invalid clock values cannot reserve a vault");
                                 for (int direction = 0; direction < 2; direction++)
                                     for (int mode = 0; mode < 2; mode++)
                                         for (int obstruction = 0; obstruction < 3; obstruction++)

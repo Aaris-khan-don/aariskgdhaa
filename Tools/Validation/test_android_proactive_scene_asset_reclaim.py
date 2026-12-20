@@ -9,6 +9,9 @@ GATE = (SCRIPTS / "AarisMobileStreamingFrameGate.cs").read_text()
 PRESSURE = (SCRIPTS / "AarisAndroidMemoryPressure.cs").read_text()
 
 
+WORKER = (SCRIPTS / "AarisAndroidWorker.cs").read_text()
+
+
 class AndroidProactiveSceneAssetReclaimTests(unittest.TestCase):
     def test_android_memory_signal_is_low_frequency_and_threshold_based(self):
         self.assertIn("private const float PollSeconds = 5f;", PRESSURE)
@@ -22,12 +25,15 @@ class AndroidProactiveSceneAssetReclaimTests(unittest.TestCase):
     def test_memory_service_is_sampled_on_a_single_attached_worker(self):
         sample, worker = PRESSURE.split("private static PressureSample ReadPressure(")
         self.assertIn("if (!pending.IsCompleted) return false;", sample)
-        self.assertIn("pending = Task.Run(() => ReadPressure(activity));", sample)
+        self.assertIn("pending = AarisAndroidWorker.Run(activity, ReadPressure,", sample)
         self.assertIn("now - sampleStartedAt <= PollSeconds", sample)
         self.assertNotIn('Call("getMemoryInfo"', sample)
-        self.assertLess(worker.index("AndroidJNI.AttachCurrentThread()"),
-                        worker.index('Call("getMemoryInfo"'))
-        self.assertIn("if (attached) AndroidJNI.DetachCurrentThread();", worker)
+        self.assertIn('Call("getMemoryInfo"', worker)
+        self.assertIn("return Task.Run(", WORKER)
+        self.assertLess(WORKER.index("AndroidJNI.InvokeAttached("), WORKER.index("query(owned)"))
+        self.assertIn("source.CloneReference()", WORKER)
+        self.assertIn("using (owned)", WORKER)
+        self.assertNotIn("AndroidJNI.DetachCurrentThread()", WORKER)
         self.assertRegex(STREAMER, r"bool memoryPressure = AarisAndroidMemoryPressure\.RecentPressure;\s*"
                                    r"deferSpeculative \|= memoryPressure;")
 

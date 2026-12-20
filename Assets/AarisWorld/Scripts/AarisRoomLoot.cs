@@ -74,7 +74,9 @@ namespace Aaris.MapReview
 
             float rise = traversal.UpperRoomRise(out bool insideStairs);
             int perFloor = partition > 0f ? 2 : 1;
-            Vector3 right = traversal.transform.right, forward = traversal.transform.forward;
+            // Use the actual local axes, including mirrored house instances.
+            Vector3 right = traversal.transform.TransformVector(Vector3.right).normalized;
+            Vector3 forward = traversal.transform.TransformVector(Vector3.forward).normalized;
             var plan = new AarisRoomLoot(collider, perFloor * (rise > 0f ? 2 : 1), seed)
             {
                 center = center, right = right, forward = forward,

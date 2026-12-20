@@ -19,14 +19,21 @@ namespace Aaris.MapReview
         // ALSMath.InterpTo (MIT), used for gradual crouch-idle/move weights.
         internal static float InterpTo(float current, float target, float deltaTime, float speed)
         {
-            if (speed <= 0f) return target;
+            if (!float.IsFinite(target)) return float.IsFinite(current) ? current : 0f;
+            if (!float.IsFinite(current) || !float.IsFinite(speed) || speed <= 0f) return target;
+            if (!float.IsFinite(deltaTime) || deltaTime <= 0f) return current;
             float dist = target - current;
             if (dist * dist < 1e-8f) return target;
-            return current + dist * Mathf.Clamp01(deltaTime * speed);
+            // Retain the authored 60 Hz response. A missed frame advances the
+            // same blend as several short frames instead of snapping at 100 ms.
+            const float referenceHz = 60f;
+            float remaining = 1f - Mathf.Clamp01(speed / referenceHz);
+            return current + dist * (1f - Mathf.Pow(remaining, deltaTime * referenceHz));
         }
 
         internal static float MovingWeight(float previous, float horizontalSpeed, float deltaTime)
         {
+            if (!float.IsFinite(horizontalSpeed)) return float.IsFinite(previous) ? previous : 0f;
             float target = Mathf.InverseLerp(0.06f, NominalForwardMetresPerSecond,
                 Mathf.Max(0f, horizontalSpeed));
             return InterpTo(previous, target, deltaTime, DirectionInterpSpeed);

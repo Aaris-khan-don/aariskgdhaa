@@ -22,6 +22,7 @@ def main():
         executable = Path(directory) / "regressions.exe"
         subprocess.run(compiler + ["-nologo", "-langversion:latest", "-optimize+",
                        "-define:UNITY_ANDROID", "-out:" + str(executable),
+                       str(ROOT / "Assets/AarisWorld/Scripts/AarisAndroidWorker.cs"),
                        str(ROOT / "Assets/AarisWorld/Scripts/AarisAndroidMemoryPressure.cs"),
                        str(ROOT / "Tools/Validation/AndroidMemoryPressureTests.cs")],
                        check=True, timeout=60)

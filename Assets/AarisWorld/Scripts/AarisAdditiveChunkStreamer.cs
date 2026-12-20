@@ -47,6 +47,7 @@ namespace Aaris.MapReview
             internal bool valid;
             internal bool externallyOwned;
             internal bool loadedByThisStreamer;
+            internal int ownedHandle;
             internal float readyTailSeconds;
             internal float retryAt;
             internal float retryDelay;
@@ -76,6 +77,7 @@ namespace Aaris.MapReview
         // in-flight operation prevents simultaneous additive scene transitions.
         // No GameObjects, art, terrain, resolution or collider ranges change.
         private static AsyncOperation sharedSceneOperation;
+        private static bool sharedSceneIsLoad;
         private static int sharedSceneCompletionFrame = -1;
         private const float CameraWarmHoldSeconds = 1f;
         private const float TravelWarmHoldSeconds = 1f;
@@ -93,6 +95,7 @@ namespace Aaris.MapReview
         private Camera previousViewCamera;
         private Vector3 previousViewForward;
         private float previousViewAt;
+        private bool lastViewSteady;
         private Vector2 sampledVelocity;
         private float nextMovementSampleAt;
         // Round-robin check of one resident scene per poll; other scene
@@ -139,7 +142,7 @@ namespace Aaris.MapReview
                     float.IsInfinity(cell.center.x) || float.IsInfinity(cell.center.y) ||
                     float.IsNaN(cell.halfExtents.x) || float.IsNaN(cell.halfExtents.y) ||
                     float.IsInfinity(cell.halfExtents.x) || float.IsInfinity(cell.halfExtents.y) ||
-                    SceneUtility.GetBuildIndexByScenePath(cell.scenePath) < 0)
+                    !IsBuiltScenePath(cell.scenePath))
                 {
                     Debug.LogWarning("AARIS_CHUNK_INVALID: chunk must be a separate built scene");
                     continue;
@@ -163,6 +166,14 @@ namespace Aaris.MapReview
             }
         }
 
+        private static bool IsBuiltScenePath(string path)
+        {
+            // Load accepts shorthand, but residency and ownership are keyed
+            // by exact path. Reject aliases (including the host) at startup.
+            int index = SceneUtility.GetBuildIndexByScenePath(path);
+            return index >= 0 && SceneUtility.GetScenePathByBuildIndex(index) == path;
+        }
+
         private void OnEnable()
         {
             nextPollAt = 0f;
@@ -170,6 +181,7 @@ namespace Aaris.MapReview
             previousSampleValid = false;
             sampledVelocity = default(Vector2);
             previousViewCamera = null;
+            lastViewSteady = false;
             nextReconcileIndex = 0;
         }
 
@@ -184,12 +196,15 @@ namespace Aaris.MapReview
                 // Observe completion on a different rendered frame: don't
                 // start a second scene integration/retirement on that frame.
                 int finished = inFlightCell;
+                Scene scene = SceneManager.GetSceneByPath(chunks[finished].scenePath);
+                bool resident = scene.IsValid() && scene.isLoaded;
                 if (inFlightLoad)
                 {
-                    Scene scene = SceneManager.GetSceneByPath(chunks[finished].scenePath);
-                    states[finished].loadedByThisStreamer = scene.IsValid() && scene.isLoaded;
-                    if (states[finished].loadedByThisStreamer)
+                    if (resident)
                     {
+                        states[finished].loadedByThisStreamer = true;
+                        states[finished].ownedHandle = scene.handle;
+                        states[finished].retryAt = states[finished].retryDelay = 0f;
                         TrackResident(finished);
                         bool staged = false;
 #if UNITY_6000_0_OR_NEWER
@@ -213,13 +228,26 @@ namespace Aaris.MapReview
 #endif
                         if (!staged) ObserveReadiness(finished, now - inFlightStartedAt);
                     }
-                    else ForgetResident(finished);
+                    else
+                    {
+                        // isDone only tells us that the request ended. Leave
+                        // the slot free for other cells until the next retry.
+                        ForgetResident(finished, resetRetry: false);
+                        DelayRetry(finished);
+                    }
+                }
+                else if (resident && scene.handle == states[finished].ownedHandle)
+                {
+                    // The same district is still live. Keep its stage and
+                    // re-evaluate the player's position before another unload.
+                    DelayRetry(finished);
                 }
                 else
                 {
+#if UNITY_ANDROID && !UNITY_EDITOR
                     bool retiredOwnedScene = states[finished].loadedByThisStreamer;
-                    states[finished].loadedByThisStreamer = false;
-                    ForgetResident(finished);
+#endif
+                    ReleaseOwnership(finished, resident);
 #if UNITY_ANDROID && !UNITY_EDITOR
                     // Scene retirement itself does not unload regular assets.
                     // Notify the memory governor only after a scene this
@@ -231,23 +259,15 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // Native renderer/physics integration and scene retirement can finish
                 // on this frame. Keep later optional builders from stacking onto it.
-                if (inFlightLoad)
+                if (inFlightLoad && resident)
                 {
-                    AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
                     if (finished == cameraWarmCell)
                         cameraWarmKeepUntil = now + CameraWarmHoldSeconds;
                     if (states[finished].prefetchedForTravel)
                         states[finished].travelKeepUntil = now + TravelWarmHoldSeconds;
                 }
-                else
-                    AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
-#endif
-#if UNITY_ANDROID && !UNITY_EDITOR
                 if (ReferenceEquals(sharedSceneOperation, inFlight))
-                {
-                    sharedSceneOperation = null;
-                    sharedSceneCompletionFrame = Time.frameCount;
-                }
+                    FinishSharedOperation();
 #endif
                 inFlight = null;
                 inFlightCell = -1;
@@ -261,10 +281,7 @@ namespace Aaris.MapReview
             if (sharedSceneOperation != null)
             {
                 if (sharedSceneOperation.isDone)
-                {
-                    sharedSceneOperation = null;
-                    sharedSceneCompletionFrame = Time.frameCount;
-                }
+                    FinishSharedOperation();
                 return;
             }
             if (sharedSceneCompletionFrame == Time.frameCount) return;
@@ -370,10 +387,10 @@ namespace Aaris.MapReview
                 AarisChunkVisualStage stage = states[i].stage;
                 if (stage != null)
                 {
-                    if (stage.Ready && states[i].readinessStartedAt > 0f)
+                    if (stage.Ready && states[i].readinessStartedAt >= 0f)
                     {
                         ObserveReadiness(i, now - states[i].readinessStartedAt);
-                        states[i].readinessStartedAt = 0f;
+                        states[i].readinessStartedAt = -1f;
                     }
                     bool refreshFocus = distance <= exitSquared;
                     if (!refreshFocus) stage.BeginRetirement();
@@ -560,6 +577,7 @@ namespace Aaris.MapReview
             // needed at the player's actual position always load first.
             if (unloadCell >= 0 && (loadCell < 0 || !loadIsUrgent))
             {
+                if (!NeedsTransition(unloadCell, false)) return;
 #if UNITY_6000_0_OR_NEWER
                 AarisChunkVisualStage stage = states[unloadCell].stage;
                 if (stage != null && !stage.PrepareForUnload())
@@ -589,6 +607,7 @@ namespace Aaris.MapReview
             }
             else if (loadCell >= 0)
             {
+                if (!NeedsTransition(loadCell, true)) return;
 #if UNITY_ANDROID && !UNITY_EDITOR
                 if (speculativeLoadBlocked) return;
                 // Real-position entry must not inherit the thermal
@@ -630,6 +649,18 @@ namespace Aaris.MapReview
         }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+        // The owner may be disabled or run after a peer. The first observer
+        // protects the actual integration frame, exactly once.
+        private static void FinishSharedOperation()
+        {
+            sharedSceneOperation = null;
+            sharedSceneCompletionFrame = Time.frameCount;
+            if (sharedSceneIsLoad)
+                AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
+            else
+                AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+        }
+
         private bool CameraWarmMayBeVisible(Chunk cell, Vector3 position, Vector2 direction, float slope)
         {
             // Enclose the perspective frustum's horizontal projection even
@@ -637,7 +668,7 @@ namespace Aaris.MapReview
             // planar forward axis; keep its candidate rather than guessing.
             float vertical = slope / previousViewCamera.aspect;
             float radius = Mathf.Sqrt(slope * slope + vertical * vertical);
-            float rise = Math.Abs(previousViewForward.y);
+            float rise = Mathf.Max(Math.Abs(previousViewForward.y), Math.Abs(previousViewCamera.transform.forward.y));
             float forward = Mathf.Sqrt(1f - rise * rise) - rise * radius;
             return !(forward > 0f) || AarisChunkStreamingPolicy.IntersectsViewCone(
                 position.x, position.z, direction.x, direction.y, radius / forward,
@@ -671,6 +702,7 @@ namespace Aaris.MapReview
             if (view == null || !view.isActiveAndEnabled || view.orthographic)
             {
                 previousViewCamera = null;
+                lastViewSteady = false;
                 return false;
             }
             Transform lens = view.transform;
@@ -678,13 +710,20 @@ namespace Aaris.MapReview
             float elapsed = now - previousViewAt;
             // One normal polling interval with the same camera and a steady
             // heading prevents a fast pan or a resume from warming a district.
-            bool steady = view == previousViewCamera && elapsed >= 0.05f && elapsed <= 1.5f &&
-                          Vector3.Dot(forward, previousViewForward) >= 0.97f;
-            previousViewCamera = view;
-            previousViewForward = forward;
-            previousViewAt = now;
+            // Retirement can take one frame per root. Short retries must
+            // neither erase a confirmed heading nor count as a fresh sample.
+            // Keep the original baseline so many small pans still accumulate.
+            bool aligned = view == previousViewCamera && elapsed >= 0f && elapsed <= 1.5f &&
+                           Vector3.Dot(forward, previousViewForward) >= 0.97f;
+            if (!aligned || elapsed >= 0.05f)
+            {
+                lastViewSteady = aligned;
+                previousViewCamera = view;
+                previousViewForward = forward;
+                previousViewAt = now;
+            }
             float planarLength = forward.x * forward.x + forward.z * forward.z;
-            if (!steady || !(planarLength >= 0.36f)) return false;
+            if (!lastViewSteady || !(planarLength >= 0.36f)) return false;
             float invLength = 1f / Mathf.Sqrt(planarLength);
             direction = new Vector2(forward.x * invLength, forward.z * invLength);
             position = lens.position;
@@ -741,12 +780,14 @@ namespace Aaris.MapReview
             trackedResidentSlots[index] = ++trackedResidentCount;
         }
 
-        private void ForgetResident(int index)
+        private void ForgetResident(int index, bool resetRetry = true)
         {
-            states[index].retryAt = states[index].retryDelay = 0f;
+            if (resetRetry) states[index].retryAt = states[index].retryDelay = 0f;
+            states[index].externallyOwned = states[index].loadedByThisStreamer = false;
+            states[index].ownedHandle = 0;
 #if UNITY_6000_0_OR_NEWER
             states[index].stage = null;
-            states[index].readinessStartedAt = 0f;
+            states[index].readinessStartedAt = -1f;
 #endif
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (index == cameraWarmCell) cameraWarmCell = -1;
@@ -783,75 +824,93 @@ namespace Aaris.MapReview
             }
             Scene scene = SceneManager.GetSceneByPath(chunks[index].scenePath);
             if (!scene.IsValid() || !scene.isLoaded)
-            {
-                states[index].externallyOwned = false;
-                states[index].loadedByThisStreamer = false;
                 ForgetResident(index);
+            else if (states[index].loadedByThisStreamer && states[index].ownedHandle != scene.handle)
+                ReleaseOwnership(index, true);
+        }
+
+        private void ReleaseOwnership(int index, bool replacementLoaded)
+        {
+            ForgetResident(index);
+            if (!replacementLoaded) return;
+            // Another loader may have replaced the scene under the same path.
+            // Do not retire its objects using the previous owner's stage.
+            states[index].externallyOwned = true;
+            TrackResident(index);
+        }
+
+        // Recheck the selected cell before spending a frame slot or hiding
+        // roots. All calls through dispatch are synchronous on the main thread.
+        private bool NeedsTransition(int index, bool load)
+        {
+            Scene existing = SceneManager.GetSceneByPath(chunks[index].scenePath);
+            if (load)
+            {
+                if (!existing.IsValid()) return true;
+                if (existing.isLoaded) ReleaseOwnership(index, true);
+                else states[index].retryAt = Time.unscaledTime + Mathf.Max(.05f, pollSeconds);
+                return false;
             }
+            bool resident = existing.IsValid() && existing.isLoaded;
+            if (resident && existing.handle == states[index].ownedHandle) return true;
+            ReleaseOwnership(index, resident);
+            return false;
+        }
+
+        private void DelayRetry(int index, Exception error = null)
+        {
+            ref State state = ref states[index];
+            if (state.retryDelay == 0f)
+                Debug.LogWarning("AARIS_CHUNK_OPERATION_UNAVAILABLE: " + chunks[index].scenePath +
+                    (error == null ? "" : " " + error.Message));
+            state.retryDelay = state.retryDelay == 0f ? .5f : Mathf.Min(8f, state.retryDelay * 2f);
+            state.retryAt = Time.unscaledTime + state.retryDelay;
         }
 
         private void StartOperation(int index, bool load)
         {
             string path = chunks[index].scenePath;
-            // Recheck only at an actual transition, not once per cell on
-            // every poll. Another manager may have loaded this scene after
-            // our Awake, or retired one that we previously owned.
-            Scene existing = SceneManager.GetSceneByPath(path);
-            if (load && existing.IsValid() && existing.isLoaded)
-            {
-                states[index].externallyOwned = true;
-                TrackResident(index);
-                return;
-            }
-            if (!load && (!existing.IsValid() || !existing.isLoaded))
-            {
-                states[index].loadedByThisStreamer = false;
-                ForgetResident(index);
-                return;
-            }
+#if UNITY_6000_0_OR_NEWER
+            long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+#endif
+            AsyncOperation operation;
             try
             {
-#if UNITY_6000_0_OR_NEWER
-                long startedAt = AarisMobileStreamingFrameGate.Timestamp();
-#endif
-                AsyncOperation operation = load
+                operation = load
                     ? SceneManager.LoadSceneAsync(path, LoadSceneMode.Additive)
                     : SceneManager.UnloadSceneAsync(path);
-#if UNITY_6000_0_OR_NEWER
-                AarisMobileStreamingFrameGate.RecordMeasuredWork(
-                    load ? AarisMobileStreamingFrameGate.Work.SceneLoad :
-                    AarisMobileStreamingFrameGate.Work.SceneUnload, startedAt);
-#endif
-                if (operation == null)
-                {
-                    // Unity may temporarily decline a request for a valid built
-                    // scene. Keep ownership on unload and let other districts
-                    // spend the next poll. Re-evaluate relevance before retrying.
-                    ref State state = ref states[index];
-                    if (state.retryDelay == 0f)
-                        Debug.LogWarning("AARIS_CHUNK_OPERATION_UNAVAILABLE: " + path);
-                    state.retryDelay = state.retryDelay == 0f ? .5f : Mathf.Min(8f, state.retryDelay * 2f);
-                    state.retryAt = Time.unscaledTime + state.retryDelay;
-                    return;
-                }
-                states[index].retryAt = states[index].retryDelay = 0f;
-                operation.priority = -1;
-#if UNITY_ANDROID && !UNITY_EDITOR
-                // Both directions can finish in a later frame. The gate
-                // fences native scene work even for earlier Update callers.
-                AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(operation);
-                sharedSceneOperation = operation;
-#endif
-                inFlight = operation;
-                inFlightStartedAt = Time.unscaledTime;
-                inFlightCell = index;
-                inFlightLoad = load;
             }
             catch (Exception ex)
             {
-                // Disable a bad cell rather than retrying its exception each poll.
-                states[index].valid = false;
-                Debug.LogWarning("AARIS_CHUNK_OPERATION_FAILED: " + path + " " + ex.Message);
+                DelayRetry(index, ex);
+                return;
+            }
+            if (operation == null)
+            {
+                DelayRetry(index);
+                return;
+            }
+
+            // Publish ownership before optional priority tuning or telemetry.
+            // Clear the failure streak only on confirmed scene state.
+            inFlight = operation;
+            inFlightStartedAt = Time.unscaledTime;
+            inFlightCell = index;
+            inFlightLoad = load;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            sharedSceneIsLoad = load;
+            sharedSceneOperation = operation;
+            AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(operation);
+#endif
+#if UNITY_6000_0_OR_NEWER
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                load ? AarisMobileStreamingFrameGate.Work.SceneLoad :
+                AarisMobileStreamingFrameGate.Work.SceneUnload, startedAt);
+#endif
+            try { operation.priority = -1; }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("AARIS_CHUNK_PRIORITY_UNAVAILABLE: " + path + " " + ex.Message);
             }
         }
     }

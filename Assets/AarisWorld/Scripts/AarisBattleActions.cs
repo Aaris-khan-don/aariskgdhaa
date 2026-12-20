@@ -160,7 +160,7 @@ namespace Aaris.MapReview
         }
         internal float ProneGroundHeightOffset(Vector3 worldPosition)
         {
-            if (!proneSupportValid || proneGroundNormal.y < 0.5f) return 0f;
+            if (!visualSupportValid || proneGroundNormal.y < 0.5f) return 0f;
             Vector3 delta = worldPosition - transform.position;
             return -(proneGroundNormal.x * delta.x + proneGroundNormal.z * delta.z) /
                 proneGroundNormal.y;
@@ -253,9 +253,10 @@ namespace Aaris.MapReview
             if (!held && (!IsArmed || equippedGun.Automatic))
             {
                 if (equippedGun != null) equippedGun.BreakAutomaticCadence();
-                if (!touch || !touchShotQueued)
+                if (!touch || !touchShotQueued || !IsArmed)
                 {
                     semiShotQueued = touchShotQueued = false;
+                    touchReleaseFrame = -1;
                     fireBufferUntil = 0f;
                 }
             }
@@ -418,6 +419,29 @@ namespace Aaris.MapReview
             }
         }
 
+        // Probe from inside the body so a low roof cannot become the floor.
+        // Prospective steps and seam probes must never move the live plane.
+        private bool TryFloorHit(Vector3 origin, float depth, out RaycastHit support)
+        {
+            support = default;
+            int count = Physics.RaycastNonAlloc(origin, Vector3.down, proneSupportHits,
+                depth, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            if (count >= proneSupportHits.Length) return false;
+            float nearest = float.PositiveInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = proneSupportHits[i];
+                if (hit.collider == null || hit.collider.transform.IsChildOf(transform) ||
+                    hit.distance >= nearest) continue;
+                nearest = hit.distance;
+                support = hit;
+            }
+            return nearest < float.PositiveInfinity;
+        }
+
+        private bool CanLieOn(Vector3 normal) =>
+            normal.y >= Mathf.Cos(Mathf.Min(28f, capsule.slopeLimit) * Mathf.Deg2Rad);
+
         private bool TrySampleProneSupport(Vector3 position)
         {
             // One local player's small support ray, cached for 80 ms/10 cm.
@@ -427,35 +451,15 @@ namespace Aaris.MapReview
                 return proneSupportValid;
             proneSupportPosition = position;
             nextProneSupportSample = Time.unscaledTime + 0.08f;
-            proneSupportValid = visualSupportValid = false;
-            proneGroundNormal = Vector3.up;
-            int count = Physics.RaycastNonAlloc(position + Vector3.up * 0.65f,
-                Vector3.down, proneSupportHits, 1.25f,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            // A saturated unordered buffer cannot establish support safely.
-            // Fail closed without allocating or claiming a fictitious plane.
-            if (count >= proneSupportHits.Length) return false;
-            float nearest = float.PositiveInfinity;
-            Collider support = null;
-            for (int i = 0; i < count; i++)
-            {
-                RaycastHit hit = proneSupportHits[i];
-                if (hit.collider == null || hit.collider.transform.IsChildOf(transform) ||
-                    hit.distance >= nearest) continue;
-                nearest = hit.distance;
-                proneGroundNormal = hit.normal;
-                proneGroundPoint = hit.point;
-                support = hit.collider;
-            }
-            proneTile.Bind(support);
-            // A horizontal human body cannot safely lie along a cliff face.
-            float maxSlope = Mathf.Min(28f, capsule.slopeLimit);
-            proneSupportValid = nearest < float.PositiveInfinity &&
-                proneGroundNormal.y >= Mathf.Cos(maxSlope * Mathf.Deg2Rad);
+            bool found = TryFloorHit(position + Vector3.up * 0.31f, 0.91f, out RaycastHit support);
+            proneGroundNormal = found ? support.normal : Vector3.up;
+            proneGroundPoint = support.point;
+            proneTile.Bind(support.collider);
+            proneSupportValid = found && CanLieOn(proneGroundNormal);
             // A crawl may cross the 28 degree entry limit after admission.
             // Keep the clothing on a real walkable surface throughout the
             // rise, without relaxing the clearance rule for entering prone.
-            visualSupportValid = nearest < float.PositiveInfinity &&
+            visualSupportValid = found &&
                 proneGroundNormal.y >= Mathf.Cos(Mathf.Min(49f, capsule.slopeLimit + 3f) * Mathf.Deg2Rad);
             if (!visualSupportValid) proneGroundNormal = Vector3.up;
             return proneSupportValid;
@@ -562,11 +566,20 @@ namespace Aaris.MapReview
 
         private bool HasProneClearance(Vector3 position, Vector3 forward)
         {
+            if (position == transform.position)
+                return TrySampleProneSupport(transform.position) &&
+                    CheckProneFootprint(position, forward, proneGroundNormal);
+            if (!TryFloorHit(position + Vector3.up * 0.31f, 0.91f, out RaycastHit candidate) ||
+                !CanLieOn(candidate.normal)) return false;
+            return CheckProneFootprint(position, forward, candidate.normal);
+        }
+
+        private bool CheckProneFootprint(Vector3 position, Vector3 forward, Vector3 proneGroundNormal)
+        {
             // The built-in CharacterController is vertical; its short prone
             // height alone would let the visual body's head pass through
             // house walls. Check an approximate *horizontal* body footprint
             // before lying down and before each prone movement.
-            if (!TrySampleProneSupport(position)) return false;
             Vector3 fwd = Vector3.ProjectOnPlane(forward, proneGroundNormal).normalized;
             if (fwd.sqrMagnitude < 0.9f) fwd = transform.forward;
             Vector3 center = position + Vector3.up * 0.31f;
@@ -593,10 +606,13 @@ namespace Aaris.MapReview
                     count = proneHits.Length;
                 }
             }
+            bool grazesSupport = false;
             for (int i = 0; i < count; i++)
             {
                 Collider obstacle = proneHits[i];
                 if (obstacle == null || obstacle.transform.IsChildOf(transform)) continue;
+                grazesSupport = true;
+                bool supportsEnd = false;
                 // The character rests ON terrain or paved bridges/steps.
                 // The horizontal prone footprint must not interpret a flat
                 // MeshCollider floor as a wall when crossing a bridge.
@@ -608,8 +624,8 @@ namespace Aaris.MapReview
                     // intersect the prone head or feet. Never ignore such a
                     // contact unconditionally: both ends must have low,
                     // walkable support before permitting the pose or crawl.
-                    // Two collider-local raycasts only when terrain already
-                    // overlaps the prone footprint (no per-frame allocations).
+                    // A neighboring tile can carry the opposite end. Never
+                    // forgive an unrelated obstruction that supports neither.
                     float minWalkableNormal =
                         Mathf.Cos(capsule.slopeLimit * Mathf.Deg2Rad);
                     for (int end = 0; end < 2; end++)
@@ -617,11 +633,16 @@ namespace Aaris.MapReview
                         Vector3 sample = end == 0 ? head : legs;
                         if (!terrain.Raycast(
                                 new Ray(sample + Vector3.up * 1.2f, Vector3.down),
-                                out RaycastHit sampleHit, 2.5f) ||
-                            sampleHit.point.y > sample.y - 0.10f ||
+                                out RaycastHit sampleHit, 2.5f))
+                        {
+                            if (!TryFloorHit(sample, 1.3f, out sampleHit)) return false;
+                        }
+                        else supportsEnd = true;
+                        if (sampleHit.point.y > sample.y - 0.10f ||
                             sampleHit.normal.y < minWalkableNormal)
                             return false;
                     }
+                    if (!supportsEnd) return false;
                     continue;
                 }
                 // An unobstructed centre point on a bridge or mesh ramp does
@@ -634,17 +655,30 @@ namespace Aaris.MapReview
                 {
                     Vector3 sample = end == 0 ? head : legs;
                     Ray floorProbe = new Ray(sample + Vector3.up * 0.45f, Vector3.down);
-                    if (!obstacle.Raycast(floorProbe, out RaycastHit floorHit, 1.1f) ||
-                        floorHit.point.y > sample.y - 0.11f ||
+                    if (obstacle.Raycast(floorProbe, out RaycastHit floorHit, 1.1f))
+                        supportsEnd = true;
+                    else if (!TryFloorHit(sample, 0.65f, out floorHit)) return false;
+                    if (floorHit.point.y > sample.y - 0.11f ||
                         floorHit.normal.y < minMeshNormal)
                     {
                         walkableAlongBody = false;
                         break;
                     }
                 }
+                if (!supportsEnd) return false;
                 if (walkableAlongBody) continue;
                 return false;
             }
+            if (!grazesSupport) return true;
+            // A single mesh can contain a floor, a wall between the probes
+            // and a low ceiling. Check the torso above the tolerated floor
+            // contact, reusing the overlap buffer once all endpoints are done.
+            Vector3 lift = proneGroundNormal * 0.08f;
+            count = Physics.OverlapCapsuleNonAlloc(head + lift, legs + lift, 0.165f,
+                nearHits, mask, QueryTriggerInteraction.Ignore);
+            if (count >= nearHits.Length) return false;
+            for (int i = 0; i < count; i++)
+                if (nearHits[i] != null && !nearHits[i].transform.IsChildOf(transform)) return false;
             return true;
         }
 
@@ -760,11 +794,15 @@ namespace Aaris.MapReview
         {
             Vector3 origin = transform.position + Vector3.up *
                 (stance == PlayerStance.Prone ? 0.4f : stance == PlayerStance.Crouching ? 0.73f : 1.15f);
-            Vector3 center = origin + transform.forward * (punchReach * 0.58f);
+            Vector3 forward = transform.forward;
+            // Cover the whole swing from contact to maximum reach. Keep the
+            // original lateral limit when the configured reach is longer.
+            float radius = punchReach * 0.5f;
+            Vector3 center = origin + forward * radius;
             // Include other players even if they share the saved player's layer;
             // skip ONLY colliders belonging to this player in the hit loop.
             int mask = Physics.DefaultRaycastLayers;
-            int count = Physics.OverlapSphereNonAlloc(center, 0.48f, nearHits, mask,
+            int count = Physics.OverlapSphereNonAlloc(center, radius, nearHits, mask,
                 QueryTriggerInteraction.Ignore);
             // Full NonAlloc buffers are unordered. A target beyond the first
             // 32 foliage/house colliders must not make a valid punch vanish.
@@ -774,39 +812,61 @@ namespace Aaris.MapReview
             if (count >= nearHits.Length)
             {
                 punchHits = crowdedHits;
-                count = Physics.OverlapSphereNonAlloc(center, 0.48f, crowdedHits,
+                count = Physics.OverlapSphereNonAlloc(center, radius, crowdedHits,
                     mask, QueryTriggerInteraction.Ignore);
                 if (count >= crowdedHits.Length)
                 {
-                    punchHits = Physics.OverlapSphere(center, 0.48f, mask,
+                    punchHits = Physics.OverlapSphere(center, radius, mask,
                         QueryTriggerInteraction.Ignore);
                     count = punchHits.Length;
                 }
             }
             int best = -1;
+            Vector3 point = origin;
             float distance = float.MaxValue;
             for (int i = 0; i < count; i++)
             {
                 var collider = punchHits[i];
                 if (collider == null || collider.transform.IsChildOf(transform)) continue;
-                Vector3 nearest = collider.ClosestPoint(origin);
-                Vector3 candidateOffset = nearest - origin;
-                if (candidateOffset.sqrMagnitude > punchReach * punchReach ||
-                    Vector3.Dot(transform.forward, candidateOffset) < 0.1f) continue;
-                // Non-damageable vegetation or cover must not absorb a punch.
-                // The separate raycast still prevents hitting through cover.
-                float candidateDistance = candidateOffset.sqrMagnitude;
-                if (candidateDistance >= distance) continue;
+                // ClosestPoint does not support non-convex level geometry.
+                // Only test actual receivers, and require a real surface hit.
                 IAarisDamageable receiver = FindPunchReceiver(collider);
-                if (receiver != null && HasPunchLineOfSight(origin, nearest, receiver, mask))
+                if (receiver == null) continue;
+                Vector3 nearest;
+                if (collider is TerrainCollider || collider is MeshCollider mesh && !mesh.convex)
+                {
+                    if (!collider.Raycast(new Ray(origin, forward), out RaycastHit hit, punchReach) &&
+                        !collider.Raycast(new Ray(origin, collider.bounds.center - origin), out hit, punchReach))
+                        continue;
+                    nearest = hit.point;
+                }
+                else nearest = collider.ClosestPoint(origin);
+                Vector3 candidateOffset = nearest - origin;
+                float candidateDistance = candidateOffset.sqrMagnitude;
+                if (candidateDistance >= distance || candidateDistance > punchReach * punchReach) continue;
+                float ahead = Vector3.Dot(forward, candidateOffset);
+                if (candidateDistance < 1e-8f)
+                {
+                    // An interior ClosestPoint equals the origin. Resolve facing
+                    // from the receiver without inventing a distant contact.
+                    if (Vector3.Dot(forward, collider.bounds.center - origin) <= 0f) continue;
+                }
+                else if (ahead <= 0f || ahead * ahead < 0.01f * candidateDistance ||
+                    candidateDistance - ahead * ahead > 0.48f * 0.48f) continue;
+                // A limb poking through cover must not expose a protected
+                // body just because it is now inside the close contact zone.
+                if (receiver is AarisOfflineHealth actor && actor.transform != collider.transform &&
+                    actor.TryGetComponent(out Collider body) && body.enabled && !body.isTrigger &&
+                    !HasPunchLineOfSight(origin, body.bounds.center, receiver, mask)) continue;
+                if (HasPunchLineOfSight(origin, nearest, receiver, mask))
                 {
                     distance = candidateDistance;
                     best = i;
+                    point = nearest;
                 }
             }
             if (best < 0) return;
             Collider victim = punchHits[best];
-            Vector3 point = victim.ClosestPoint(origin);
             // An impact sound is not a swing sound: trigger it only if the
             // punch actually passed overlap, reach and wall-occlusion tests.
             AarisAudioDirector.Punch(point);
@@ -817,7 +877,7 @@ namespace Aaris.MapReview
             IAarisDamageable receiver, int mask)
         {
             Vector3 delta = destination - origin;
-            if (delta.sqrMagnitude <= 0.0025f) return true;
+            if (delta.sqrMagnitude < 1e-8f) return true;
             float length = delta.magnitude;
             // Keep the larger scratch after a crowded contact. The shared query
             // still returns all hits when even the retained buffer saturates.

@@ -107,6 +107,8 @@ namespace Aaris.MapReview
             private float presentElapsed, lastExcess, secondExcess, thirdExcess;
             private int longFrames, clusteredWindows, consecutiveStalls;
             private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
+            private int cadenceChanges;
+            private bool previousLongPresent;
             private int recurringWindows, slowWindows, healthyWindows, severeHistory, severeSamples;
             private int hotMissWindows, slowGroundWindows, lowThroughputWindows, groundTargetWindows;
             private bool groundTargetHeld, cpuVeto;
@@ -165,6 +167,7 @@ namespace Aaris.MapReview
                 longFrames = clusteredWindows = consecutiveStalls = 0;
                 stallRemainder = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
+                cadenceChanges = 0;
                 recurringWindows = slowWindows = healthyWindows = hotMissWindows = slowGroundWindows = 0;
                 groundTargetWindows = lowThroughputWindows = 0;
                 cpuVeto = false;
@@ -244,7 +247,10 @@ namespace Aaris.MapReview
                 // Use the midpoint between integer divisors. The two clock
                 // readings can round in opposite directions near 2:1.
                 bool multiTick = displayPeriod > 0f && pacedBudget > displayPeriod * 1.5f;
-                if (dt > pacedBudget * 1.5f || (late && multiTick && pacedBudget < budget)) longPresents++;
+                bool longPresent = dt > pacedBudget * 1.5f || (late && multiTick && pacedBudget < budget);
+                if (longPresent) longPresents++;
+                if (frames > 1 && longPresent != previousLongPresent) cadenceChanges++;
+                previousLongPresent = longPresent;
                 if (late && dt < LongHitchSeconds) missedPresent = true;
                 if (dt > budget * 1.35f) slowFrames++;
                 // Count a long load as one ordinary frame for the clustered
@@ -272,7 +278,14 @@ namespace Aaris.MapReview
                 // even above 30 FPS. Ignore a steady 30 on a faster display.
                 // In an odd window either half of an alternating pair may
                 // arrive first. A steady lower divisor still has no on-time frames.
-                if (onTime >= frames / 2) misses = System.Math.Max(misses, longPresents);
+                // A 16/33/33 ms sequence has only one on-time frame in three.
+                // Count repeated switches even when the slower interval wins
+                // the majority. A steady lower divisor or a single transition
+                // must not reduce detail. Keep the normal three-window dwell.
+                bool unevenFastCadence = pacedBudget < budget && cadenceChanges >= 6 &&
+                    onTime * 5 >= frames && longPresents * 2 >= frames;
+                if (onTime >= frames / 2 || unevenFastCadence)
+                    misses = System.Math.Max(misses, longPresents);
                 // Frequent small misses and occasional long stalls feel different.
                 // At 30 Hz, one 100 ms frame each second still leaves over 95%
                 // of frames on time. Keep one bit per completed window. Require
@@ -404,6 +417,7 @@ namespace Aaris.MapReview
                 if (!Heavy && healthyWindows >= 30) recoveryDelay = 0;
                 elapsed = cappedElapsed = burstElapsed = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
+                cadenceChanges = 0;
             }
         }
 

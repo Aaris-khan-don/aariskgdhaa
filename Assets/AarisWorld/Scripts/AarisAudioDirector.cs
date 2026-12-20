@@ -60,6 +60,7 @@ namespace Aaris.MapReview
         private readonly int[] voicePriorities = new int[VoiceCount];
         private readonly double[] voiceStartedAt = new double[VoiceCount];
         private readonly double[] voiceUntil = new double[VoiceCount];
+        private double lastDspTime;
         private readonly float[] voiceGains = new float[VoiceCount];
         private readonly string[] voiceKeys = new string[VoiceCount];
         private const float LocalMixCeiling = .62f;
@@ -298,7 +299,7 @@ namespace Aaris.MapReview
                 yield return forestLoad;
             }
             yield return LoadOptionalFoleyAcrossFrames();
-            stagedAudioComplete = true;
+            stagedAudioComplete = isActiveAndEnabled;
             stagedAudioLoad = null;
         }
 
@@ -461,6 +462,27 @@ namespace Aaris.MapReview
             return local ? 96 : 190;
         }
 
+        private void ObserveAudioClock(double now)
+        {
+            // Audio device changes can restart the DSP clock. Deadlines from
+            // the previous clock must not reserve silent sources for minutes.
+            if (now < lastDspTime)
+            {
+                for (int i = 0; i < voices.Length; i++)
+                {
+                    bool playing = voices[i] != null && voices[i].isPlaying;
+                    voiceStartedAt[i] = now - .03d;
+                    voiceUntil[i] = playing ? now + .022d : 0d;
+                    worldVoiceUntil[i] = voiceUntil[i];
+                    if (playing) continue;
+                    explosionVoice[i] = false;
+                    voiceKeys[i] = null;
+                }
+                nextLocalMixAt = nextWorldMixAt = now;
+            }
+            lastDspTime = now;
+        }
+
         private bool VoiceBusy(int index, double now)
         {
             AudioSource voice = voices[index];
@@ -505,7 +527,7 @@ namespace Aaris.MapReview
             float pitch = 1f, bool forceWorld = false)
         {
             if (!isActiveAndEnabled || Time.timeScale <= 0f ||
-                !AarisLeafMotion.Finite(point)) return;
+                !AarisLeafMotion.Finite(point) || !float.IsFinite(pitch) || !float.IsFinite(volume)) return;
             bool local = IsLocalCue(name) && !forceWorld;
             bool shot = IsGunshot(name), footstep = IsFootstep(name);
             bool explosion = name == "grenade_boom" || name == "vehicle_boom";
@@ -519,6 +541,9 @@ namespace Aaris.MapReview
                 return;
             AudioClip clip = GetClip(name);
             if (clip == null) return;
+            int frequency = clip.frequency;
+            int samples = clip.samples;
+            if (frequency <= 0 || samples <= 0) return;
             float distance = local ? 0f : Mathf.Sqrt(distanceSquared);
             int start, count;
             if (local)
@@ -532,6 +557,7 @@ namespace Aaris.MapReview
                 count = footstep ? WorldStepVoiceCount : WorldStepVoiceStart - LocalVoiceCount;
             }
             double now = AudioSettings.dspTime;
+            ObserveAudioClock(now);
             int priority = CombatCuePriority(name, local, distance);
             bool importantImpact = name == "grenade_bounce" && distance <= 24f && volume >= .36f;
             int selected = SelectVoice(start, count, local ? nextLocalVoice : nextWorldVoice,
@@ -561,7 +587,7 @@ namespace Aaris.MapReview
             voiceKeys[selected] = name;
             voicePriorities[selected] = priority;
             voiceStartedAt[selected] = now;
-            voiceUntil[selected] = now + (double)clip.samples / (clip.frequency * voice.pitch);
+            voiceUntil[selected] = now + (double)samples / (frequency * voice.pitch);
             voiceGains[selected] = gain;
             explosionVoice[selected] = explosion;
             if (local)
@@ -907,6 +933,7 @@ namespace Aaris.MapReview
             AudioClip clip = director.GetClip("plane_engine_loop");
             if (clip == null) return;
             double now = AudioSettings.dspTime;
+            director.ObserveAudioClock(now);
             int slot = director.flyoverVoiceSlot;
             if (slot >= LocalVoiceCount && slot < WorldStepVoiceStart &&
                 director.voiceKeys[slot] == "plane_engine_loop" && director.voiceUntil[slot] > now)
@@ -914,6 +941,9 @@ namespace Aaris.MapReview
                 director.voices[slot].transform.position = position;
                 return;
             }
+            int frequency = clip.frequency;
+            int samples = clip.samples;
+            if (frequency <= 0 || samples <= 0) return;
             slot = director.SelectVoice(LocalVoiceCount, WorldStepVoiceStart - LocalVoiceCount,
                 director.nextWorldVoice, 185, true, now);
             if (slot < 0) return;
@@ -925,7 +955,7 @@ namespace Aaris.MapReview
             if (director.voiceFilters[slot] != null) director.voiceFilters[slot].enabled = false;
             director.voiceKeys[slot] = "plane_engine_loop"; director.voicePriorities[slot] = 185;
             director.voiceStartedAt[slot] = now;
-            director.voiceUntil[slot] = now + (double)clip.samples / clip.frequency;
+            director.voiceUntil[slot] = now + (double)samples / frequency;
             director.worldVoiceUntil[slot] = director.voiceUntil[slot];
             director.voiceGains[slot] = director.worldVoiceGains[slot] = .48f;
             director.explosionVoice[slot] = false;
@@ -1432,6 +1462,7 @@ namespace Aaris.MapReview
                 ? Mathf.Clamp((previousY - pos.y) / motionDt, 0f, 65f) : 0f;
             previousY = pos.y;
             double dspNow = AudioSettings.dspTime;
+            ObserveAudioClock(dspNow);
             if (dspNow >= nextLocalMixAt) UpdateLocalHeadroom(dspNow, dt * 2.2f);
             if (dspNow >= nextWorldMixAt) UpdateWorldHeadroom(dspNow, dt * 1.7f);
             PlayScheduled();

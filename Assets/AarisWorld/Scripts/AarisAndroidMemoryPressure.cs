@@ -27,16 +27,19 @@ namespace Aaris.MapReview
         }
 
         private static Task<PressureSample> pending;
-        private static float sampleStartedAt, nextSampleAt, lastPressureAt = -1f;
-        private static float nextFailureWarningAt;
+        private static double sampleStartedAt, nextSampleAt, lastPressureAt = -1d;
+        private static double nextFailureWarningAt;
+        private static bool discardPending;
 
         internal static bool RecentPressure =>
-            lastPressureAt >= 0f && Time.unscaledTime - lastPressureAt <= PollSeconds * 2f;
+            lastPressureAt >= 0d && Time.realtimeSinceStartupAsDouble - lastPressureAt <= PollSeconds * 2d;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset()
         {
-            pending = null;
+            // A blocked system call can outlive a match. Drain it without
+            // starting a second worker or publishing the old match's result.
+            discardPending = pending != null;
             sampleStartedAt = nextSampleAt = 0f;
             lastPressureAt = -1f;
             nextFailureWarningAt = 0f;
@@ -47,7 +50,7 @@ namespace Aaris.MapReview
         internal static bool TrySample(out bool pressure)
         {
             pressure = false;
-            float now = Time.unscaledTime;
+            double now = Time.realtimeSinceStartupAsDouble;
             if (pending != null)
             {
                 if (!pending.IsCompleted) return false;
@@ -58,13 +61,20 @@ namespace Aaris.MapReview
                     sample = PressureSample.Unavailable("worker-" + ex.GetType().Name);
                 }
                 pending = null;
+                if (discardPending)
+                {
+                    discardPending = false;
+                    return false;
+                }
                 if (!sample.available) RecordFailure(sample.failure, now);
                 // A result left over from a pause or an old district
                 // retirement is too old to trigger another global reclaim.
                 bool fresh = sample.available && now - sampleStartedAt <= PollSeconds;
-                nextSampleAt = sample.available ? sampleStartedAt + PollSeconds :
-                    now + RetryAfterFailureSeconds;
-                pressure = fresh && sample.pressure;
+                nextSampleAt = !sample.available ? now + RetryAfterFailureSeconds :
+                    fresh ? sampleStartedAt + PollSeconds : now + PollSeconds;
+                // An unknown observation cannot clear a still-recent signal.
+                if (!fresh) return false;
+                pressure = sample.pressure;
                 lastPressureAt = pressure ? now : -1f;
                 return true;
             }
@@ -78,7 +88,8 @@ namespace Aaris.MapReview
                 if (activity != null)
                 {
                     sampleStartedAt = now;
-                    pending = Task.Run(() => ReadPressure(activity));
+                    pending = AarisAndroidWorker.Run(activity, ReadPressure,
+                        PressureSample.Unavailable("jni-attach"));
                     return false;
                 }
                 RecordFailure("activity-unavailable", now);
@@ -88,11 +99,10 @@ namespace Aaris.MapReview
                 RecordFailure("activity-" + ex.GetType().Name, now);
             }
             nextSampleAt = now + RetryAfterFailureSeconds;
-            lastPressureAt = -1f;
-            return true;
+            return false;
         }
 
-        private static void RecordFailure(string code, float now)
+        private static void RecordFailure(string code, double now)
         {
             if (FailureCount < int.MaxValue) FailureCount++;
             LastFailureCode = string.IsNullOrEmpty(code) ? "sample-unavailable" : code;
@@ -105,12 +115,8 @@ namespace Aaris.MapReview
 
         private static PressureSample ReadPressure(AndroidJavaObject activity)
         {
-            bool attached = false;
             try
             {
-                if (AndroidJNI.AttachCurrentThread() < 0)
-                    return PressureSample.Unavailable("jni-attach");
-                attached = true;
                 using (var activityManager = activity.Call<AndroidJavaObject>("getSystemService", "activity"))
                 using (var memoryInfo = new AndroidJavaObject("android.app.ActivityManager$MemoryInfo"))
                 {
@@ -121,20 +127,19 @@ namespace Aaris.MapReview
                     long threshold = memoryInfo.Get<long>("threshold");
                     bool low = memoryInfo.Get<bool>("lowMemory");
 
-                    long softHeadroom = threshold > 0L
-                        ? threshold + Math.Max(threshold / 2L, MinimumSoftHeadroomBytes)
-                        : 0L;
+                    if (!low && available <= 0L)
+                        return PressureSample.Unavailable("invalid-available-memory");
+                    // Subtract two positive values instead of adding to a
+                    // potentially malformed, near-Int64.MaxValue threshold.
+                    bool nearThreshold = threshold > 0L && available > 0L &&
+                        available - threshold <= Math.Max(threshold / 2L, MinimumSoftHeadroomBytes);
                     return new PressureSample { available = true,
-                        pressure = low || (available > 0L && softHeadroom > 0L && available <= softHeadroom) };
+                        pressure = low || nearThreshold };
                 }
             }
             catch (Exception ex)
             {
                 return PressureSample.Unavailable("query-" + ex.GetType().Name);
-            }
-            finally
-            {
-                if (attached) AndroidJNI.DetachCurrentThread();
             }
         }
 #else

@@ -18,6 +18,9 @@ namespace UnityEngine
     {
         public bool enabled = true;
         public bool isActiveAndEnabled => enabled;
+        public IEnumerator routine;
+        public void StartCoroutine(IEnumerator value) { routine = value; }
+        public void StopAllCoroutines() { routine = null; }
     }
     public class WaitForSecondsRealtime
     {
@@ -35,6 +38,19 @@ namespace UnityEngine
         public static int attached, detached;
         public static int AttachCurrentThread() { Interlocked.Increment(ref attached); return 0; }
         public static void DetachCurrentThread() { Interlocked.Increment(ref detached); }
+        public static void InvokeAttached(Action action)
+        {
+            if (AttachCurrentThread() < 0) return;
+            try { action(); }
+            finally { DetachCurrentThread(); }
+        }
+    }
+    namespace Android
+    {
+        public static class AndroidApplication
+        {
+            public static void InvokeOnUnityMainThread(Action action) { action(); }
+        }
     }
     public class AndroidJavaClass : IDisposable
     {
@@ -88,8 +104,8 @@ internal static class ThermalWorkerTests
     private static void Start()
     {
         governor = new AarisAndroidThermalGovernor();
-        Invoke("Awake");
-        poll = (IEnumerator)Invoke("Start");
+        Invoke("OnEnable");
+        poll = governor.routine;
         Check(poll.MoveNext() && poll.Current is WaitForSecondsRealtime, "start delay");
     }
     private static void Begin(int status)
@@ -144,7 +160,10 @@ internal static class ThermalWorkerTests
         Check(AndroidJavaObject.forecasts == invalidAt + 1 &&
             AarisAndroidThermalGovernor.SuspendSpeculativePrefetch, "transient NaN disabled later warning");
         AndroidJavaObject.headroom = float.NaN;
-        for (int i = 0; i < 9; i++) Sample(1);
+        for (int i = 0; i < 5; i++) Sample(1);
+        Check(AarisAndroidThermalGovernor.SuspendSpeculativePrefetch,
+            "one unavailable forecast cleared the last warning");
+        for (int i = 0; i < 4; i++) Sample(1);
         int backedOff = AndroidJavaObject.forecasts;
         for (int i = 0; i < 11; i++) Sample(2);
         Check(AndroidJavaObject.forecasts == backedOff &&
@@ -156,11 +175,29 @@ internal static class ThermalWorkerTests
         Check(AndroidJavaObject.forecasts == backedOff + 1, "missing API must not throw repeatedly");
         Check(AarisAndroidThermalGovernor.SuspendSpeculativePrefetch &&
             AarisAndroidThermalGovernor.ForecastThermalHeadroom == -1f, "status fallback");
+        Invoke("OnDisable");
+        Check(governor.routine == null && AarisAndroidThermalGovernor.ThermalStatus == -1 &&
+            !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch, "disabled governor retained state");
+        AndroidJavaObject.unsupported = false;
+        AndroidJavaObject.headroom = 1.02f;
+        Invoke("OnEnable");
+        poll = governor.routine;
+        Check(poll.MoveNext() && poll.Current is WaitForSecondsRealtime, "restart delay");
+        Sample(7);
+        Check(AarisAndroidThermalGovernor.SuspendSpeculativePrefetch &&
+            AarisAndroidThermalGovernor.ThermalStatus == -1, "bad status hid severe forecast");
         Begin(2);
         Invoke("OnDestroy");
         Start();
+        int prior = AndroidJavaObject.samples;
+        for (int i = 0; i < 60; i++)
+            Check(poll.MoveNext() && poll.Current == null, "replacement did not wait");
+        Check(AndroidJavaObject.samples == prior, "two thermal workers in flight");
         AndroidJavaObject.reply.Set();
         Check(SpinWait.SpinUntil(() => AndroidJNI.detached == AndroidJNI.attached, 3000), "worker stuck");
+        var task = (System.Threading.Tasks.Task)typeof(AarisAndroidThermalGovernor)
+            .GetField("pending", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+        Check(SpinWait.SpinUntil(() => task.IsCompleted, 3000), "old worker still returning");
         Check(AarisAndroidThermalGovernor.ThermalStatus == -1, "published into new match");
         AndroidJavaObject.fail = true;
         Begin(3); End(true);

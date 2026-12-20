@@ -26,6 +26,8 @@ namespace Aaris.MapReview.Editor
         private delegate bool BoundsQuery(Vector3 center, Vector3 half, Quaternion rotation, bool includeActive);
         private delegate void PinQuery(Vector3 feet, Vector3 travel);
         private delegate bool SupportQuery(Vector3 feet, float maximumRise, float maximumDrop, out float height);
+        private delegate bool RoomQuery(out Vector3 center, out float width, out float depth, out float partition);
+        private delegate float UpperQuery(out bool insideStairs);
         private static StringBuilder report;
         private static int failures;
 
@@ -48,6 +50,7 @@ namespace Aaris.MapReview.Editor
                     temporary = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
                     SceneManager.SetActiveScene(temporary);
                 }
+                if (!pierOnly) VerifyRoomFootprint();
                 for (int style = 0; !pierOnly && style < AarisBattleRoyaleHouseGeometry.Styles.Length; style++)
                 {
                     try { VerifyStyle(style); }
@@ -79,6 +82,51 @@ namespace Aaris.MapReview.Editor
         }
 
         public static void RunBatch() { Run(); EditorApplication.Exit(failures == 0 ? 0 : 1); }
+
+        private static void VerifyRoomFootprint()
+        {
+            var room = new GameObject("Temporary covered floor");
+            try
+            {
+                var cover = room.AddComponent<AarisArchitecturalCover>();
+                RoomQuery floor = Bind<RoomQuery>(cover, "TryGetRoomFloor");
+                var slab = new AarisArchitecturalCover.BoxShape(Vector3.zero,
+                    new Vector3(10f, .7f, 10f), Quaternion.identity);
+                var divider = new AarisArchitecturalCover.BoxShape(new Vector3(0f, 1.8f, 1.2f),
+                    new Vector3(6f, 3f, .2f), Quaternion.identity);
+                var ceiling = new AarisArchitecturalCover.BoxShape(new Vector3(1f, 3.47f, 0f),
+                    new Vector3(8f, .2f, 10f), Quaternion.identity);
+                foreach (float x in new[] { 1f, -1f })
+                foreach (bool dividerFirst in new[] { false, true })
+                {
+                    room.transform.localScale = new Vector3(x, 1f, 1f);
+                    cover.SetShapes(dividerFirst ? new[] { slab, divider, ceiling, ceiling } :
+                        new[] { slab, ceiling, ceiling, divider });
+                    Check(floor(out Vector3 center, out float width, out float depth, out float partition) &&
+                        (center - new Vector3(x, .35f, 0f)).sqrMagnitude < 1e-6f &&
+                        width == 8f && depth == 10f && Mathf.Abs(partition - 1.2f) < .0001f,
+                        "Room loot footprint follows the covered strip exactly once");
+                }
+                room.transform.localScale = Vector3.one * .1f;
+                Check(!floor(out Vector3 unused, out float w, out float d, out float p) &&
+                    unused == Vector3.zero && w == 0f && d == 0f && p == 0f,
+                    "Invalid room leaked a partial footprint");
+                room.transform.localScale = Vector3.one;
+                var routes = room.AddComponent<AarisArchitecturalTraversal>();
+                routes.SetRoutes(new[] {
+                    new AarisArchitecturalTraversal.Route { kind = "front_entry", clearWidth = 1f,
+                        points = new[] { Vector3.back, Vector3.zero, Vector3.forward } },
+                    new AarisArchitecturalTraversal.Route { kind = "exterior_stairs", clearWidth = 1f,
+                        points = new[] { Vector3.zero, Vector3.up * 6f } },
+                    new AarisArchitecturalTraversal.Route { kind = "interior_L_stairs", clearWidth = 1f,
+                        points = new[] { Vector3.up * 3f, Vector3.forward } }
+                });
+                var upper = Bind<UpperQuery>(routes, "UpperRoomRise");
+                Check(upper(out bool interior) == 3f && interior,
+                    "Later descending stairs still identify the reachable upper room");
+            }
+            finally { Object.DestroyImmediate(room); }
+        }
 
         private static void VerifyPierAdjacentArchitecture()
         {
@@ -246,6 +294,13 @@ namespace Aaris.MapReview.Editor
             SupportQuery support, string label)
         {
             var overlaps = Bind<Func<Bounds, bool>>(cover, "OverlapsBoundsPrepared");
+            Vector3 outside = cover.transform.position + Vector3.right * 50f;
+            Check(capsule(outside, float.NaN, 1.8f) && capsule(outside, .31f, float.PositiveInfinity) &&
+                capsule(outside, .31f, .4f) && capsule(outside, -.1f, 1.8f),
+                label + " invalid capsule cannot admit movement");
+            Check(!support(outside, float.NaN, .4f, out _) && !support(outside, .2f, -1f, out _) &&
+                !support(outside, .2f, float.PositiveInfinity, out _),
+                label + " invalid support limits rejected");
             object index = Get(cover, "footprints");
             Check(index != null, label + " built the movement index for " + cover.ShapeCount + " solids");
             const int count = 4096;

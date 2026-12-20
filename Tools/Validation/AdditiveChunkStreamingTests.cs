@@ -39,7 +39,20 @@ namespace UnityEngine
         public float x, y, z;
         public static float Dot(Vector3 a, Vector3 b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
     }
-    public class AsyncOperation { public bool isDone; public int priority; }
+    public class AsyncOperation
+    {
+        public bool isDone;
+        private int value;
+        public int priority
+        {
+            get { return value; }
+            set
+            {
+                if (SceneManager.failPriority) throw new InvalidOperationException("priority unavailable");
+                this.value = value;
+            }
+        }
+    }
     public static class Time { public static float unscaledTime; public static int frameCount; }
     public static class Mathf
     {
@@ -60,14 +73,24 @@ namespace UnityEngine.SceneManagement
     public enum LoadSceneMode { Additive }
     public struct Scene
     {
+        public int handle;
         public string path;
         public bool isLoaded;
         public bool IsValid() { return !string.IsNullOrEmpty(path); }
     }
     public static class SceneUtility
     {
+        private static readonly List<string> paths = new List<string> { "Assets/Boot.unity" };
         public static int GetBuildIndexByScenePath(string path)
-        { return path.StartsWith("Assets/Cell") ? 1 : -1; }
+        {
+            if (path == "Assets/CellBootAlias.unity") return 0;
+            if (!path.StartsWith("Assets/Cell")) return -1;
+            int index = paths.IndexOf(path);
+            if (index >= 0) return index;
+            paths.Add(path);
+            return paths.Count - 1;
+        }
+        public static string GetScenePathByBuildIndex(int index) => paths[index];
     }
     public static class SceneManager
     {
@@ -76,16 +99,21 @@ namespace UnityEngine.SceneManagement
         public static string pendingPath;
         public static bool pendingLoad;
         public static bool refuseNext;
+        public static bool failPriority, throwNext;
+        public static string activating;
+        public static int handle;
         public static int loadCount, unloadCount;
         public static Scene GetSceneByPath(string path)
         {
-            bool exists = loaded.ContainsKey(path);
-            return new Scene { path = exists ? path : null, isLoaded = exists && loaded[path] };
+            bool present = loaded.TryGetValue(path, out bool active) && active;
+            return new Scene { path = present || activating == path ? path : null,
+                isLoaded = present, handle = handle };
         }
         public static AsyncOperation LoadSceneAsync(string path, LoadSceneMode mode)
         {
             if (pending != null) throw new InvalidOperationException("concurrent operation");
             loadCount++;
+            if (throwNext) { throwNext = false; throw new InvalidOperationException("load refused"); }
             if (refuseNext) { refuseNext = false; return null; }
             pendingPath = path;
             pendingLoad = true;
@@ -100,10 +128,10 @@ namespace UnityEngine.SceneManagement
             pendingLoad = false;
             return pending = new AsyncOperation();
         }
-        public static void Finish()
+        public static void Finish(bool success = true)
         {
             if (pending == null) throw new InvalidOperationException("nothing loading");
-            loaded[pendingPath] = pendingLoad;
+            if (success) loaded[pendingPath] = pendingLoad;
             pending.isDone = true;
             pending = null;
         }
@@ -111,11 +139,37 @@ namespace UnityEngine.SceneManagement
         {
             loaded.Clear(); pending = null; loadCount = unloadCount = 0;
             refuseNext = false;
+            activating = null; handle = 1; failPriority = throwNext = false;
         }
     }
 }
 namespace Aaris.MapReview
 {
+#if UNITY_6000_0_OR_NEWER
+    internal sealed class AarisChunkVisualStage
+    {
+        internal static AarisChunkVisualStage current;
+        internal static bool TryGet(int handle, out AarisChunkVisualStage stage)
+        { stage = current; return current != null; }
+        internal bool Ready = true, IsRetiring;
+        internal int steps, cancellations;
+        internal void SetFocus(Vector3 position, bool required)
+        {
+            if (IsRetiring) cancellations++;
+            IsRetiring = false;
+        }
+        internal void BeginRetirement() { IsRetiring = true; }
+        internal bool PrepareForUnload() { BeginRetirement(); return ++steps >= 3; }
+    }
+    internal static class AarisAndroidMemoryPressure { internal static bool RecentPressure => false; }
+    internal sealed class AarisOfflineDrop
+    {
+        public bool WaitingForAircraftVisual => false;
+        public bool ShouldDeferGroundLoot => false;
+        public bool ShouldDeferDistrictDetail => false;
+        public bool IsRidingAircraft => false;
+    }
+#endif
     public sealed class AarisThirdPersonPlayer
     {
         public Camera AimCamera;
@@ -132,6 +186,12 @@ namespace Aaris.MapReview
 
     internal static class AarisMobileStreamingFrameGate
     {
+        internal enum Work { SceneLoad, SceneUnload, Index }
+        internal static bool PaceOptionalWork => true;
+        internal static long Timestamp() { return 1; }
+        internal static void RecordMeasuredWork(Work work, long start) { }
+        internal static bool TryClaimMeasuredWork(Work work, bool due = false) { return allowOptionalBuild; }
+        internal static int requiredClaims;
         internal static int physicsClaims, teardownClaims, trackedSceneLoads;
         internal static int retiredSceneNotifications;
         internal static bool LimitViewPrefetch, DistrictPrefetchHeld;
@@ -141,7 +201,7 @@ namespace Aaris.MapReview
         { if (operation != null) trackedSceneLoads++; }
         internal static bool IsConstrainedDevice() { return true; }
         internal static bool TryClaimOptionalModelBuild() { return allowOptionalBuild; }
-        internal static bool TryClaimUrgentSceneLoad() { return allowRequiredLoad; }
+        internal static bool TryClaimUrgentSceneLoad() { requiredClaims++; return allowRequiredLoad; }
         internal static bool TryClaimSceneRetirement() { return allowRetirement; }
         internal static void ReservePhysicsStreamingFrame() { physicsClaims++; }
         internal static void ReserveNativeTeardownFrame() { teardownClaims++; }
@@ -202,6 +262,10 @@ internal static class AdditiveChunkStreamingTests
     private static void ResetScene()
     {
         SceneManager.Reset();
+#if UNITY_6000_0_OR_NEWER
+        AarisChunkVisualStage.current = null;
+#endif
+        AarisMobileStreamingFrameGate.requiredClaims = 0;
         Time.frameCount = 0;
         AarisMobileStreamingFrameGate.physicsClaims = 0;
         AarisMobileStreamingFrameGate.teardownClaims = 0;
@@ -279,6 +343,79 @@ internal static class AdditiveChunkStreamingTests
         Check(SceneManager.pending != null && SceneManager.pendingPath == other,
             "one unavailable scene does not starve the adjacent district");
         ResetScene();
+    }
+
+    private static void CheckOperationOutcomes()
+    {
+        var target = new Transform();
+        ResetScene();
+        var manager = Make(target);
+        int warnings = Debug.warnings.Count;
+        Frame(manager, target, 1f, 0f);
+        SceneManager.Finish(false);
+        Frame(manager, target, 1.1f, 0f);
+        Frame(manager, target, 1.4f, 0f);
+        Check(SceneManager.loadCount == 1 && ResidentCount(manager) == 0,
+            "a completed request with no scene must back off");
+        Frame(manager, target, 1.7f, 0f);
+        SceneManager.Finish(false);
+        Frame(manager, target, 1.8f, 0f);
+        Frame(manager, target, 2.5f, 0f);
+        Check(SceneManager.loadCount == 2 && Debug.warnings.Count == warnings + 1,
+            "accepting a request must not erase earlier failures");
+        Frame(manager, target, 2.9f, 0f);
+        SceneManager.Finish();
+        Frame(manager, target, 3f, 0f);
+        Frame(manager, target, 3.4f, 500f);
+        SceneManager.Finish(false);
+        Frame(manager, target, 3.5f, 500f);
+        Frame(manager, target, 3.8f, 500f);
+        Check(SceneManager.unloadCount == 1 && ResidentCount(manager) == 1 &&
+            AarisMobileStreamingFrameGate.retiredSceneNotifications == 0,
+            "a failed unload keeps its owner and cannot trigger native asset cleanup");
+        Frame(manager, target, 4.1f, 500f);
+        Check(SceneManager.unloadCount == 2, "a successful load reset the retry delay");
+        SceneManager.Finish();
+        Frame(manager, target, 4.2f, 500f);
+        Check(ResidentCount(manager) == 0, "a successful retry released the resident");
+
+        ResetScene();
+        manager = Make(target);
+        SceneManager.activating = Path;
+        Frame(manager, target, 1f, 0f);
+        SceneManager.loaded[Path] = true;
+        Frame(manager, target, 1.4f, 0f);
+        Frame(manager, target, 2f, 500f);
+        Check(SceneManager.loadCount == 0 && SceneManager.unloadCount == 0 &&
+            AarisMobileStreamingFrameGate.requiredClaims == 0 && ResidentCount(manager) == 1,
+            "an external activation must not spend a slot or start a duplicate load");
+
+        ResetScene();
+        manager = Make(target);
+        Frame(manager, target, 1f, 0f);
+        SceneManager.Finish();
+        Frame(manager, target, 1.1f, 0f);
+        Frame(manager, target, 1.5f, 500f);
+        SceneManager.Finish();
+        SceneManager.loaded[Path] = true;
+        SceneManager.handle++;
+        Frame(manager, target, 1.6f, 500f);
+        Frame(manager, target, 3f, 500f);
+        Check(ResidentCount(manager) == 1 && SceneManager.unloadCount == 1,
+            "a different scene at the same path belongs to its own loader");
+
+        ResetScene();
+        manager = Make(target);
+        SceneManager.throwNext = true;
+        Frame(manager, target, 1f, 0f);
+        Frame(manager, target, 1.3f, 0f);
+        Check(SceneManager.loadCount == 1, "a thrown load backs off");
+        SceneManager.failPriority = true;
+        Frame(manager, target, 1.6f, 0f);
+        Check(SceneManager.pending != null, "a transient exception cannot disable a built scene forever");
+        SceneManager.Finish();
+        Frame(manager, target, 1.7f, 0f);
+        Check(ResidentCount(manager) == 1, "a priority error must not orphan an accepted request");
     }
 
     private static void CheckCameraPrefetch()
@@ -466,7 +603,7 @@ internal static class AdditiveChunkStreamingTests
         ResetScene();
     }
 
-    private static void CheckCameraWarmYield(bool reachedRequired)
+    private static void CheckCameraWarmYield(bool reachedRequired, int retryHz = 0, bool turnBack = false)
     {
         const string eastPath = "Assets/CellWarmEast.unity", westPath = "Assets/CellRouteWest.unity";
         var camera = new Camera();
@@ -484,6 +621,9 @@ internal static class AdditiveChunkStreamingTests
         Frame(manager, target, 1f, 0f);
         Frame(manager, target, 1.3f, 0f);
         Check(SceneManager.loadCount == 1 && SceneManager.pendingPath == eastPath, "camera owns one warm detail scene");
+#if UNITY_6000_0_OR_NEWER
+        if (retryHz != 0) AarisChunkVisualStage.current = new AarisChunkVisualStage();
+#endif
         SceneManager.Finish();
         Frame(manager, target, 1.4f, 0f);
         Frame(manager, target, 1.7f, reachedRequired ? 45f : 0f);
@@ -501,6 +641,24 @@ internal static class AdditiveChunkStreamingTests
         Frame(manager, target, 3.2f, -24f);
         Check(SceneManager.unloadCount == 0, "reclaim yields when another native system owns the frame");
         AarisMobileStreamingFrameGate.allowOptionalBuild = true;
+#if UNITY_6000_0_OR_NEWER
+        if (retryHz > 0)
+        {
+            var stage = AarisChunkVisualStage.current;
+            Check(stage.IsRetiring && stage.steps == 1, "first step must start retirement");
+            if (turnBack) camera.transform.forward = new Vector3 { x = 1f };
+            // Keep travelling west at the same speed through the 50 ms resample.
+            Frame(manager, target, 3.2f + 1f / retryHz, -24f - 26f / retryHz);
+            Frame(manager, target, 3.2f + 2f / retryHz, -24f - 52f / retryHz);
+            if (turnBack)
+                Check(stage.cancellations == 1 && !stage.IsRetiring && SceneManager.unloadCount == 0,
+                    "a real turn back must cancel even on a short frame");
+            else
+                Check(stage.cancellations == 0 && stage.steps == 3 && SceneManager.unloadCount == 1,
+                    "steady camera cancelled multi-frame retirement at " + retryHz + " Hz");
+            return;
+        }
+#endif
         Frame(manager, target, 3.5f, -28f);
         if (reachedRequired)
         {
@@ -661,6 +819,14 @@ internal static class AdditiveChunkStreamingTests
 
     public static int Main()
     {
+#if UNITY_ANDROID && !UNITY_EDITOR && UNITY_6000_0_OR_NEWER
+        foreach (int hz in new[] { 30, 45, 60, 90, 120 })
+        {
+            CheckCameraWarmYield(false, hz);
+            CheckCameraWarmYield(false, hz, true);
+        }
+#endif
+        CheckOperationOutcomes();
         CheckUnavailableScene();
         CheckCameraPrefetch();
         CheckDrivingPrefetch();
@@ -806,7 +972,9 @@ internal static class AdditiveChunkStreamingTests
         SceneManager.Finish();
         Frame(secondManager, parallelTarget, 60.3f, 500f);
         Check(SceneManager.loadCount == 1, "completion observation reserves its frame");
+        Check(AarisMobileStreamingFrameGate.physicsClaims == 1, "peer must reserve integration immediately");
         Frame(firstManager, parallelTarget, 60.4f, 500f);
+        Check(AarisMobileStreamingFrameGate.physicsClaims == 1, "later owner must not double reserve");
         Frame(secondManager, parallelTarget, 60.7f, 500f);
         Check(SceneManager.loadCount == 2, "second manager loads after first integration");
         SceneManager.Finish();
@@ -936,6 +1104,14 @@ internal static class AdditiveChunkStreamingTests
             "large-manifest index must preserve invalid and duplicate warnings");
         Check(ResidentCount(manager) == 3,
             "indexed dedupe must keep one resident owner plus case-distinct cells");
+        ResetScene();
+        const string alias = "Assets/CellBootAlias.unity";
+        SceneManager.loaded[alias] = true;
+        int warningsBeforeAlias = Debug.warnings.Count;
+        manager = MakeMultiple(target, new AarisAdditiveChunkStreamer.Chunk {
+            scenePath = alias, halfExtents = new Vector2(100f, 100f) });
+        Check(ResidentCount(manager) == 0 && Debug.warnings.Count == warningsBeforeAlias + 1,
+            "a host alias must not become an independently managed scene");
 
         // Real open worlds can contain thousands of authored subscenes.
         // Compare bucket retrieval against the EXACT outside-AABB oracle,

@@ -39,7 +39,9 @@ namespace Aaris.MapReview.Editor
                     Enum.GetValues(typeof(AarisBattleActions.PlayerStance)))
                     foreach (string kind in new[] { "open", "owner", "owner-wall", "sibling",
                         "sibling-wall", "nearest-hidden", "trigger", "ignored-layer",
-                        "dense-owner", "dense-wall" })
+                        "dense-owner", "dense-wall", "close", "inside-front", "inside-behind",
+                        "close-wall", "tip", "past-tip", "extended", "extended-close",
+                        "off-axis", "mesh", "mesh-wall" })
                     {
                         bool passed = CheckPunch(kind, stance, out string detail);
                         report.AppendLine((passed ? "PASS " : "FAIL ") + kind + " stance=" + stance + " " + detail);
@@ -99,6 +101,37 @@ namespace Aaris.MapReview.Editor
                 typeof(AarisBattleActions).GetField("stance", Private).SetValue(combat, stance);
                 var target = Health(Box(root.transform, new Vector3(0f, height, 0.9f),
                     new Vector3(0.15f, 0.3f, 0.15f)));
+                if (kind.StartsWith("extended", StringComparison.Ordinal))
+                    typeof(AarisBattleActions).GetField("punchReach", Private).SetValue(combat, 2.5f);
+                switch (kind)
+                {
+                    case "close": case "close-wall":
+                        target.transform.position = Origin + new Vector3(0f, height, 0.11f);
+                        break;
+                    case "inside-front": case "inside-behind":
+                        target.transform.position = Origin + new Vector3(0f, height,
+                            kind == "inside-front" ? 0.04f : -0.04f);
+                        break;
+                    case "tip": case "past-tip":
+                        target.transform.position = Origin + new Vector3(0f, height,
+                            kind == "tip" ? 1.49f : 1.56f);
+                        break;
+                    case "extended": case "extended-close":
+                        target.transform.position = Origin + new Vector3(0f, height,
+                            kind == "extended" ? 2.45f : 0.3f);
+                        break;
+                    case "off-axis":
+                        target.transform.position = Origin + new Vector3(0.62f, height, 0.75f);
+                        break;
+                    case "mesh": case "mesh-wall":
+                        Object.DestroyImmediate(target.GetComponent<BoxCollider>());
+                        target.transform.localScale = new Vector3(0.15f, 0.3f, 0.15f);
+                        var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        target.gameObject.AddComponent<MeshCollider>().sharedMesh =
+                            cube.GetComponent<MeshFilter>().sharedMesh;
+                        Object.DestroyImmediate(cube);
+                        break;
+                }
                 AarisOfflineHealth secondary = null;
                 if (kind == "nearest-hidden")
                 {
@@ -120,7 +153,9 @@ namespace Aaris.MapReview.Editor
                     Box(target.transform, new Vector3(0f, height, 0.25f),
                         new Vector3(0.1f, 0.2f, 0.03f));
                 bool blocked = kind.EndsWith("-wall", StringComparison.Ordinal) || kind == "dense-wall";
-                if (blocked || kind == "trigger" || kind == "ignored-layer")
+                if (kind == "close-wall")
+                    Box(root.transform, new Vector3(0f, height, 0.018f), new Vector3(0.5f, 0.5f, 0.006f));
+                else if (blocked || kind == "trigger" || kind == "ignored-layer")
                 {
                     var wall = Box(root.transform, new Vector3(0f, height, 0.55f),
                         new Vector3(0.5f, 0.5f, 0.06f));
@@ -129,7 +164,9 @@ namespace Aaris.MapReview.Editor
                 }
                 Physics.SyncTransforms(); // Explicit QA setup, never a gameplay hot path.
                 typeof(AarisBattleActions).GetMethod("Punch", Private).Invoke(combat, null);
-                float expectedTarget = blocked || secondary != null ? 200f : 180f;
+                bool miss = blocked || secondary != null || kind == "inside-behind" ||
+                    kind == "past-tip" || kind == "off-axis";
+                float expectedTarget = miss ? 200f : 180f;
                 detail = "target=" + target.CurrentHealth + " secondary=" +
                     (secondary != null ? secondary.CurrentHealth.ToString() : "none");
                 return Mathf.Approximately(target.CurrentHealth, expectedTarget) &&

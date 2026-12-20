@@ -12,6 +12,9 @@ BRIDGE = (ROOT / "Assets/AarisWorld/Scripts/AarisAndroidExitHistory.cs").read_te
 META = (ROOT / "Assets/AarisWorld/Scripts/AarisAndroidExitHistory.cs.meta").read_text()
 
 
+WORKER = (ROOT / "Assets/AarisWorld/Scripts/AarisAndroidWorker.cs").read_text()
+
+
 class PriorExitHistory(unittest.TestCase):
     def test_same_package_api30_only_and_no_permission_changes(self):
         self.assertIn('new AndroidJavaClass("android.os.Build$VERSION")', BRIDGE)
@@ -24,12 +27,13 @@ class PriorExitHistory(unittest.TestCase):
 
     def test_binder_work_is_off_main_thread(self):
         async_code = BRIDGE.split("internal static Task<Snapshot> QueryAsync()", 1)[1]
-        self.assertIn("return Task.Run(() => QueryOnAttachedWorker(activity));", async_code)
+        self.assertIn("return AarisAndroidWorker.Run(activity, QueryOnAttachedWorker,", async_code)
+        self.assertIn('Snapshot.Unknown("jni-attach-failed")', async_code)
+        self.assertIn("return Task.Run(", WORKER)
+        self.assertLess(WORKER.index("source.CloneReference()"), WORKER.index("Task.Run("))
+        self.assertLess(WORKER.index("AndroidJNI.InvokeAttached("), WORKER.index("using (owned)"))
+        self.assertNotIn("AndroidJNI.DetachCurrentThread()", WORKER)
         worker = BRIDGE.split("private static Snapshot QueryOnAttachedWorker(", 1)[1]
-        self.assertIn("if (AndroidJNI.AttachCurrentThread() < 0)", worker)
-        self.assertIn('Snapshot.Unknown("jni-attach-failed")', worker)
-        self.assertIn("AndroidJNI.DetachCurrentThread();", worker)
-        self.assertIn("if (attached) AndroidJNI.DetachCurrentThread();", worker)
         self.assertIn("catch (AndroidJavaException)", worker)
         self.assertIn("catch (Exception)", worker)
         self.assertNotIn("Profiler.GetTotalAllocatedMemoryLong", BRIDGE)

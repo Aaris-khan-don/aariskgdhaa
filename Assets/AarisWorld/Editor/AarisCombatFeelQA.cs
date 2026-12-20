@@ -40,6 +40,7 @@ namespace Aaris.MapReview.Editor
             if (!Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new InvalidOperationException("DEDICATED_BATCH_EDITOR_REQUIRED");
             Directory.CreateDirectory(Output);
+            SessionState.SetFloat(Session + "Deadline", (float)EditorApplication.timeSinceStartup + 180f);
             SessionState.SetBool(Session + "Start", true);
             SessionState.SetBool(Session + "Tested", false);
             SessionState.SetBool(Session + "Finish", false);
@@ -48,11 +49,20 @@ namespace Aaris.MapReview.Editor
 
         private static void Tick()
         {
+            float deadline = SessionState.GetFloat(Session + "Deadline", 0f);
+            if (deadline > 0f && EditorApplication.timeSinceStartup >= deadline)
+            {
+                Debug.LogError("Combat QA timed out waiting for Play Mode");
+                SessionState.EraseFloat(Session + "Deadline");
+                EditorApplication.Exit(1);
+                return;
+            }
             if (SessionState.GetBool(Session + "Finish", false))
             {
                 if (EditorApplication.isPlayingOrWillChangePlaymode) return;
                 SessionState.SetBool(Session + "Finish", false);
                 SessionState.SetBool(Session, false);
+                SessionState.EraseFloat(Session + "Deadline");
                 EditorApplication.Exit(SessionState.GetInt(Session + "Exit", 1));
                 return;
             }
@@ -61,9 +71,18 @@ namespace Aaris.MapReview.Editor
                 if (EditorApplication.isCompiling || EditorApplication.isUpdating ||
                     EditorApplication.isPlayingOrWillChangePlaymode) return;
                 SessionState.SetBool(Session + "Start", false);
-                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                SessionState.SetBool(Session, true);
-                EditorApplication.isPlaying = true;
+                try
+                {
+                    EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                    SessionState.SetBool(Session, true);
+                    EditorApplication.isPlaying = true;
+                }
+                catch (Exception error)
+                {
+                    Debug.LogException(error);
+                    SessionState.SetBool(Session + "Finish", true);
+                    EditorApplication.isPlaying = false;
+                }
                 return;
             }
             if (!SessionState.GetBool(Session, false) || !EditorApplication.isPlaying ||
@@ -419,6 +438,11 @@ namespace Aaris.MapReview.Editor
                 (float)Read(hud, "shotBloom") == 0f && !inventory.Aiming,
                 "Pause clears prior feedback and refuses a new inventory impulse");
             Time.timeScale = 1f;
+            gun.Configure(AarisWeaponCatalog.Get("Sniper"), 734u);
+            inventory.ToggleAim();
+            Call(motor, "PlaceCamera", true);
+            Check(inventory.Aiming && (camera.cullingMask & (1 << 8)) == 0 &&
+                (originalMask & (1 << 8)) != 0, "Scoped visibility active before motor suspension");
             motor.ApplyWeaponRecoil(2f, .2f);
             motor.enabled = false;
             Call(inventory, "Update");
@@ -815,6 +839,15 @@ namespace Aaris.MapReview.Editor
             int rounds = gun.Magazine;
             LateFrame();
             fire.OnPointerDown(trigger);
+            Check((bool)Read(actions, "touchShotQueued"), "Press queued before weapon suspension");
+            gun.enabled = false;
+            fire.OnPointerUp(trigger);
+            gun.enabled = true;
+            Call(actions, "FireAfterCamera");
+            Check(!actions.FireHeld && gun.Magazine == rounds && !(bool)Read(actions, "touchShotQueued"),
+                "Reenabling a weapon cannot replay a touch released while disabled");
+            LateFrame();
+            fire.OnPointerDown(trigger);
             fire.OnPointerUp(trigger);
             Call(actions, "FireAfterCamera");
             Check(!actions.FireHeld && gun.Magazine == rounds - 1 &&
@@ -917,7 +950,12 @@ namespace Aaris.MapReview.Editor
                 Application.logMessageReceived -= Log;
                 report.AppendLine("WARNINGS=" + warnings);
                 report.AppendLine("RESULT=" + (exit == 0 ? "PASS" : "FAIL"));
-                File.WriteAllText(Path.Combine(Output, "report.txt"), report.ToString());
+                try { File.WriteAllText(Path.Combine(Output, "report.txt"), report.ToString()); }
+                catch (Exception error)
+                {
+                    exit = 1;
+                    Debug.LogException(error);
+                }
                 Object.Destroy(root);
                 SessionState.SetInt(Session + "Exit", exit);
                 SessionState.SetBool(Session + "Finish", true);
