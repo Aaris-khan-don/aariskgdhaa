@@ -41,6 +41,7 @@ namespace Aaris.MapReview
 
         internal AarisBattleHUD.Action Kind => kind;
         internal bool HasPointers => heldPointers.Count > 0;
+        internal bool OwnsPointer(int id) => heldPointers.ContainsKey(id);
         internal bool TryGetFireDragOrigin(int id, out Vector2 origin)
         {
             origin = lastAimPosition;

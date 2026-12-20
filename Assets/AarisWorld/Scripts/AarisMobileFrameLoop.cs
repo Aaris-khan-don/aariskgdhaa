@@ -83,8 +83,19 @@ namespace Aaris.MapReview
                 // Android can repeat a native delta or report zero after a move.
                 // Only the owner updates its baseline later in the frame.
                 Vector2 origin = default;
-                bool fire = onFoot && touch.fingerId != look &&
-                    AarisBattleHUD.TryGetFireDragOrigin(touch.fingerId, out origin);
+                bool fire = false;
+                if (touch.fingerId != look)
+                {
+                    // Jump, spare Fire fingers and drive arrows retain their
+                    // press outside the button. Only the aim owner can turn.
+                    if (onFoot)
+                    {
+                        fire = AarisBattleHUD.TryGetFireDragOrigin(touch.fingerId, out origin, out bool captured);
+                        if (captured && !fire) continue;
+                    }
+                    else if (touch.position.x >= lookSide && AarisVehicleHUD.OwnsDrivePointer(touch.fingerId))
+                        continue;
+                }
                 if (touch.fingerId == look || touch.position.x >= lookSide || fire)
                 {
                     if (touch.fingerId == look)
