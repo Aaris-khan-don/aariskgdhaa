@@ -1,3 +1,13 @@
+## 2026-12-20 — Automatic Fire after a released tap
+
+[PR #398](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/398) merged as 60ac316f75767858929fbbbf2045642c3a7a76ec from f55aca46b9647096b2409fd2d93e99fd391b7064 on 09f9858337dea60b016cc00dc6d954acbfb30c06. The selected checkout fast-forwarded cleanly. Both tested files matched byte for byte. HEAD, origin/main and canonical main matched the tested tree ebef328e24773927041c7b3328dd8d526656c290. The branch workflow, three PR workflows and seven main workflows passed.
+
+A complete Fire touch can resolve after the finger lifts. The accepted shot previously restarted automatic cadence and let the next press catch up over time spent idle. End the burst after that deferred shot when Fire is already up. Retain its cooldown and the two-round limit for continuous fire. No sensitivity change.
+
+The new right-tap to left-hold Play Mode regression failed on the old runtime at the fresh press. Unity 6000.3.26f1 passed 254 Combat Feel checks and 106 Pro Gunplay checks with the fix. Headless native map forest probes at fixed 30 Hz hip fire and 60 Hz iron sight both accepted a first-grounded-frame swipe, fired and released. Recorded 114 and 234 terrain-side contact frames respectively with zero above-limit camera jumps. These are controlled motion checks. Phone frame timing, GPU load during foliage turns and physical touch feel still need device evidence.
+
+Both Android C# reference configurations, 142 Python tests, mobile hotpaths, 853,524 native work checks, 43,110 Android streaming checks plus 606 each Editor and desktop, and 254,685 diagnostics assertions passed. No APK built.
+
 ## 2026-12-20 — GA recovery and Android sign-in
 
 [PR #397](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/397) merged as 09f9858337dea60b016cc00dc6d954acbfb30c06 from 24b89ede52a9f5b879d4107b587c2476823d1c69. Termux pins runtime 5c8d820f7e0894b7cd3f8c1268a6121c4fc81328. Canonical main, origin/main and the selected clean checkout matched tree 873af73ec47f85a822133ffc58d1db14e3154d48. Both branch checks, both PR checks and three main workflows passed. The verified phone download path returned the expected launcher and release manifest.
