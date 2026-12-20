@@ -73,11 +73,20 @@ namespace Aaris.MapReview
                     touch.phase == TouchPhase.Canceled)
                     AarisMobileStreamingFrameGate.ProtectInteraction(
                         AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
-                if (touch.phase == TouchPhase.Moved && touch.fingerId != move &&
-                    (touch.fingerId == look || touch.position.x >= lookSide ||
-                     (onFoot && AarisBattleHUD.OwnsFireDrag(touch.fingerId))))
+                if (touch.phase != TouchPhase.Moved || touch.fingerId == move) continue;
+
+                // Preview the same unconsumed pixels as the motor and HUD.
+                // Android can repeat a native delta or report zero after a move.
+                // Only the owner updates its baseline later in the frame.
+                Vector2 origin = default;
+                bool fire = onFoot && touch.fingerId != look &&
+                    AarisBattleHUD.TryGetFireDragOrigin(touch.fingerId, out origin);
+                if (touch.fingerId == look || touch.position.x >= lookSide || fire)
                 {
-                    float motion = touch.deltaPosition.sqrMagnitude;
+                    if (touch.fingerId == look)
+                        origin = onFoot ? player.LastLookPosition : player.Flight.LastLookPosition;
+                    float motion = touch.fingerId == look || fire
+                        ? (touch.position - origin).sqrMagnitude : touch.deltaPosition.sqrMagnitude;
                     if (motion >= threshold)
                         AarisMobileStreamingFrameGate.ProtectInteraction(
                             AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);

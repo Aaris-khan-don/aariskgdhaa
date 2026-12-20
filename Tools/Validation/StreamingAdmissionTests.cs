@@ -43,17 +43,25 @@ namespace UnityEngine
         public static Resolution currentResolution { get { reads++; return resolution; } }
     }
     public enum TouchPhase { Began, Moved, Stationary, Ended, Canceled }
-    public struct Vector2 { public float x, sqrMagnitude; }
+    public struct Vector2
+    {
+        public float x, y;
+        public float sqrMagnitude => x * x + y * y;
+        public static Vector2 operator -(Vector2 a, Vector2 b) =>
+            new Vector2 { x = a.x - b.x, y = a.y - b.y };
+    }
     public struct Touch { public int fingerId; public TouchPhase phase; public Vector2 position, deltaPosition; }
     public sealed class AarisThirdPersonPlayer
     {
         public int MoveFingerId = -1, LookFingerId = -1;
+        public Vector2 LastLookPosition;
         public AarisOfflineDrop Flight;
         public bool isActiveAndEnabled = true;
     }
     public sealed class AarisOfflineDrop
     {
         public int LookFingerId = -1;
+        public Vector2 LastLookPosition;
 #if UNITY_ANDROID && !UNITY_EDITOR
         private int retiredVisualFrame = -1;
         public bool TryReserveRetirement(float due) { /* FLIGHT_RETIRE */ }
@@ -63,7 +71,12 @@ namespace UnityEngine
     {
         public static bool HasDueFireInput;
         public static int fireDrag = -1;
-        public static bool OwnsFireDrag(int id) => id == fireDrag;
+        public static Vector2 fireOrigin;
+        public static bool TryGetFireDragOrigin(int id, out Vector2 origin)
+        {
+            origin = fireOrigin;
+            return id == fireDrag;
+        }
         public static AarisThirdPersonPlayer InputPlayer;
     }
     public static class Input
@@ -1121,7 +1134,7 @@ internal static class StreamingAdmissionTests
 
         Configure();
         Input.touches = new[] { new Touch { phase = TouchPhase.Moved,
-            position = new Vector2 { x = 980 }, deltaPosition = new Vector2 { sqrMagnitude = 36 } } };
+            position = new Vector2 { x = 980 }, deltaPosition = new Vector2 { x = 6 } } };
         int pans = 0;
         for (int f = 10; f < 70; f++)
         {
@@ -1210,6 +1223,50 @@ internal static class StreamingAdmissionTests
         }
     }
 
+    private static void OwnedSwipeTiming()
+    {
+        // Exercise PreUpdate before the real owners advance their last position.
+        foreach (string owner in new[] { "foot", "flight", "fire" })
+        foreach (float x in new[] { 315f, 980f })
+        foreach (float pixels in new[] { 0f, 6f, 40f })
+        {
+            Configure();
+            Frame(10);
+            var origin = new Vector2 { x = x, y = 300f };
+            var player = new AarisThirdPersonPlayer { MoveFingerId = 17 };
+            AarisBattleHUD.InputPlayer = player;
+            if (owner == "flight")
+            {
+                player.isActiveAndEnabled = false;
+                player.Flight = new AarisOfflineDrop { LookFingerId = 8, LastLookPosition = origin };
+            }
+            else if (owner == "fire")
+            {
+                AarisBattleHUD.fireDrag = 8;
+                AarisBattleHUD.fireOrigin = origin;
+            }
+            else
+            {
+                player.LookFingerId = 8;
+                player.LastLookPosition = origin;
+            }
+            Input.touches = new[] { new Touch { phase = TouchPhase.Moved, fingerId = 8,
+                position = new Vector2 { x = x, y = origin.y - pixels },
+                deltaPosition = new Vector2 { y = pixels == 40f ? 0f : -40f } } };
+            ReadGesture();
+            string label = owner + " x=" + x + " travel=" + pixels;
+            Check(AarisMobileStreamingFrameGate.CameraTurning == (pixels > 0f), label + " pan");
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame == (pixels == 40f), label + " fence");
+            if (pixels != 6f)
+                Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() == (pixels == 0f),
+                    label + " admission");
+            AarisBattleHUD.fireDrag = -1;
+            AarisBattleHUD.fireOrigin = default;
+        }
+        AarisBattleHUD.InputPlayer = null;
+        Input.touches = Array.Empty<Touch>();
+    }
+
     private static void StickTiming()
     {
         // A diagonal joystick drag and a long camera swipe can cross the
@@ -1217,9 +1274,9 @@ internal static class StreamingAdmissionTests
         Configure();
         AarisBattleHUD.InputPlayer = new AarisThirdPersonPlayer { MoveFingerId = 17, LookFingerId = 8 };
         var look = new Touch { phase = TouchPhase.Moved, fingerId = 8,
-            position = new Vector2 { x = 315 }, deltaPosition = new Vector2 { sqrMagnitude = 1600 } };
+            position = new Vector2 { x = 315 }, deltaPosition = new Vector2 { x = 40 } };
         var stick = new Touch { phase = TouchPhase.Moved, fingerId = 17,
-            position = new Vector2 { x = 856 }, deltaPosition = new Vector2 { sqrMagnitude = 1600 } };
+            position = new Vector2 { x = 856 }, deltaPosition = new Vector2 { x = 40 } };
         Frame(2);
         Input.touches = new[] { look };
         ReadGesture();
@@ -1282,7 +1339,7 @@ internal static class StreamingAdmissionTests
             Frame(frame++);
             AarisMobileStreamingFrameGate.BeginBudgetFrame();
             Input.touches = new[] { new Touch { phase = phase, position = new Vector2 { x = 120 },
-                deltaPosition = new Vector2 { sqrMagnitude = 1600 } } };
+                deltaPosition = new Vector2 { x = 40 } } };
             ReadGesture();
             bool edge = phase != TouchPhase.Moved && phase != TouchPhase.Stationary;
             Check(AarisMobileStreamingFrameGate.IsInteractionFrame == edge, "Left stick " + phase);
@@ -1296,7 +1353,7 @@ internal static class StreamingAdmissionTests
         Frame(frame);
         Input.touches = new[] { new Touch { phase = TouchPhase.Began },
             new Touch { phase = TouchPhase.Moved, position = new Vector2 { x = 900 },
-                deltaPosition = new Vector2 { sqrMagnitude = 1600 } } };
+                deltaPosition = new Vector2 { x = 40 } } };
         ReadGesture();
         Frame(frame + 2);
         Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Stick hid simultaneous fast turn");
@@ -3076,6 +3133,7 @@ internal static class StreamingAdmissionTests
         LateColliderRelease();
         RivalPacingTests.Run();
         StickTiming();
+        OwnedSwipeTiming();
         RoomStreamDuringTurn();
         RidgeApproach();
         RoomArtOnApproach();

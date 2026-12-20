@@ -26,11 +26,12 @@ namespace Aaris.MapReview
             }
         }
 
-        internal static bool OwnsFireDrag(int id)
+        internal static bool TryGetFireDragOrigin(int id, out Vector2 origin)
         {
+            origin = default;
             if (instance == null || instance.actions == null || !instance.actions.FireHeld) return false;
             foreach (var button in instance.buttons)
-                if (button != null && button.OwnsFireDrag(id)) return true;
+                if (button != null && button.TryGetFireDragOrigin(id, out origin)) return true;
             return false;
         }
 
