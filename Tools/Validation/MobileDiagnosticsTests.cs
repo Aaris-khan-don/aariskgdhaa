@@ -392,6 +392,54 @@ static class MobileDiagnosticsTests
             Require(pipeline.msaaSampleCount == 2, "Overwrote another MSAA owner");
         }
 
+        private static void TestSustainedGroundLoad()
+        {
+            foreach (int fps in new[] { 17, 18, 19, 20 })
+            foreach (int height in new[] { 720, 1080 })
+            foreach (bool adreno610 in new[] { false, true })
+            foreach (float cpuMs in new[] { -1f, 12f, 38f })
+            {
+                Screen.height = height;
+                var f = new WorldFrameFixture(tileCount: 4);
+                f.worldBudget.Restore();
+                f.androidPipeline.renderScale = .80f;
+                f.worldBudget = new AarisMobileWorldBudget(f.androidPipeline, f.terrains,
+                    preview: false, adreno610: adreno610, reducedTarget: true);
+                f.cpuOnlyTiming = true;
+                f.latestCpuOnlyFrameMs = cpuMs;
+                f.startupDrop = new AarisOfflineDrop { HasLanded = true };
+                var camera = new Camera();
+                f.scopedViewPlayer = new AarisThirdPersonPlayer { AimCamera = camera };
+                AarisMobileStreamingFrameGate.DistrictHolds = 0;
+                int frame = 0;
+                while (frame < 4 * fps - 1) f.Tick(++frame, true, 1f / fps);
+                Require(!AarisChunkHlodGroup.Limited && f.androidPipeline.renderScale == .80f &&
+                    AarisMobileStreamingFrameGate.DistrictHolds == 0, "Early fallback on a brief dip");
+                while (frame < 6 * fps) f.Tick(++frame, true, 1f / fps);
+                float expected = cpuMs > 30f ? .80f : height == 720 ? .75f : .72f;
+                Require(!f.worldPressure.Severe && f.androidPipeline.renderScale == expected,
+                    "Ground fallback at " + fps + " FPS, CPU ms " + cpuMs + ", scale " + f.androidPipeline.renderScale);
+                Require(AarisChunkHlodGroup.Limited && AarisMobileStreamingFrameGate.DistrictHolds > 0,
+                    "Distant work continued through sustained overload");
+                camera.fieldOfView = 20f;
+                f.Tick(++frame, false);
+                Require(!AarisChunkHlodGroup.Limited, "Scope did not restore the skyline");
+                camera.fieldOfView = 60f;
+                f.Tick(++frame, false);
+                Require(AarisChunkHlodGroup.Limited, "Wide view lost the distance limit");
+                for (int i = 0; i < 165; i++) f.Tick(++frame);
+                Require(f.androidPipeline.renderScale == expected && AarisChunkHlodGroup.Limited,
+                    "Short reprieve caused target churn");
+                for (int i = 0; i < 300; i++) f.Tick(++frame);
+                int holds = AarisMobileStreamingFrameGate.DistrictHolds;
+                f.Tick(++frame);
+                Require(!AarisChunkHlodGroup.Limited && f.androidPipeline.renderScale == .80f &&
+                    AarisMobileStreamingFrameGate.DistrictHolds == holds, "Healthy play retained fallback");
+                f.worldBudget.Restore();
+            }
+            Screen.height = 720;
+        }
+
         private static void TestTerrainProfile()
         {
             foreach (int height in new[] { 720, 1080 })
@@ -1167,6 +1215,7 @@ static class MobileDiagnosticsTests
 
         internal static void Test()
         {
+            TestSustainedGroundLoad();
             TestTerrainProfile();
             TestTreeDetail();
             TestGrassContinuity();

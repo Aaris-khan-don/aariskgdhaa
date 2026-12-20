@@ -51,6 +51,7 @@ public static class AarisDistantGrassQA
         Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 1600f);
         Call(layer, "OnEnable");
         int samples = 0;
+        int candidates = 0, submitted = 0, batches = 0;
         long allocated = 0;
         try
         {
@@ -70,12 +71,20 @@ public static class AarisDistantGrassQA
                     long before = GC.GetAllocatedBytesForCurrentThread();
                     submit(default, eye);
                     long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                    Check(layer.SubmittedTufts <= layer.CandidateTufts, "Duplicated grass instances");
+                    Check(layer.SubmittedBatches == (layer.SubmittedTufts + 191) / 192,
+                        "Empty or partially packed interior batch");
+                    candidates += layer.CandidateTufts;
+                    submitted += layer.SubmittedTufts;
+                    batches += layer.SubmittedBatches;
                     if (step >= 0) { allocated += bytes; ++samples; }
                 }
             }
             var matrices = (Matrix4x4[])typeof(AarisDistantGrass).GetField("resident", Hidden).GetValue(layer);
             Check(Array.Exists(matrices, m => m.m33 == 1f), "No painted roots resident");
             Debug.Log($"AARIS_GRASS_TRAVEL samples={samples} managedBytes={allocated}");
+            Debug.Log($"AARIS_GRASS_SUBMISSION candidates={candidates} submitted={submitted} batches={batches}");
+            Check(submitted > 0 && submitted < candidates, "Fade culling did not remove any submissions");
             Check(allocated == 0, "Warmed camera callback allocated managed memory");
         }
         finally
