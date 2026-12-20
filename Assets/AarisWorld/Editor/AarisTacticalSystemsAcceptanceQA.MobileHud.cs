@@ -95,6 +95,29 @@ namespace Aaris.MapReview.Editor
                 Call(awareness, "LateUpdate");
                 float radius = icon.rectTransform.anchoredPosition.y;
                 Require(icon.gameObject.activeSelf && radius > 5f, "TURN_FOOTSTEP_VISIBLE");
+
+                // The full map can drain expired entries before the radar poll.
+                Call(queue, "ResetForNewMatch");
+                Set(awareness, "nextSoundAt", 0f);
+                wake.Invoke(null, null);
+                Call(awareness, "LateUpdate");
+                Check(!icon.gameObject.activeSelf && AarisTacticalAwareness.VisibleSoundCount == 0,
+                    "An empty queue retires the last sampled radar icon");
+
+                Set(awareness, "nextSoundAt", 0f);
+                wake.Invoke(null, null);
+                Call(awareness, "LateUpdate");
+                Require(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep,
+                    here + Vector3.forward * 24f, -72001), "QUIET_TURN_SETUP");
+                wake.Invoke(null, null);
+                Call(awareness, "LateUpdate");
+                Check(!icon.gameObject.activeSelf && (float)Read(awareness, "nextSoundAt") > Time.unscaledTime,
+                    "A quiet poll preserves the sound deadline during an early HUD refresh");
+                Set(awareness, "nextSoundAt", 0f);
+                wake.Invoke(null, null);
+                Call(awareness, "LateUpdate");
+                Check(icon.gameObject.activeSelf && AarisTacticalAwareness.VisibleSoundCount == 1,
+                    "The next poll shows the first footstep after silence");
                 // A newer report must wait for the regular sound poll.
                 Require(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep,
                     here + Vector3.right * 24f, -72001), "TURN_REFRESH_SETUP");
