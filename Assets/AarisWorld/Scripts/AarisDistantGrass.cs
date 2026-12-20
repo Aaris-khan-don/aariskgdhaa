@@ -38,6 +38,11 @@ namespace Aaris.MapReview
         private int visibleCount;
         private Bounds visibleBounds;
         private RenderParams draw;
+#if UNITY_EDITOR
+        public int CandidateTufts { get; private set; }
+        public int SubmittedTufts { get; private set; }
+        public int SubmittedBatches { get; private set; }
+#endif
 
         private struct Slot
         {
@@ -83,8 +88,13 @@ namespace Aaris.MapReview
 
         private void Submit(ScriptableRenderContext context, Camera camera)
         {
+#if UNITY_EDITOR
+            CandidateTufts = SubmittedTufts = SubmittedBatches = 0;
+#endif
             if (!camera || camera.cameraType != CameraType.Game || camera.orthographic ||
-                (camera.cullingMask & (1 << draw.layer)) == 0 || Shader.GetGlobalFloat(RangeId) <= 0f) return;
+                (camera.cullingMask & (1 << draw.layer)) == 0) return;
+            float inverseRangeSq = Shader.GetGlobalFloat(RangeId);
+            if (!(inverseRangeSq > 0f)) return;
 
             Vector3 eye = camera.transform.position;
             GeometryUtility.CalculateFrustumPlanes(camera, planes);
@@ -121,16 +131,67 @@ namespace Aaris.MapReview
                         cell.count = (end - first) / RootBytes;
                         Fill(ref cell, start, in tile, first, end, origin + new Vector3(x * step, 0f, z * step));
                     }
-                    if (cell.bounds.SqrDistance(eye) > Outer * Outer ||
+                    float nearestSq = cell.bounds.SqrDistance(eye);
+                    if (nearestSq > Outer * Outer ||
                         !GeometryUtility.TestPlanesAABB(planes, cell.bounds)) continue;
-                    if (visibleCount + cell.count > BatchSize) Flush();
-                    if (visibleCount == 0) visibleBounds = cell.bounds;
-                    else visibleBounds.Encapsulate(cell.bounds);
-                    Array.Copy(resident, start, batch, visibleCount, cell.count);
-                    visibleCount += cell.count;
+#if UNITY_EDITOR
+                    CandidateTufts += cell.count;
+#endif
+                    AppendPatch(in cell, start, eye, nearestSq, inverseRangeSq);
                 }
             }
             if (visibleCount > 0) Flush();
+        }
+
+        // The shader collapses every vertex onto the root outside its fade
+        // interval. Keep those roots resident for turns and scope changes,
+        // but don't submit 72 vertices per invisible tuft to each pass.
+        private void AppendPatch(in Slot cell, int start, Vector3 eye, float nearestSq, float inverseRangeSq)
+        {
+            Vector3 delta = cell.bounds.center - eye;
+            Vector3 extent = cell.bounds.extents;
+            float x = Mathf.Abs(delta.x) + extent.x;
+            float y = Mathf.Abs(delta.y) + extent.y;
+            float z = Mathf.Abs(delta.z) + extent.z;
+            float farthestSq = x * x + y * y + z * z;
+            // Leave a small rounding margin at both shader cutoffs.
+            if (farthestSq * inverseRangeSq < .2499f) return;
+            if (nearestSq * inverseRangeSq >= .25f && farthestSq <= Outer * Outer &&
+                visibleCount + cell.count <= BatchSize)
+            {
+                IncludePatch(cell.bounds);
+                Array.Copy(resident, start, batch, visibleCount, cell.count);
+                visibleCount += cell.count;
+                return;
+            }
+
+            // Filter boundary patches and use the remaining room in each
+            // batch, including when one patch straddles two draw calls.
+            bool included = false;
+            for (int k = start; k < start + cell.count; ++k)
+            {
+                ref readonly Matrix4x4 m = ref resident[k];
+                float dx = m.m03 - eye.x, dy = m.m13 - eye.y, dz = m.m23 - eye.z;
+                float d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 * inverseRangeSq < .2499f || d2 > Outer * Outer + 1f) continue;
+                if (visibleCount == BatchSize)
+                {
+                    Flush();
+                    included = false;
+                }
+                if (!included)
+                {
+                    IncludePatch(cell.bounds);
+                    included = true;
+                }
+                batch[visibleCount++] = m;
+            }
+        }
+
+        private void IncludePatch(Bounds bounds)
+        {
+            if (visibleCount == 0) visibleBounds = bounds;
+            else visibleBounds.Encapsulate(bounds);
         }
 
         private static int Wrap(int value) => (value % Side + Side) % Side;
@@ -160,6 +221,10 @@ namespace Aaris.MapReview
 
         private void Flush()
         {
+#if UNITY_EDITOR
+            SubmittedTufts += visibleCount;
+            SubmittedBatches++;
+#endif
             draw.worldBounds = visibleBounds;
             Graphics.RenderMeshInstanced(draw, tuft, 0, batch, visibleCount);
             visibleCount = 0;

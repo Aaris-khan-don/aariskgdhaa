@@ -775,7 +775,7 @@ namespace Aaris.MapReview
             manageGroundCadence = adreno610Terrain && priorWorldTarget == 60;
             ConfigureLowMemoryVegetation();
             worldBudget = new AarisMobileWorldBudget(androidPipeline, mobileFoliageTiles,
-                adreno610: adreno610Terrain);
+                preview: false, adreno610: adreno610Terrain, reducedTarget: true);
             worldBudget.SetGrassRange(AarisMobileWorldBudget.WideDetails);
         }
 
@@ -846,7 +846,7 @@ namespace Aaris.MapReview
             // has no effect on hardware outside the startup profile.
             if (worldPressure.PaceRecovery || worldPressure.SpaceBackgroundWork)
                 AarisMobileStreamingFrameGate.MarkSeverePressure();
-            if (worldPressure.Severe) AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
+            if (worldPressure.LimitDistantWork) AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
             if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
             else if (worldPressure.SpaceBackgroundWork)
                 AarisMobileStreamingFrameGate.MarkPeriodicStalls();
@@ -932,7 +932,7 @@ namespace Aaris.MapReview
                 bool gpuBusy = !cpuOnlyTiming && timingSamples >= 4 && gpuLimitedSamples >= 3 &&
                     gpuLimitedSamples >= cpuLimitedSamples * 2 &&
                     gpuFrameTimeTotalMs >= timingSamples * (1000d / 30d);
-                limitedView = worldPressure.LimitGroundTarget(cpuBusy, gpuBusy);
+                limitedView = worldPressure.LimitGroundTarget(cpuBusy, gpuBusy, cpuOnlyTiming);
             }
             bool settling = budget.SettlingTarget(dt, holdGrowth);
             bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, limitedView,
@@ -1020,8 +1020,8 @@ namespace Aaris.MapReview
                     cpuOnlyTimingSamples++;
                     AarisMobileStreamingFrameGate.ObserveFrameTiming(cpuMs, -1d);
                 }
-                // No GPU classification here. CPU saturation may veto
-                // thermal relief, but cannot request a smaller target.
+                // CPU saturation can veto a target change. Only the pressure
+                // history can request relief when no GPU time is available.
                 return;
             }
             if (!FrameTimingManager.IsFeatureEnabled()) return;
@@ -1238,17 +1238,17 @@ namespace Aaris.MapReview
                 startupDrop != null && startupDrop.HasLanded)
                 temporary.EndFlightPreview();
             bool manageRange = pastGrace && (worldPressure.Severe || temporary.GroundRangeTier > 0);
-            bool ground = (worldPressure.Severe || AarisChunkHlodGroup.Limited || manageRange) &&
+            bool ground = (worldPressure.LimitDistantWork || AarisChunkHlodGroup.Limited || manageRange) &&
                 Time.timeScale > 0f &&
                 startupDrop != null && startupDrop.HasLanded && scopedViewPlayer != null;
             Camera camera = ground ? scopedViewPlayer.AimCamera : null;
             bool wide = camera != null && camera.isActiveAndEnabled && !camera.orthographic &&
                 camera.fieldOfView >= 50f && scopedViewPlayer.AimLookScale >= .95f;
             // A smaller target does not reduce geometry or draw submissions.
-            // Trim only the far combined meshes at the first sustained resize.
+            // Trim distant submissions even when the CPU vetoed a resize.
             // Bring them back separately from growing the target or tree range.
             // Flight, zoom and an unknown camera always restore immediately.
-            bool hideDistant = worldPressure.Severe && wide;
+            bool hideDistant = worldPressure.LimitDistantWork && wide;
             bool holdGrowth = worldPressure.RecoveryBlocked || AarisMobileStreamingFrameGate.CameraTurning;
             if (wide && !hideDistant && AarisChunkHlodGroup.Limited &&
                 (holdGrowth || worldBudgetWorkFrame == Time.frameCount ||
@@ -2094,7 +2094,7 @@ namespace Aaris.MapReview
             public bool terrainLitSupported;
             public int lowMemoryWindZonesDisabled, lowMemoryGrassTilesDisabled;
             public float lowMemoryShadowDistance;
-            public bool highAltitudeView, worldHeavy, worldSevere, worldCritical;
+            public bool highAltitudeView, worldHeavy, worldSevere, worldCritical, distantWorkLimited;
             public float treeDrawMetres, detailDrawMetres;
             public float treeBillboardMetres, treeLodMultiplier, terrainBasemapMetres, terrainPixelError;
             // Read-only URP snapshot: distinguish real GPU state on the phone
@@ -2218,6 +2218,7 @@ namespace Aaris.MapReview
             s.worldHeavy = worldPressure.Heavy;
             s.worldSevere = worldPressure.Severe;
             s.worldCritical = worldPressure.Critical;
+            s.distantWorkLimited = worldPressure.LimitDistantWork;
             if (terrains != null && terrains.Length > 0 && terrains[0] != null)
             {
                 s.treeDrawMetres = terrains[0].treeDistance;
