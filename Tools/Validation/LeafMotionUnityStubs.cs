@@ -120,6 +120,15 @@ namespace Aaris.MapReview
         internal static int ExplosionCount;
         internal static UnityEngine.Vector3 ExplosionPosition;
 
+        internal static int VehicleCount;
+        internal static UnityEngine.Vector3 VehiclePosition;
+
+        internal static void VehicleExplosion(UnityEngine.Vector3 position)
+        {
+            VehicleCount++;
+            VehiclePosition = position;
+        }
+
         internal static void GrenadeExplosion(UnityEngine.Vector3 position)
         {
             ExplosionCount++;
