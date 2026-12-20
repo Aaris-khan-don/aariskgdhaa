@@ -73,6 +73,7 @@ namespace Aaris.MapReview
         private const float AircraftVisualRadius = 50f;
         private int lookFinger = -1;
         internal int LookFingerId => controlsSuspended ? lookFinger : -1;
+        internal int MoveFingerId => controlsSuspended && hud != null ? hud.MoveFingerId : -1;
         internal Vector2 LastLookPosition => lastLookPosition;
         private Vector2 lastLookPosition;
         private Vector3 previousMouse;
@@ -1424,6 +1425,7 @@ namespace Aaris.MapReview
         private float nextSafeAreaPollAt;
         private AarisOfflineDropStick stick;
         public Vector2 MoveInput => stick != null ? stick.Value : Vector2.zero;
+        internal int MoveFingerId => stick != null ? stick.MoveFingerId : -1;
         internal bool TelemetryDue => Time.unscaledTime >= nextTelemetry;
 
         // Direct screen-space ownership check on TouchPhase.Began, independent
@@ -1645,6 +1647,7 @@ namespace Aaris.MapReview
         private int finger = int.MinValue;
         private int pressFrame;
         public Vector2 Value { get; private set; }
+        internal int MoveFingerId => finger;
 
         public void Build()
         {
