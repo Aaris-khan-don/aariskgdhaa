@@ -1,3 +1,13 @@
+## 2026-12-21 — Per-tree leaf scheduling while turning and during blasts
+
+[PR #407](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/407) merged as 1f653b157a113ccabbf65992856767f2c9a8c825 from 250ff467db43450da9d0f34181d30439daa2494b on b9fd1973a95ba41c295e45b4f4c4bd50f73dc915. The clean selected checkout fast-forwarded and the changed file matched byte for byte. HEAD, origin/main and canonical main aligned with the tested tree ba56980bacc0522dd258ecef27dd545131f40f37. One branch, both PR and four main workflows passed.
+
+AarisFallingLeaves now reuses the last live history slot only when occupied for the same tree and same refill instant. This preserves depletion and refunds between anchor visits. Zero-weight blast candidates skip the occupancy scan after updating history. No changes to wind density, damage, touch response or scene content.
+
+A temporary differential C# replay used 7,756 actual map anchors and production scheduling, reservation and refund methods with controlled camera rotation, wind, timing, release and pool resets. In 12,000 wind samples the history probe count went from 5,187,988 to 1,418,833. For 12,000 blasts it went from 9,231,461 to 2,598,400. Blast occupancy calls went from 154,408 to 93,789. Both binary comparisons of history and reservation records matched. Counts include the new lookup. No device frame-time inference.
+
+Passed 196 Python tests, leaf source index, contact, mobile foliage, runtime swipes, streaming, diagnostics, tree clearance and mobile hotpaths. Android release and development reference compilation passed. Editor had three existing unused-field warnings. Merged source passed 78 reaction and 40,429 motion assertions, 400 position comparisons, the battle HUD contract and 40 combat, pointer and vehicle tests with some overlap. Further verification needs phone traces during actual canopy turns, drops, travel and simultaneous Fire and aim. No APK or release.
+
 ## 2026-12-21 — Leaf pool checks during gunfire near trees
 
 [PR #406](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/406) merged as b9fd1973a95ba41c295e45b4f4c4bd50f73dc915 from 259f7d20d6fd371018e2c74822bd96ff29a1ca97 on ee59de56784aac2c18839b30781eea0591a3c4e2. The selected checkout fast-forwarded cleanly and all three files matched. HEAD, origin/main and canonical main matched the tested tree 1d5f9d5b4535e96e1a964197ae1a17e739aa9b3f. Branch workflow, both PR workflows and four main workflows passed.
