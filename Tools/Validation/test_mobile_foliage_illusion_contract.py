@@ -134,6 +134,21 @@ def check_distant_grass():
         t = min(1, max(0, value))
         return t * t * (3 - 2 * t)
 
+    # The actual shader's exactly collapsed envelope is the CPU filter's
+    # legal rejection domain. Keep the conservative rounding margins and
+    # the fully visible two-span bulk-copy path tied to this contract.
+    assert "smoothstep(0.25, 1.0, d2 * _AarisGrassInvRangeSq)" in shader
+    assert "dot(offset, offset)" in shader
+    assert "blade.y *= weight;" in shader and "blade.xz *= weight * (2.0 - weight);" in shader
+    near_cut = float(re.search(r"distanceSquared \* inverseRangeSq < (\.\d+)f", source)[1])
+    far_margin = float(re.search(r"distanceSquared > Outer \* Outer \+ (\d+)f", source)[1])
+    assert 0 < near_cut < .25 and far_margin > 0
+    assert "farthestSq * inverseRangeSq < .2499f" in source
+    assert "nearestSq * inverseRangeSq >= .25f && farthestSq <= Outer * Outer" in source
+    assert "AppendFullyVisiblePatch(in cell, start);" in source
+    assert "Array.Copy(resident, start, batch, visibleCount, first)" in source
+    assert "Array.Copy(resident, start + first, batch, 0, remaining)" in source
+    assert "dx * dx + dy * dy + dz * dz" in source
     for end in (40, 48 * 1.2 - 4, 64):
         last = 0
         for tenth in range(801):
@@ -144,6 +159,8 @@ def check_distant_grass():
             assert 0 <= weight <= 1 and abs(last - weight) < .02
             if d <= end * .5 or d >= outer:
                 assert weight == 0
+            if d*d/(end*end) < near_cut or d*d > outer*outer + far_margin:
+                assert weight == 0, "CPU culled positive shader coverage"
             if d <= 50:
                 assert (1 - near) + weight >= 1 - 1e-6
             if 20 <= d <= 60:

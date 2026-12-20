@@ -42,6 +42,7 @@ namespace Aaris.MapReview
         public int CandidateTufts { get; private set; }
         public int SubmittedTufts { get; private set; }
         public int SubmittedBatches { get; private set; }
+        public int BulkSplitTufts { get; private set; }
 #endif
 
         private struct Slot
@@ -89,7 +90,7 @@ namespace Aaris.MapReview
         private void Submit(ScriptableRenderContext context, Camera camera)
         {
 #if UNITY_EDITOR
-            CandidateTufts = SubmittedTufts = SubmittedBatches = 0;
+            CandidateTufts = SubmittedTufts = SubmittedBatches = BulkSplitTufts = 0;
 #endif
             if (!camera || camera.cameraType != CameraType.Game || camera.orthographic ||
                 (camera.cullingMask & (1 << draw.layer)) == 0) return;
@@ -156,12 +157,12 @@ namespace Aaris.MapReview
             float farthestSq = x * x + y * y + z * z;
             // Leave a small rounding margin at both shader cutoffs.
             if (farthestSq * inverseRangeSq < .2499f) return;
-            if (nearestSq * inverseRangeSq >= .25f && farthestSq <= Outer * Outer &&
-                visibleCount + cell.count <= BatchSize)
+            if (nearestSq * inverseRangeSq >= .25f && farthestSq <= Outer * Outer)
             {
-                IncludePatch(cell.bounds);
-                Array.Copy(resident, start, batch, visibleCount, cell.count);
-                visibleCount += cell.count;
+                // Every root is already known to be eligible. Even when the
+                // patch straddles a batch boundary, copy two contiguous spans
+                // instead of re-testing up to 64 root distances.
+                AppendFullyVisiblePatch(in cell, start);
                 return;
             }
 
@@ -173,7 +174,7 @@ namespace Aaris.MapReview
                 ref readonly Matrix4x4 m = ref resident[k];
                 float dx = m.m03 - eye.x, dy = m.m13 - eye.y, dz = m.m23 - eye.z;
                 float d2 = dx * dx + dy * dy + dz * dz;
-                if (d2 * inverseRangeSq < .2499f || d2 > Outer * Outer + 1f) continue;
+                if (IsCollapsed(d2, inverseRangeSq)) continue;
                 if (visibleCount == BatchSize)
                 {
                     Flush();
@@ -186,6 +187,32 @@ namespace Aaris.MapReview
                 }
                 batch[visibleCount++] = m;
             }
+        }
+
+        private static bool IsCollapsed(float distanceSquared, float inverseRangeSq) =>
+            distanceSquared * inverseRangeSq < .2499f ||
+            distanceSquared > Outer * Outer + 1f;
+
+        private void AppendFullyVisiblePatch(in Slot cell, int start)
+        {
+            int first = Math.Min(BatchSize - visibleCount, cell.count);
+            if (first > 0)
+            {
+                IncludePatch(cell.bounds);
+                Array.Copy(resident, start, batch, visibleCount, first);
+                visibleCount += first;
+            }
+            int remaining = cell.count - first;
+            if (remaining == 0) return;
+#if UNITY_EDITOR
+            BulkSplitTufts += cell.count;
+#endif
+            // The first copy filled the old batch (or it was already full).
+            // A patch is at most 64 roots, so the remainder fits one batch.
+            Flush();
+            IncludePatch(cell.bounds);
+            Array.Copy(resident, start + first, batch, 0, remaining);
+            visibleCount = remaining;
         }
 
         private void IncludePatch(Bounds bounds)
