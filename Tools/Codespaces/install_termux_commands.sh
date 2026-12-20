@@ -58,6 +58,8 @@ RELEASE="$ROOT_DIR/releases/$SOURCE_SHA"
 FILES=(
   Tools/Codespaces/termux_controller.sh
   Tools/Codespaces/termux_functions.sh
+  Tools/Codespaces/termux_ga.py
+  Tools/Codespaces/ga.py
   Tools/Codespaces/switch_controller.py
   Tools/Codespaces/cd_handoff.py
   Tools/Codespaces/terminal_broker_upgrade.py
@@ -199,5 +201,5 @@ elif line not in old.splitlines():
         f.flush();os.fsync(f.fileno())
     os.chmod(name,mode);os.replace(name,rc)
 PY
-printf '%s\n' '✅ CF / MAIN / CD commands तैयार हैं।' \
+printf '%s\n' '✅ CF / MAIN / CD / GA commands तैयार हैं।' \
   'Cloudflare के लिए CF, Codespace के लिए CD। Project repo बदलने के लिए MAIN OWNER/REPO [BRANCH]।'
