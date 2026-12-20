@@ -128,7 +128,8 @@ sealed class UniversalRenderPipelineAsset
 }
 static class Screen { public static int width = 1280, height = 720; }
 static class QualitySettings { public static float lodBias = 1f; }
-static class Time { public static float timeScale = 1f, unscaledTime; public static int frameCount; }
+static class AarisDistantGrass { public static bool Available; }
+static class Time { public static float timeScale = 1f, unscaledTime, unscaledDeltaTime; public static int frameCount; }
 struct Vector3 { }
 sealed class Transform { public Vector3 position; }
 static class AarisChunkHlodGroup
@@ -172,7 +173,7 @@ static class MobileDiagnosticsTests
         private AarisThirdPersonPlayer scopedViewPlayer;
         private AarisMobileWorldBudget worldBudget, temporaryWorldBudget;
         private Pressure worldPressure;
-        private bool monitorFromFlight, highView, appliedHighView, appliedBusyView, appliedCriticalView;
+        private bool monitorFromFlight, highView, appliedHighView, appliedBusyView, appliedCriticalView, appliedCompactGrass;
         private float criticalScale;
         private bool cpuOnlyTiming;
         private float latestCpuOnlyFrameMs;
@@ -226,6 +227,7 @@ static class MobileDiagnosticsTests
         {
             Time.frameCount = frame;
             Time.unscaledTime = frame / 30f;
+            Time.unscaledDeltaTime = dt;
             AarisMobileStreamingFrameGate.Available = available;
             AarisMobileStreamingFrameGate.Claimed = false;
             ObserveWorldFrame(dt);
@@ -438,6 +440,215 @@ static class MobileDiagnosticsTests
                 f.worldBudget.Restore();
             }
             Screen.height = 720;
+        }
+
+        private static WorldFrameFixture BudgetPhone(float cpuMs, int shortEdge)
+        {
+            Screen.height = shortEdge;
+            var f = new WorldFrameFixture(tileCount: 4);
+            f.worldBudget.Restore();
+            f.androidPipeline.renderScale = .80f;
+            f.worldBudget = new AarisMobileWorldBudget(f.androidPipeline, f.terrains,
+                preview: false, adreno610: true, reducedTarget: true);
+            f.worldBudget.SetGrassRange(AarisMobileWorldBudget.WideDetails);
+            f.cpuOnlyTiming = true;
+            f.latestCpuOnlyFrameMs = cpuMs;
+            f.startupDrop = new AarisOfflineDrop { HasLanded = true };
+            f.scopedViewPlayer = new AarisThirdPersonPlayer { AimCamera = new Camera() };
+            f.scopedVegetationRangeAvailable = true;
+            return f;
+        }
+
+        private static void TestLongSlowGround()
+        {
+            foreach (int fps in new[] { 17, 18, 19, 20 })
+            foreach (int height in new[] { 720, 1080 })
+            foreach (string timer in new[] { "gpu", "mixed", "cpu", "none", "room" })
+            {
+                var f = BudgetPhone(timer == "room" ? 12f : timer == "cpu" ? 38f : -1f, height);
+                if (timer == "gpu" || timer == "mixed")
+                {
+                    f.cpuOnlyTiming = false;
+                    f.timingSamples = 6;
+                    f.gpuLimitedSamples = timer == "gpu" ? 5 : 2;
+                    f.gpuFrameTimeTotalMs = 6 * 44d;
+                }
+                bool eligible = timer == "gpu" || timer == "room";
+                float first = eligible || timer == "none" ? (height == 720 ? .75f : .72f) : .80f;
+                int frame = 0;
+                while (frame < fps * 8 - 1) f.Tick(++frame, true, 1f / fps);
+                Require(f.androidPipeline.renderScale == first && !f.worldPressure.CompactGround,
+                    "Second ground step before eight windows");
+                while (frame < fps * 10) f.Tick(++frame, true, 1f / fps);
+                Require(f.worldPressure.CompactGround && !f.worldPressure.Severe &&
+                    f.worldPressure.CompactTarget == eligible &&
+                    f.androidPipeline.renderScale == (eligible ? .65f : first),
+                    "Persistent " + fps + " FPS target ignored " + timer);
+                foreach (Terrain t in f.terrains)
+                    Require(t.basemapDistance == 48f && t.heightmapPixelError == 16f &&
+                        t.treeDistance == 240f && t.treeBillboardDistance == 55f,
+                        "Persistent pressure did not reduce terrain cost independently");
+                f.latestCpuOnlyFrameMs = -1f;
+                f.timingSamples = f.gpuLimitedSamples = 0;
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 120; i++) f.Tick(++frame, false, 1f / fps);
+                Require(GC.GetAllocatedBytesForCurrentThread() == before &&
+                    f.androidPipeline.renderScale == (eligible ? .65f : first),
+                    "Timer reset changed the target or allocated");
+                for (int i = 0; i < 160; i++) f.Tick(++frame, false);
+                Require(f.terrains[0].basemapDistance == 48f &&
+                    f.androidPipeline.renderScale == (eligible ? .65f : first),
+                    "Reserved recovery frames increased work");
+                int scaleChanges = 0;
+                for (int i = 0; i < 480; i++)
+                {
+                    float last = f.androidPipeline.renderScale;
+                    f.Tick(++frame);
+                    if (f.androidPipeline.renderScale == last) continue;
+                    scaleChanges++;
+                    Require(f.androidPipeline.renderScale > last && !f.worldBudget.TerrainRecoveryPending,
+                        "Ground recovery bounced or overlapped terrain growth");
+                }
+                Require(scaleChanges == (eligible ? 2 : first < .80f ? 1 : 0) &&
+                    !f.worldPressure.CompactGround && !f.worldPressure.CompactTarget &&
+                    f.androidPipeline.renderScale == .8f && f.terrains[3].basemapDistance == 85f,
+                    "Ground tiers failed to recover");
+                f.worldBudget.Restore();
+            }
+
+            var slow = BudgetPhone(38f, 720);
+            int n = 0;
+            while (n < 220) slow.Tick(++n, true, .05f);
+            slow.latestCpuOnlyFrameMs = 12f;
+            slow.Tick(++n, true, .05f);
+            Require(slow.androidPipeline.renderScale == .75f, "CPU veto bypassed first target dwell");
+            slow.worldPressure.ResetWindow();
+            for (int i = 0; i < 50; i++) slow.Tick(++n, true, .05f);
+            Require(slow.androidPipeline.renderScale == .75f, "Resume reused stale observations");
+            slow.androidPipeline.renderScale = .71f;
+            for (int i = 0; i < 260; i++) slow.Tick(++n, true, .05f);
+            slow.worldBudget.Restore();
+            AarisChunkHlodGroup.LimitDistantProxies(false, default);
+            Require(slow.androidPipeline.renderScale == .71f, "Clobbered a newer target owner");
+            Console.WriteLine("SLOW_GROUND_17_TO_20FPS scenarios=40");
+        }
+
+        private static void TestGrassTransition()
+        {
+            foreach (int fps in new[] { 15, 16, 18, 20 })
+            {
+                AarisDistantGrass.Available = true;
+                var f = BudgetPhone(12f, 720);
+                const float normal = 1f / (40f * 40f), compact = 1f / (32f * 32f);
+                int frame = 0, fades = 0;
+                while (frame < fps * 11)
+                {
+                    float before = Shader.GrassRange;
+                    f.Tick(++frame, true, 1f / fps);
+                    Require(Shader.GrassRange >= before && Shader.GrassRange <= compact,
+                        "Wide fade reversed under pressure");
+                    if (before != Shader.GrassRange) fades++;
+                    if (Shader.GrassRange < compact)
+                        Require(Array.TrueForAll(f.terrains, t => t.detailObjectDistance >= 40f),
+                            "Native grass dropped before the replacement was visible");
+                }
+                Require(fades >= fps / 2 && Shader.GrassRange == compact &&
+                    Array.TrueForAll(f.terrains, t => t.detailObjectDistance == 32f),
+                    "Missing or instant dense grass transition");
+                var player = f.scopedViewPlayer;
+                player.AimCamera.fieldOfView = 16f;
+                player.AimLookScale = Mathf.Tan(8f * Mathf.Deg2Rad) / Mathf.Tan(30f * Mathf.Deg2Rad);
+                for (int i = 0; i < 10 && !f.vegetationRecoveryPending; ++i) f.Tick(++frame, true, 1f / fps);
+                Require(f.vegetationRecoveryPending && f.terrains[0].detailObjectDistance == 68f,
+                    "Slow scope never started");
+                for (int i = 0; i < 10; ++i) f.Tick(++frame, false, 1f / fps);
+                Require(f.terrains[3].detailObjectDistance == 32f && Shader.GrassRange == compact,
+                    "Scope continuation ignored a reserved frame");
+                for (int i = 0; i < 10; ++i) f.Tick(++frame, true, 1f / fps);
+                Require(Shader.GrassRange == 1f / (64f * 64f) &&
+                    Array.TrueForAll(f.terrains, t => t.detailObjectDistance == 68f), "Clipped zoom");
+                player.AimCamera.fieldOfView = 60f;
+                player.AimLookScale = 1f;
+                f.Tick(++frame, false, 1f / fps);
+                Require(Shader.GrassRange == compact &&
+                    Array.TrueForAll(f.terrains, t => t.detailObjectDistance == 32f), "Zoom left a wide ring");
+                for (int i = 0; i < 158; i++) f.Tick(++frame, false);
+                Require(Shader.GrassRange == compact && f.terrains[0].detailObjectDistance == 32f,
+                    "Occupied frame admitted grass growth");
+                for (int i = 0; i < 480; i++)
+                {
+                    int before = Array.FindAll(f.terrains, t => t.detailObjectDistance >= 40f).Length;
+                    float fade = Shader.GrassRange;
+                    f.Tick(++frame);
+                    int after = Array.FindAll(f.terrains, t => t.detailObjectDistance >= 40f).Length;
+                    Require(after >= before && after <= before + 1 && Shader.GrassRange <= fade &&
+                        (before == 4 || Shader.GrassRange == compact), "Revealed an unready terrain seam");
+                }
+                Require(Shader.GrassRange == normal &&
+                    Array.TrueForAll(f.terrains, t => t.detailObjectDistance == 48f), "Missing wide recovery");
+                f.worldBudget.Restore();
+                AarisDistantGrass.Available = false;
+            }
+            Console.WriteLine("DENSE_GRASS_TRANSITION_PASS fps=15,16,18,20");
+        }
+
+        private static void TestUnlistedSlowGround()
+        {
+            foreach (float cpuMs in new[] { -1f, 12f, 38f })
+            {
+                var f = new WorldFrameFixture(samples: 4, tileCount: 4);
+                f.worldBudget.Restore();
+                f.worldBudget = null;
+                f.cpuOnlyTiming = true;
+                f.latestCpuOnlyFrameMs = cpuMs;
+                f.startupDrop = new AarisOfflineDrop { HasLanded = true };
+                var camera = new Camera();
+                f.scopedViewPlayer = new AarisThirdPersonPlayer { AimCamera = camera };
+                foreach (Terrain tile in f.terrains)
+                {
+                    tile.treeDistance = 850f;
+                    tile.detailObjectDistance = 145f;
+                    tile.treeBillboardDistance = 175f;
+                }
+                int frame = 0;
+                while (frame < 79) f.Tick(++frame, true, .05f);
+                Require(f.terrains[0].treeDistance == 850f && f.androidPipeline.msaaSampleCount == 4,
+                    "Early loss of unlisted ground detail");
+                while (frame < 120) f.Tick(++frame, true, .05f);
+                Require(!f.worldPressure.Severe && f.worldBudget == null && f.temporaryWorldBudget != null,
+                    "Unlisted phone changed permanent profile");
+                foreach (Terrain tile in f.terrains)
+                    Require(tile.treeDistance == 360f && tile.detailObjectDistance == 40f &&
+                        tile.treeBillboardDistance == 55f, "Unlisted 20 FPS retained authored ranges");
+                Require(f.androidPipeline.renderScale == (cpuMs > 30f ? 1f : .80f) &&
+                    f.androidPipeline.msaaSampleCount == (cpuMs > 30f ? 4 : 1), "Unlisted target or CPU veto");
+                while (frame < 200) f.Tick(++frame, true, .05f);
+                Require(f.worldPressure.CompactGround && f.worldPressure.CompactTarget == (cpuMs == 12f) &&
+                    f.androidPipeline.renderScale == (cpuMs > 30f ? 1f : cpuMs == 12f ? .65f : .8f),
+                    "Temporary second step needs a valid timing signal");
+                camera.fieldOfView = 22f;
+                f.Tick(++frame, false);
+                Require(Array.TrueForAll(f.terrains, t => t.treeDistance == 510f && t.detailObjectDistance == 68f),
+                    "Unlisted ground relief obscured a scope");
+                camera.fieldOfView = 60f;
+                f.Tick(++frame, false);
+                Require(f.terrains[0].treeDistance == 360f, "Zoom exit left expanded vegetation");
+                for (int i = 0; i < 520; i++)
+                {
+                    float oldScale = f.androidPipeline.renderScale;
+                    int oldSamples = f.androidPipeline.msaaSampleCount;
+                    float oldRange = f.terrains[0].treeDistance;
+                    f.Tick(++frame);
+                    if (f.androidPipeline.renderScale > oldScale)
+                        Require(oldSamples == f.androidPipeline.msaaSampleCount && oldRange == f.terrains[0].treeDistance,
+                            "Scale and MSAA or vegetation recovered in the same frame");
+                }
+                Require(f.temporaryWorldBudget == null && f.androidPipeline.renderScale == 1f &&
+                    f.androidPipeline.msaaSampleCount == 4 && !AarisChunkHlodGroup.Limited &&
+                    Array.TrueForAll(f.terrains, t => t.treeDistance == 850f && t.detailObjectDistance == 145f),
+                    "Unlisted phone failed to restore after slow ground play");
+            }
+            Console.WriteLine("UNLISTED_GROUND_20FPS range=360 details=40 zoom=510 restored=850");
         }
 
         private static void TestTerrainProfile()
@@ -1215,6 +1426,9 @@ static class MobileDiagnosticsTests
 
         internal static void Test()
         {
+            TestUnlistedSlowGround();
+            TestLongSlowGround();
+            TestGrassTransition();
             TestSustainedGroundLoad();
             TestTerrainProfile();
             TestTreeDetail();

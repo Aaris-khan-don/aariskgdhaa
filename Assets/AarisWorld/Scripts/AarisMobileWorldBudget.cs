@@ -12,6 +12,9 @@ namespace Aaris.MapReview
         // Keep at least two patches in every direction even on descent.
         internal const float WideDetails = 48f;
         internal const float PressureDetails = 40f;
+        internal const float CompactDetails = 32f; // Still covers two 15.625 m patches.
+        private float wideGrassEnd = PressureDetails;
+        internal bool CompactGrassReady => wideGrassEnd == CompactDetails;
         internal const float MaxScopeMultiplier = 850f / 600f;
 
         internal const float BusyTrees = 240f;
@@ -104,20 +107,27 @@ namespace Aaris.MapReview
             private int longFrames, clusteredWindows, consecutiveStalls;
             private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
             private int recurringWindows, slowWindows, healthyWindows, severeHistory, severeSamples;
-            private int hotMissWindows, slowGroundWindows, lowThroughputWindows;
-            private bool groundTargetHeld;
+            private int hotMissWindows, slowGroundWindows, lowThroughputWindows, groundTargetWindows;
+            private bool groundTargetHeld, cpuVeto;
 
             // A single CPU timing sample may veto entry, but must not grow
             // and shrink render targets within the same overload episode.
-            internal bool LimitGroundTarget(bool cpuBusy, bool measuredGpuLoad, bool cpuOnly)
+            internal bool LimitGroundTarget(bool cpuBusy, bool measuredGpuLoad, bool cpuOnly, bool cpuSample)
             {
-                if (!Heavy && !HeatLimited) groundTargetHeld = false;
+                // Losing a busy CPU counter does not indicate spare time.
+                if (cpuOnly && cpuSample) cpuVeto = cpuBusy;
                 // With frame timing disabled a GPU vote never arrives. Allow
                 // the intermediate target only on sustained low throughput.
                 // A timer reset during a normal GPU report is not CPU-only mode.
-                if (!cpuBusy && (HeatLimited || (slowGroundWindows >= 4 && measuredGpuLoad) ||
-                    (cpuOnly && lowThroughputWindows == 4)))
+                if (!cpuBusy && !(cpuOnly && cpuVeto) && (HeatLimited || (slowGroundWindows >= 4 && measuredGpuLoad) ||
+                    (cpuOnly && lowThroughputWindows >= 4)))
+                {
                     groundTargetHeld = true;
+                    // A second reduction needs a real timing signal. A missing
+                    // CPU counter is not evidence of spare CPU time.
+                    if (CompactGround && groundTargetWindows == 4 && (measuredGpuLoad || cpuSample))
+                        CompactTarget = true;
+                }
                 return groundTargetHeld;
             }
             internal bool HeatLimited { get; private set; }
@@ -133,6 +143,8 @@ namespace Aaris.MapReview
             internal bool PaceRecovery { get; private set; }
             internal bool Severe { get; private set; }
             internal bool LimitDistantWork { get; private set; }
+            internal bool CompactGround { get; private set; }
+            internal bool CompactTarget { get; private set; }
             internal bool Critical { get; private set; }
             internal bool Heavy { get; private set; }
             internal bool PeriodicStalls { get; private set; }
@@ -153,7 +165,8 @@ namespace Aaris.MapReview
                 stallRemainder = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
                 recurringWindows = slowWindows = healthyWindows = hotMissWindows = slowGroundWindows = 0;
-                lowThroughputWindows = 0;
+                groundTargetWindows = lowThroughputWindows = 0;
+                cpuVeto = false;
                 severeHistory = severeSamples = windowsAfterResize = 0;
                 recentHitchWindows = busyHistory = lateWindows = sparseSamples = 0;
                 SpaceBackgroundWork = missedPresent = false;
@@ -188,7 +201,7 @@ namespace Aaris.MapReview
             // Count misses and bound the influence of outliers. One loading
             // hitch must not select a lower tier. Ignore pause/resume gaps.
             internal void Observe(float dt, float pacedSeconds = 1f / 30f, bool hot = false,
-                float refreshSeconds = 0f)
+                float refreshSeconds = 0f, bool groundProfileActive = false)
             {
                 // Pause, focus and time-scale changes explicitly reset this history.
                 // A live one-second present must not erase every previous sample.
@@ -291,9 +304,16 @@ namespace Aaris.MapReview
                 // the emergency 16 FPS tier. Count four whole windows with
                 // widespread misses AND a slow average. Cap isolated stalls
                 // at 100 ms and respect slower display divisors.
+                // Require four more slow windows on the ground with the
+                // first profile actually installed. A long flight or an
+                // unadmitted profile cannot consume the second dwell time.
                 lowThroughputWindows = misses * 2 >= frames &&
                     cappedElapsed >= frames * System.Math.Max(.048f, budget * 1.20f)
-                    ? System.Math.Min(4, lowThroughputWindows + 1) : 0;
+                    ? System.Math.Min(groundProfileActive ? 8 : 4, lowThroughputWindows + 1) : 0;
+                // A CPU veto can postpone the first change. Even then,
+                // measure the intermediate target before reducing it again.
+                groundTargetWindows = groundTargetHeld && groundProfileActive && lowThroughputWindows >= 4
+                    ? System.Math.Min(4, groundTargetWindows + 1) : 0;
                 if (hotMissWindows == 3) HeatLimited = true;
                 if (!hot && healthyWindows >= 5 && delayRemaining == 0) HeatLimited = false;
                 // 50/50/100 ms averages 15 FPS, yet only one frame in three
@@ -334,8 +354,10 @@ namespace Aaris.MapReview
                 // longer before retrying. Count elapsed windows separately so
                 // an isolated hitch cannot restart the entire cooldown.
                 if (delayRemaining > 0) delayRemaining--;
-                bool limitDistance = resize || lowThroughputWindows == 4;
+                bool limitDistance = resize || lowThroughputWindows >= 4;
+                bool compact = lowThroughputWindows == 8;
                 if (trialWindows > 0 && ((trim && !Heavy) || (limitDistance && !LimitDistantWork) ||
+                    (compact && !CompactGround) ||
                     (resize && !Severe) || (critical && !Critical)))
                 {
                     recoveryDelay = System.Math.Min(90, recoveryDelay * 2 + 15);
@@ -348,14 +370,15 @@ namespace Aaris.MapReview
                 if (trim) Heavy = true;
                 if (resize) Severe = true;
                 if (limitDistance) LimitDistantWork = true;
+                if (compact) CompactGround = true;
                 // A slow second alternating with a smooth one still needs
                 // input protection and a single optional integration slot.
                 // It does not need a smaller render target.
                 if (LimitDistantWork || intermittent || PeriodicStalls) PaceRecovery = true;
                 if (critical) Critical = true;
-                if (delayRemaining == 0 && Critical && healthyWindows >= 4)
+                if (delayRemaining == 0 && (Critical || CompactGround) && healthyWindows >= 4)
                 {
-                    Critical = false;
+                    Critical = CompactGround = CompactTarget = false;
                     trialWindows = 10;
                     healthyWindows = 4;
                 }
@@ -371,6 +394,7 @@ namespace Aaris.MapReview
                     trialWindows = 10;
                     healthyWindows = 0;
                 }
+                if (!Heavy && !HeatLimited) groundTargetHeld = cpuVeto = false;
                 if (!Heavy && healthyWindows >= 30) recoveryDelay = 0;
                 elapsed = cappedElapsed = burstElapsed = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
@@ -450,12 +474,23 @@ namespace Aaris.MapReview
             if (preview) LimitVegetation(HighTrees, PressureDetails, float.PositiveInfinity);
         }
 
-        // The wide camera has the same visible curve on both budgets.
-        // Under pressure we drop the outer 8 m of already faded grass.
-        // Scopes keep a 4 m margin. No frame-by-frame distance scans.
+        // Both shaders use the same root-distance fade. Move it inward over
+        // half a second before dropping native patches. On recovery, expand
+        // the native range on every tile before widening the fade again.
+        internal void BlendWideGrass(bool compact, bool holdGrowth)
+        {
+            float target = compact ? CompactDetails : PressureDetails;
+            if (wideGrassEnd == target || (!compact && holdGrowth)) return;
+            float step = 16f * Mathf.Clamp(Time.unscaledDeltaTime, 0f, .1f);
+            wideGrassEnd = compact ? Mathf.Max(target, wideGrassEnd - step) :
+                Mathf.Min(target, wideGrassEnd + step);
+            SetGrassRange(WideDetails);
+        }
+
+        // Scopes retain their own 4 m margin throughout the transition.
         internal void SetGrassRange(float metres)
         {
-            float end = metres > WideDetails ? metres - 4f : PressureDetails;
+            float end = metres > WideDetails ? metres - 4f : wideGrassEnd;
             float next = 1f / (end * end);
             if (tiles.Length == 0 || (ownsGrassRange && next == appliedGrassRange)) return;
             float current = Shader.GetGlobalFloat(GrassRangeId);

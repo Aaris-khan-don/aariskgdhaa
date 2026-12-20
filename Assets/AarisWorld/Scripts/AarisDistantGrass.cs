@@ -29,6 +29,11 @@ namespace Aaris.MapReview
         private const int Side = 15;
         private static readonly int RangeId = Shader.PropertyToID("_AarisGrassInvRangeSq");
 
+        // The island bake supplies one layer. Keep the normal native range
+        // when the device, material or scene cannot draw the replacement.
+        private static AarisDistantGrass activeLayer;
+        internal static bool Available => !ReferenceEquals(activeLayer, null);
+
         [SerializeField] private Tile[] tiles;
         [SerializeField] private Material material;
         private Mesh tuft;
@@ -76,9 +81,14 @@ namespace Aaris.MapReview
                 motionVectorMode = MotionVectorGenerationMode.ForceNoMotion
             };
             RenderPipelineManager.beginCameraRendering += Submit;
+            activeLayer = this;
         }
 
-        private void OnDisable() => RenderPipelineManager.beginCameraRendering -= Submit;
+        private void OnDisable()
+        {
+            RenderPipelineManager.beginCameraRendering -= Submit;
+            if (ReferenceEquals(activeLayer, this)) activeLayer = null;
+        }
 
         private void OnDestroy()
         {

@@ -47,7 +47,7 @@ public static class AarisDistantGrassQA
             .CreateDelegate(typeof(Func<float, float, bool>));
         int kept = 0, culled = 0;
         var random = new System.Random(610);
-        foreach (float range in new[] { 40f, 53.6f, 64f, 80f })
+        foreach (float range in new[] { 32f, 36f, 40f, 53.6f, 64f, 80f })
         {
             float inverse = 1f / (range * range);
             Vector3 eye = new Vector3(-992.3f, 26.4f, 1003.1f);
@@ -276,6 +276,19 @@ public static class AarisDistantGrassQA
             Check(after[8] > after[10] && after[10] > after[11], "Missing outer fade");
             foreach (int direction in new[] { 180, 90, 270, 0 })
                 Check(Sample("turn" + direction, 50, direction, false) > 0, "Turn lost the patch");
+            // Prolonged pressure moves the handoff inward. At 10 m the
+            // entire patch remains inside the new full-density radius.
+            tile.detailObjectDistance = 32f;
+            Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / (32f * 32f));
+            int[] compact = Sweep("compact", false);
+            Check(before[0] > 100 && Math.Abs(before[0] - compact[0]) < before[0] * .05f,
+                "Compact view changed near grass");
+            for (int i = 0; i < Stops.Length; ++i)
+            {
+                if (Stops[i] <= 60) Check(compact[i] > 0, "Compact grass hole at " + Stops[i]);
+                if (Stops[i] >= 75) Check(compact[i] == 0, "Compact fade extended beyond the horizon");
+            }
+            Check(Sample("compactWide", 50, 0, true) > 0, "Compact wide view lost its outer grass");
             // A magnified view reserves the native blades for longer.
             tile.detailObjectDistance = 68f;
             Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 4096f);
