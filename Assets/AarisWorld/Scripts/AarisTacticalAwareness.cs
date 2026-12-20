@@ -356,7 +356,10 @@ namespace Aaris.MapReview
                 if (Time.unscaledTime >= nextSoundAt)
                 {
                     nextSoundAt = Time.unscaledTime + HudInterval;
-                    DrawSounds(heading, now);
+                    // Keep the poll cadence while quiet. A drained queue can
+                    // still have icons from the previous sample to retire.
+                    if (sounds.Count != 0 || visibleSoundCount != 0)
+                        DrawSounds(heading, now);
                 }
                 else if (visibleSoundCount > 0)
                 {
