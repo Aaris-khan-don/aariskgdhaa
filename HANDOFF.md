@@ -1,3 +1,11 @@
+## 2026-12-20 — Scoped foliage admission during camera pans
+
+[PR #384](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/384) merged as 56a2644026d006d4e1470c0901f293370ac17b67 from 3985ce77a1d534dc0f4a5d276acfc6ee302d3e16 on f724eae97f67e9348f20e02b417936e2eeacb8d7. Passed 5 PR, 1 branch and 7 main workflows. Fast-forwarded the clean checkout and compared both files. HEAD, origin/main and canonical main matched the tested tree 55fc40e1546b9c3abe69887213450d9f2573d7c6.
+
+Light turns can mark CameraTurning without reserving an interaction frame. The first scoped tile could then grow its tree distance from 360 m to 510 m during a pan. Hold initial and higher-tier expansion during turns. Retry blocked narrow-lens growth using the current lens instead of waiting for the 160 ms wide-view poll. Keep immediate contractions and one-tile growth.
+
+In 112 controlled replays at 15–120 FPS intervals, two lens angles and one to four blocked frames, turn-time growth went from 56/56 to 0/56 and missed first clear frames after competing work from 52/56 to 0/56. No wide-exit failures. Passed 253,797 diagnostics assertions, 43,058 Android streaming checks plus 606 each Editor and desktop, 136 Python tests, foliage and mobile checks. Unity reference compilation passed for Android and development. Editor retained three unused-field warnings. No package built. Real tree visibility, device frame timing and touch feel still require on-device verification.
+
 ## 2026-12-20 — Button drags during travel and combat
 
 [PR #383](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/383) merged as f724eae97f67e9348f20e02b417936e2eeacb8d7 from 425b11be84e3458d6dac4bdb0f8255b4a51f208f on 4a33ed0b59cb7e394b133ae55a405754fd8d14f8. All three PR workflows, one branch workflow and 6 main workflows passed. Fast-forwarded the clean checkout and compared the five tested files. HEAD, origin/main and canonical main matched the tested tree 509e6cf3d0491559c4215529f5d9cbeabd2d99d1.
