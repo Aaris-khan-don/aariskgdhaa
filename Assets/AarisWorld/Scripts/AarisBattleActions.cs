@@ -29,7 +29,7 @@ namespace Aaris.MapReview
             cells = data.holesResolution;
         }
 
-        internal float Rise(Vector3 p, Vector3 reference, Vector3 normal)
+        internal float Rise(Vector3 p, Vector3 reference, Vector3 normal, float limit = .085f)
         {
             if (data == null) return 0f;
             float u = (p.x - origin.x) * inverseX;
@@ -39,7 +39,7 @@ namespace Aaris.MapReview
             float rise = Vector3.Dot(new Vector3(p.x, y, p.z) - reference, normal);
             if (rise <= 0f) return 0f;
             if (data.IsHole((int)(u * cells), (int)(v * cells))) return 0f;
-            return Mathf.Min(.085f, rise);
+            return Mathf.Min(limit, rise);
         }
     }
 
@@ -87,8 +87,8 @@ namespace Aaris.MapReview
         private Vector3 proneGroundNormal = Vector3.up, proneSupportPosition, proneGroundPoint;
         private bool proneSupportValid, visualSupportValid;
         private AarisContactTile proneTile;
-        internal float ProneSurfaceRise(Vector3 p) => visualSupportValid
-            ? proneTile.Rise(p, proneGroundPoint, proneGroundNormal) : 0f;
+        internal float ProneSurfaceRise(Vector3 p, float limit = .085f) => visualSupportValid
+            ? proneTile.Rise(p, proneGroundPoint, proneGroundNormal, limit) : 0f;
         private float nextProneSupportSample;
         private bool fireHeld;
         private bool semiShotQueued, touchShotQueued;

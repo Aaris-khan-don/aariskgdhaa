@@ -20,14 +20,37 @@ namespace Aaris.MapReview
         Transform[] bones;
         readonly Transform[] tailRoots=new Transform[4], tailTips=new Transform[4];
         readonly Vector3[] tailAnchors=new Vector3[4];
-        // The last three rows of each leading seam have majority tip
-        // weight. Cache their exact skinning offsets when building the coat.
+        // Either corner of a panel can be uphill during kneeling.
+        // The centre of the curved hem can also lead both edges.
         struct SeamSample
         {
             public Vector3 root, tip;
             public float tipWeight;
         }
-        readonly SeamSample[] frontSeams = new SeamSample[6];
+        const int SamplesPerPanel = 9;
+        readonly SeamSample[] hemSamples = new SeamSample[4 * SamplesPerPanel];
+        // The front panels can touch halfway up the coat while the hem
+        // stays clear. These rows are weighted mostly to the panel root.
+        const int FrontSamples = 6;
+        readonly SeamSample[] frontSamples = new SeamSample[2 * FrontSamples];
+
+        struct StepSupport
+        {
+            public Vector3 point, normal;
+            public AarisContactTile tile;
+            public int frame;
+        }
+        StepSupport leftStep, rightStep;
+
+        // The foot solver runs before the coat. Keep each side separate on
+        // steps and discard missed contacts instead of reusing an old floor.
+        internal void SetStepSupport(bool left, Vector3 point, Vector3 normal, AarisContactTile tile)
+        {
+            var step = new StepSupport { point=point, normal=normal, tile=tile, frame=Time.frameCount };
+            if (left) leftStep=step;
+            else rightStep=step;
+        }
+
         readonly float[] panelLengths=new float[4];
         readonly List<Mesh> ownedMeshes=new List<Mesh>(3);
         readonly List<SkinnedMeshRenderer> hiddenSources=new List<SkinnedMeshRenderer>(5);
@@ -139,18 +162,24 @@ namespace Aaris.MapReview
                 tailRoots[i]=MakeBone("Coat "+(front?"Front ":"Back ")+(left?"L":"R"),World(anchor),actor.rotation);
                 tailTips[i]=MakeTip("Flexible hem",tailRoots[i],panelLengths[i]*.53f);
                 tailAnchors[i]=hips.InverseTransformPoint(tailRoots[i].position);
-                if(front)
+                SeamSample Sample(float u, float v)
                 {
-                    for(int row=0;row<3;row++)
-                    {
-                        float v=1f-row/9f;
-                        Vector3 seam=World(PanelPoint(wc,i,0f,v));
-                        frontSeams[i*3+row]=new SeamSample {
-                            root=tailRoots[i].InverseTransformPoint(seam),
-                            tip=tailTips[i].InverseTransformPoint(seam),
-                            tipWeight=TailWeight(v,0,1).weight0
-                        };
-                    }
+                    Vector3 seam=World(PanelPoint(wc,i,u,v));
+                    BoneWeight weights=TailWeight(v,0,1);
+                    return new SeamSample {
+                        root=tailRoots[i].InverseTransformPoint(seam),
+                        tip=tailTips[i].InverseTransformPoint(seam),
+                        tipWeight=weights.boneIndex0==1 ? weights.weight0 : weights.weight1
+                    };
+                }
+                for(int row=0;row<3;row++)
+                {
+                    for(int col=0;col<3;col++)
+                        hemSamples[i*SamplesPerPanel+row*3+col]=Sample(col*.5f,1f-row/9f);
+                    if(!front) continue;
+                    float v=(4+row)/9f;
+                    frontSamples[i*FrontSamples+row*2]=Sample(0f,v);
+                    frontSamples[i*FrontSamples+row*2+1]=Sample(.3f,v);
                 }
                 bones[FirstTail+i*2]=tailRoots[i]; bones[FirstTail+i*2+1]=tailTips[i];
             }
@@ -957,27 +986,57 @@ namespace Aaris.MapReview
                 }
                 else hemTilt-=crouchBlend*18f;
                 tailTips[i].localRotation=Quaternion.Euler(hemTilt,turnLag*.25f*damping,gait*.3f);
-                if(front)
+                // Always reset the bind offset. A previous lift must not
+                // persist after standing up or moving off a slope.
+                Transform tip=tailTips[i];
+                tip.localPosition=Vector3.down*(panelLengths[i]*.53f);
+                StepSupport step=left ? leftStep : rightStep;
+                bool squatSupport=!supported && crouchBlend>.02f &&
+                    step.frame==Time.frameCount && step.normal.y>.4f;
+                if(supported || squatSupport)
                 {
-                    // The two front seams lead the hem into the floor.
-                    // Restore the bind offset on each sample so a correction
-                    // never accumulates or follows the player into standing.
-                    Transform tip=tailTips[i];
-                    tip.localPosition=Vector3.down*(panelLengths[i]*.53f);
-                    if(supported)
+                    Vector3 floorPoint=supported ? point : step.point;
+                    Vector3 floorNormal=supported ? normal : step.normal;
+                    Matrix4x4 rootMatrix=tailRoots[i].localToWorldMatrix;
+                    Matrix4x4 tipMatrix=tip.localToWorldMatrix;
+                    if(front && supported && laid>.5f)
                     {
-                        float lift=0f;
-                        for(int row=0;row<3;row++)
+                        // These points barely follow the flexible tip. Move
+                        // the root and its child together, then solve the hem
+                        // with the remaining clearance on the same frame.
+                        float raise=0f;
+                        for(int j=i*FrontSamples;j<(i+1)*FrontSamples;j++)
                         {
-                            SeamSample seam=frontSeams[i*3+row];
-                            Vector3 p=Vector3.Lerp(tailRoots[i].TransformPoint(seam.root),
-                                tip.TransformPoint(seam.tip),seam.tipWeight);
-                            float gap=Vector3.Dot(p-point,normal);
-                            if(gap<.10f)
-                                lift=Mathf.Max(lift,(.012f+actions.ProneSurfaceRise(p)-gap)/seam.tipWeight);
+                            SeamSample seam=frontSamples[j];
+                            Vector3 p=Vector3.Lerp(rootMatrix.MultiplyPoint3x4(seam.root),
+                                tipMatrix.MultiplyPoint3x4(seam.tip),seam.tipWeight);
+                            float gap=Vector3.Dot(p-floorPoint,floorNormal);
+                            if(gap+raise<.10f)
+                                raise=Mathf.Max(raise,.010f+actions.ProneSurfaceRise(p)-gap);
                         }
-                        if(lift>0f) tip.position+=normal*Mathf.Min(.125f,lift);
+                        if(raise>0f)
+                        {
+                            tailRoots[i].position+=floorNormal*Mathf.Min(.045f,raise);
+                            rootMatrix=tailRoots[i].localToWorldMatrix;
+                            tipMatrix=tip.localToWorldMatrix;
+                        }
                     }
+                    float lift=0f;
+                    int start=i*SamplesPerPanel;
+                    for(int j=start;j<start+SamplesPerPanel;j++)
+                    {
+                        SeamSample seam=hemSamples[j];
+                        Vector3 p=Vector3.Lerp(rootMatrix.MultiplyPoint3x4(seam.root),
+                            tipMatrix.MultiplyPoint3x4(seam.tip),seam.tipWeight);
+                        float gap=Vector3.Dot(p-floorPoint,floorNormal);
+                        if(gap + lift*seam.tipWeight < .10f)
+                        {
+                            float rise=supported ? actions.ProneSurfaceRise(p) :
+                                step.tile.Rise(p,floorPoint,floorNormal);
+                            lift=Mathf.Max(lift,(.012f+rise-gap)/seam.tipWeight);
+                        }
+                    }
+                    if(lift>0f) tip.position+=floorNormal*Mathf.Min(.125f,lift);
                 }
             }
         }
