@@ -47,6 +47,7 @@ namespace UnityEngine
     {
         public float x, y;
         public float sqrMagnitude => x * x + y * y;
+        public static float Dot(Vector2 a, Vector2 b) => a.x * b.x + a.y * b.y;
         public static Vector2 operator -(Vector2 a, Vector2 b) =>
             new Vector2 { x = a.x - b.x, y = a.y - b.y };
     }
@@ -56,6 +57,7 @@ namespace UnityEngine
         public int MoveFingerId = -1, LookFingerId = -1;
         public Vector2 LastLookPosition;
         public AarisOfflineDrop Flight;
+        /* FINISH_LOOK */
         public bool isActiveAndEnabled = true;
     }
     public sealed class AarisOfflineDrop
@@ -1383,6 +1385,35 @@ internal static class StreamingAdmissionTests
             if (pixels != 6f)
                 Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() == (pixels == 0f),
                     label + " admission");
+
+            // At 720p a 40px vertical turn crosses the early loading threshold
+            // but is below the motor's separate six-degree fallback.
+            foreach (var release in new[] { "coalesced", "aligned", "opposed", "cancelled", "unowned" })
+            {
+                Configure();
+                Frame(10);
+                Touch lift = Input.touches[0];
+                lift.phase = release == "cancelled" ? TouchPhase.Canceled : TouchPhase.Ended;
+                lift.fingerId = release == "unowned" ? 99 : 8;
+                lift.deltaPosition.y = release == "coalesced" ? 0f : release == "opposed" ? 40f : -40f;
+                Input.touches[0] = lift;
+                Input.reads = 0;
+                ReadGesture();
+                bool turn = pixels > 0f && (release == "coalesced" || release == "aligned");
+                string edge = label + " " + release;
+                Check(AarisMobileStreamingFrameGate.CameraTurning == turn, edge + " turn");
+                Check(AarisMobileStreamingFrameGate.IsInteractionFrame && Input.reads == 1,
+                    edge + " input");
+                for (int frame = 11; frame <= 13; frame++)
+                {
+                    Frame(frame);
+                    bool reserved = turn && pixels == 40f && frame <= 12;
+                    Check(AarisMobileStreamingFrameGate.IsInteractionFrame == reserved, edge + " tail");
+                    if (frame == 11)
+                        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() != reserved,
+                            edge + " first model");
+                }
+            }
             AarisBattleHUD.fireDrag = -1;
             AarisBattleHUD.fireOrigin = default;
             AarisOfflineTacticalHUD.wallDrag = -1;
@@ -1422,6 +1453,17 @@ internal static class StreamingAdmissionTests
             Check(AarisHudButton.FrameTouch(1).fingerId == Input.touches[1].fingerId &&
                 AarisHudButton.FrameTouch(0).fingerId == Input.touches[0].fingerId && Input.reads == 2,
                 "Early gesture scan duplicated touch reads");
+
+            // A lift always protects its own frame. The next frame reveals
+            // whether a small final aim correction beat the larger wall drag.
+            Configure();
+            Frame(20);
+            aim.phase = TouchPhase.Ended;
+            Input.touches = wallFirst ? new[] { wall, aim } : new[] { aim, wall };
+            ReadGesture();
+            Frame(21);
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame == (pixels != 6f),
+                "Wall movement overrode the final aim sample");
         }
         AarisBattleHUD.InputPlayer = null;
         AarisBattleHUD.fireDrag = AarisOfflineTacticalHUD.wallDrag = -1;

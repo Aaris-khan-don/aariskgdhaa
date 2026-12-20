@@ -78,13 +78,14 @@ namespace Aaris.MapReview
                     touch.phase == TouchPhase.Canceled)
                     AarisMobileStreamingFrameGate.ProtectInteraction(
                         AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
-                if (touch.phase != TouchPhase.Moved || touch.fingerId == move) continue;
+                bool lift = touch.phase == TouchPhase.Ended;
+                if ((!lift && touch.phase != TouchPhase.Moved) || touch.fingerId == move) continue;
 
                 // Preview the same unconsumed pixels as the motor and HUD.
                 // Android can repeat a native delta or report zero after a move.
                 // Only the owner updates its baseline later in the frame.
                 Vector2 origin = default;
-                bool fire = false;
+                bool fire = false, wall = false;
                 if (touch.fingerId != look)
                 {
                     // Jump, spare Fire fingers and drive arrows retain their
@@ -93,26 +94,31 @@ namespace Aaris.MapReview
                     {
                         fire = AarisBattleHUD.TryGetFireDragOrigin(touch.fingerId, out origin, out bool captured);
                         if (captured && !fire) continue;
-                        if (!captured && AarisOfflineTacticalHUD.TryGetWallDragOrigin(touch.fingerId, out origin))
-                        {
-                            wallMotion = (touch.position - origin).sqrMagnitude;
-                            continue;
-                        }
+                        if (!captured)
+                            wall = AarisOfflineTacticalHUD.TryGetWallDragOrigin(touch.fingerId, out origin);
                     }
                     else if (touch.position.x >= lookSide && AarisVehicleHUD.OwnsDrivePointer(touch.fingerId))
                         continue;
                 }
-                if (touch.fingerId == look || touch.position.x >= lookSide || fire)
+                if (touch.fingerId == look || touch.position.x >= lookSide || fire || wall)
                 {
                     if (touch.fingerId == look)
-                    {
                         origin = onFoot ? player.LastLookPosition : player.Flight.LastLookPosition;
-                        lookMotion = (touch.position - origin).sqrMagnitude;
+                    else if (!fire && !wall)
+                    {
+                        // An unowned lift has no baseline. Its native delta may be stale.
+                        if (!lift) fallbackMotion = Mathf.Max(fallbackMotion, touch.deltaPosition.sqrMagnitude);
+                        continue;
                     }
-                    else if (fire)
-                        fireMotion = Mathf.Max(fireMotion, (touch.position - origin).sqrMagnitude);
-                    else
-                        fallbackMotion = Mathf.Max(fallbackMotion, touch.deltaPosition.sqrMagnitude);
+
+                    // A short swipe may deliver all its motion on lift. Preview
+                    // exactly what the owner will consume without advancing it.
+                    Vector2 travel;
+                    if (!lift) travel = touch.position - origin;
+                    else if (!AarisThirdPersonPlayer.TryFinishLook(touch, origin, out travel)) continue;
+                    if (wall) wallMotion = travel.sqrMagnitude;
+                    else if (fire) fireMotion = Mathf.Max(fireMotion, travel.sqrMagnitude);
+                    else lookMotion = travel.sqrMagnitude;
                 }
             }
             // Match the motor's free look, Fire and cover priority after seeing
