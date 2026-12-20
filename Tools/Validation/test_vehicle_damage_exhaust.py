@@ -52,7 +52,7 @@ class VehicleDamageExhaust(unittest.TestCase):
             "private void EnsureExhaustEmitter()", 1)[0]
         self.assertIn("float.IsNaN(savedDamage)", restore)
         self.assertIn("float.IsInfinity(savedDamage)", restore)
-        self.assertIn("Mathf.Clamp(savedDamage, 0f, .85f)", restore)
+        self.assertIn("Mathf.Clamp01(savedDamage)", restore)
 
     def test_particle_shader_optional_and_shared(self):
         self.assertIn('AarisShaderCache.Find("Universal Render Pipeline/Particles/Unlit")', WORLD)
@@ -81,7 +81,7 @@ class VehicleDamageExhaust(unittest.TestCase):
         update = MOTOR.split("private void UpdateExhaust()", 1)[1].split(
             "private void SyncVisibleWheels()", 1)[0]
         self.assertIn("Time.unscaledTime + .16f", update)
-        self.assertIn("driver == null || !driver.isActiveAndEnabled", update)
+        self.assertIn("driver == null || IsWrecked || !driver.isActiveAndEnabled", update)
         self.assertIn("1.4f + load * 3.5f + damage01 * 10f", update)
         self.assertIn("emission.rateOverTime = emissionRate;", update)
         self.assertIn("main.startColor = Color.Lerp(", update)
@@ -101,16 +101,31 @@ class VehicleDamageExhaust(unittest.TestCase):
             "private void OnEnable()", 1)[0])
 
     def test_damage_hud_does_not_take_pointer_events(self):
-        self.assertIn("private Text conditionCaption;", HUD)
+        self.assertIn("private Text conditionCaption, nearbyConditionCaption;", HUD)
         self.assertIn('conditionCaption = AarisMobileHudStyle.Number(speedPanel.transform, "Condition",', HUD)
         number = HUD_STYLE.split("internal static Text Number(", 1)[1]
         self.assertLess(number.index("number.raycastTarget = false;"), number.index("return number;"))
         self.assertIn("conditionCaption.enabled = false;", HUD)
-        self.assertIn("bool damaged = vehicle.Damage01 > .025f;", HUD)
-        self.assertIn("Mathf.RoundToInt((1f - vehicle.Damage01) * 100f)", HUD)
+        self.assertIn("if (!conditionCaption.enabled) conditionCaption.enabled = true;", HUD)
+        self.assertIn("Mathf.RoundToInt(vehicle.CurrentHealth / AarisVehicleMotor.MaximumHealth * 100f)", HUD)
         self.assertIn("Time.unscaledTime + .125f", HUD)
         self.assertIn("vehicle.IsServiceBraking", HUD)
         self.assertIn("vehicle.IsRecentImpact", HUD)
+
+    def test_weapon_health_and_wreck_are_authoritative(self):
+        self.assertIn("IAarisDamageableWithHealth", MOTOR)
+        self.assertIn("public float CurrentHealth => (1f - damage01) * MaximumHealth;", MOTOR)
+        receive = MOTOR.split("public void ApplyDamage(", 1)[1].split("private void EmitWreckBurst()", 1)[0]
+        self.assertIn("IsWrecked || amount <= 0f", receive)
+        self.assertIn("amount >= CurrentHealth ? 1f", receive)
+        self.assertLess(receive.index("if (!IsWrecked) return;"), receive.index("EmitWreckBurst();"))
+        self.assertIn("ApplyWheelForces(0f, ParkingBrakeTorque);", receive)
+        self.assertNotIn("Destroy(gameObject)", receive)
+        self.assertIn("record.visible.IsWrecked", WORLD)
+        # A collision may worsen damage but cannot revive a nearly destroyed car.
+        for wear in (0.0, .5, .84, .95, 1.0):
+            self.assertGreaterEqual(max(wear, min(.85, wear + .1)), wear)
+        self.assertIn("damage01 = Mathf.Max(damage01, Mathf.Clamp(damage01 +", MOTOR)
 
     def test_existing_engine_audio_responds_to_damage_without_second_loop(self):
         drive = AUDIO.split("private void TickVehicle(", 1)[1].split(

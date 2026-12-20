@@ -133,9 +133,15 @@ namespace Aaris.MapReview
             yield return null;
             yield return AarisGlooWallVisuals.PrewarmAuthoredArt();
             coverArtReady = true;
-            // Asset loading alone should not allocate a full preview hierarchy
-            // on phones that never use WALL. BeginAim is the sole creation
-            // point on Android and still has immediate original-art fallback.
+            // Warm the one reusable preview off the input frame. The gate
+            // protects frame-critical combat; a tap still has an immediate fallback.
+            while (ghost == null && (!CanUse || !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                       AarisMobileStreamingFrameGate.Work.General))) yield return null;
+            if (ghost == null)
+                using (new AarisMobileStreamingFrameGate.WorkTimer(AarisMobileStreamingFrameGate.Work.General))
+                    EnsureGhostCreated();
+            if (idleWall == null && Time.unscaledTime >= allowWallPoolingAt)
+                prepareCoverUntil = Time.time + .65f;
         }
 #endif
 
@@ -181,9 +187,9 @@ namespace Aaris.MapReview
                 prepareCoverUntil = Time.time + .65f;
         }
 
-        internal void DragAim(Vector2 delta)
+        internal void DragAim(Vector2 delta, int pointerId)
         {
-            if (aiming && motor != null) motor.ForwardLookDelta(delta);
+            if (aiming && motor != null) motor.ForwardLookDelta(delta, pointerId);
         }
 
         public void CancelAim()
@@ -200,7 +206,8 @@ namespace Aaris.MapReview
             // uGUI dispatches up before the motor's LateUpdate. If a swipe
             // is still in flight commit after the camera, in the same rendered
             // frame. Taps have no pending view change and commit immediately.
-            if (aiming && motor != null && (motor.HasPendingLook || motor.LookFingerId >= 0))
+            if (aiming && motor != null && (motor.HasPendingLook || motor.LookFingerId >= 0 ||
+                motor.HasBufferedJump))
                 releaseAfterLook = true;
             else ReleaseAndDeploy();
         }

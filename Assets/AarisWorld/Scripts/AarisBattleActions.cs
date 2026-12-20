@@ -91,7 +91,7 @@ namespace Aaris.MapReview
             ? proneTile.Rise(p, proneGroundPoint, proneGroundNormal) : 0f;
         private float nextProneSupportSample;
         private bool fireHeld;
-        private bool semiShotQueued;
+        private bool semiShotQueued, touchShotQueued;
         // Short trigger edges survive a cooldown / slow Android input frame,
         // but must not manufacture a delayed shot after a long reload.
         private const float SemiTapBufferSeconds = 0.16f;
@@ -116,7 +116,7 @@ namespace Aaris.MapReview
                 if (!fireHeld && !semiShotQueued) return false;
                 float now = Time.time;
                 if (now < nextAttack || !IsArmed) return false;
-                bool due = equippedGun.Automatic ? fireHeld : semiShotQueued && now <= fireBufferUntil;
+                bool due = (equippedGun.Automatic && fireHeld) || semiShotQueued && now <= fireBufferUntil;
                 return due && equippedGun.CanFireThisFrame(now) && AcceptsCombatInput;
             }
         }
@@ -213,20 +213,23 @@ namespace Aaris.MapReview
             punchContactTime = -1f;
             lastPunchTime = -10f;
             nextAttack = 0f;
-            semiShotQueued = false;
+            semiShotQueued = touchShotQueued = false;
             fireBufferUntil = 0f;
         }
 
-        public void SetFireHeld(bool held)
+        public void SetFireHeld(bool held) => SetFireHeldCore(held, false);
+        internal void SetTouchFireHeld(bool held) => SetFireHeldCore(held, true);
+
+        private void SetFireHeldCore(bool held, bool touch)
         {
             if (!AcceptsCombatInput)
             {
                 CancelPendingCombatInput();
                 return;
             }
-            // Unity's EventSystem can process both Down and Up between combat
-            // Updates on 10-20 FPS phones. Fire immediately on the new press:
-            // otherwise a quick tap is discarded before Update can see it.
+            // Unity can process Down and Up before the next frame. Direct
+            // callers retain immediate semantics; touch preserves the edge
+            // until the same frame's final camera pose.
             bool newPress = held && !fireHeld;
             if (newPress)
             {
@@ -234,13 +237,16 @@ namespace Aaris.MapReview
                 if (tactical != null) tactical.CancelForWeaponAction();
             }
             fireHeld = held;
-            // A released semi-auto press retains its brief buffer until it
-            // fires or expires; automatic fire stops immediately on release.
+            // A released trigger edge retains its brief buffer until it
+            // fires or expires. Continuous automatic cadence stops on lift.
             if (!held && (!IsArmed || equippedGun.Automatic))
             {
                 if (equippedGun != null) equippedGun.BreakAutomaticCadence();
-                semiShotQueued = false;
-                fireBufferUntil = 0f;
+                if (!touch || !touchShotQueued)
+                {
+                    semiShotQueued = touchShotQueued = false;
+                    fireBufferUntil = 0f;
+                }
             }
             // The single player motor owns sprint cancellation. Clearing it
             // here would erase jump-shot momentum before its Update runs when
@@ -251,7 +257,10 @@ namespace Aaris.MapReview
             // Do not bypass the gun's ammo, reload, cooldown or cover checks.
             // An unarmed tap must also begin its punch wind-up immediately,
             // otherwise a short Down/Up pair is lost before the next Update.
-            if (Time.time < nextAttack) return;
+            // Touch shots resolve against the final camera after all pointer
+            // callbacks and the jump motor. Preserve a complete quick tap.
+            touchShotQueued = touch && IsArmed;
+            if (Time.time < nextAttack || touchShotQueued) return;
             if (IsArmed) ShootEquippedWeapon();
             else QueuePunch();
         }
@@ -609,17 +618,19 @@ namespace Aaris.MapReview
             if (fireHeld && !IsArmed && Time.time >= nextAttack) QueuePunch();
         }
 
-        // The initial press still fires immediately. Schedule subsequent shots
-        // after this frame's drag and collision-adjusted camera placement.
+        // Resolve touch edges and held shots after this frame's drag,
+        // jump and collision-adjusted camera placement.
         internal void FireAfterCamera()
         {
             if ((!fireHeld && !semiShotQueued) || !AcceptsCombatInput || !IsArmed) return;
-            // A quick semi-auto press can start and end between Updates.
-            // Only carry a release across a short cooldown, never indefinitely.
-            bool bufferedSemi = IsArmed && !equippedGun.Automatic &&
-                semiShotQueued && Time.time <= fireBufferUntil;
+            // Keep a single edge through a short cooldown, including a fast
+            // automatic tap released before this camera update.
+            bool bufferedSemi = semiShotQueued && Time.time <= fireBufferUntil;
+            if (!bufferedSemi && semiShotQueued)
+                semiShotQueued = touchShotQueued = false;
+            bool bufferedTouch = touchShotQueued && bufferedSemi;
             if ((!fireHeld && !bufferedSemi) || Time.time < nextAttack) return;
-            if (!equippedGun.Automatic && !bufferedSemi) return;
+            if (equippedGun.Automatic ? !fireHeld && !bufferedTouch : !bufferedSemi) return;
             ShootEquippedWeapon();
             // Keep catch-up bounded after a long hitch.
             if (IsArmed && equippedGun.Automatic && fireHeld && Time.time >= nextAttack)
@@ -651,7 +662,7 @@ namespace Aaris.MapReview
             if (equippedGun.TryFire(motor.AimCamera, gameObject))
             {
                 if (equippedGun.Automatic) automaticShotsThisFrame++;
-                semiShotQueued = false;
+                semiShotQueued = touchShotQueued = false;
                 fireBufferUntil = 0f;
                 attackSequence++;
                 lastShootTime = Time.time;
@@ -775,7 +786,7 @@ namespace Aaris.MapReview
             // a queued punch contact survive a control-authority interruption.
             fireHeld = false;
             if (equippedGun != null) equippedGun.BreakAutomaticCadence();
-            semiShotQueued = false;
+            semiShotQueued = touchShotQueued = false;
             fireBufferUntil = 0f;
             punchContactTime = -1f;
         }

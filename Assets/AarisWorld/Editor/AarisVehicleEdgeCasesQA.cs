@@ -100,7 +100,7 @@ namespace Aaris.MapReview.Editor
                     "receiver-controller-contact", "receiver-controller-stationary",
                     "receiver-controller-grazing", "receiver-controller-approaching",
                     "receiver-controller-restored", "bot-front", "bot-reverse", "bot-graze",
-                    "bot-away", "bot-lethal", "bot-parked", "bot-miss", "swipe-density",
+                    "bot-away", "bot-lethal", "bot-parked", "bot-miss", "swipe-density", "vehicle-weapon-health",
                     "bot-drive", "bot-fast", "bot-backup", "bot-dodge", "bot-blind",
                     "bot-overlap-front", "bot-overlap-reverse", "bot-overlap-stale", "bot-overlap-warp",
                     "bot-ledge", "bot-occluded", "bot-opposite-side", "bot-low-rail", "bot-head-beam", "bot-gap" };
@@ -111,6 +111,7 @@ namespace Aaris.MapReview.Editor
                     {
                         if (kind.StartsWith("bot-", StringComparison.Ordinal)) CheckBotStrike(kind);
                         else if (kind == "swipe-density") CheckSwipe();
+                        else if (kind == "vehicle-weapon-health") CheckVehicleWeaponHealth();
                         else if (kind.StartsWith("controller-", StringComparison.Ordinal) ||
                             kind.StartsWith("receiver-", StringComparison.Ordinal) || kind == "rigidbody-contact")
                             CheckPlayContact(kind);
@@ -136,6 +137,28 @@ namespace Aaris.MapReview.Editor
                 SessionState.SetString(PlayKey, "stopping");
                 if (EditorApplication.isPlayingOrWillChangePlaymode) EditorApplication.ExitPlaymode();
             }
+        }
+
+        private static void CheckVehicleWeaponHealth()
+        {
+            var root = new GameObject("Weapon health QA vehicle");
+            try
+            {
+                var car = root.AddComponent<AarisVehicleMotor>();
+                var hit = root.AddComponent<BoxCollider>();
+                Require(Mathf.Approximately(car.CurrentHealth, AarisVehicleMotor.MaximumHealth), "VEHICLE_FULL_HP");
+                Require(AarisEquippedGun.ApplyDamage(hit, 100f, null), "VEHICLE_BULLET_RECEIVER");
+                Require(Mathf.Abs(car.CurrentHealth - 500f) < .001f, "VEHICLE_BULLET_LOSS");
+                car.ApplyDamage(float.NaN, null);
+                car.ApplyDamage(-10f, null);
+                Require(Mathf.Abs(car.CurrentHealth - 500f) < .001f, "VEHICLE_INVALID_DAMAGE");
+                Require(AarisEquippedGun.ApplyDamage(hit, 600f, null), "VEHICLE_LETHAL_HIT");
+                Require(car.IsWrecked && car.CurrentHealth == 0f && root.activeSelf, "VEHICLE_SOLID_WRECK");
+                Require(!AarisEquippedGun.ApplyDamage(hit, 20f, null), "VEHICLE_NO_REPEATED_HIT");
+                car.RestoreStreamedDamage(1f);
+                Require(car.IsWrecked && car.CurrentHealth == 0f, "VEHICLE_WRECK_STREAM_PERSISTENCE");
+            }
+            finally { Object.DestroyImmediate(root); }
         }
 
         private static void CheckSwipe()

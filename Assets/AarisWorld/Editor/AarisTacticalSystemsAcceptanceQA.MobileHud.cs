@@ -499,8 +499,14 @@ namespace Aaris.MapReview.Editor
             finger.position += travel;
             finger.delta = Vector2.zero;
             fire.OnDrag(finger);
+            Vector2 second = new Vector2(3f, -4f);
+            finger.position += second;
+            fire.OnDrag(finger);
+            Vector2 tail = new Vector2(6f, 1f);
+            finger.position += tail;
+            finger.delta = tail;
             fire.OnPointerUp(finger);
-            float expected = AarisThirdPersonPlayer.SwipeDegrees(travel, Screen.height).x *
+            float expected = AarisThirdPersonPlayer.SwipeDegrees(travel + second + tail, Screen.height).x *
                 ((float)Read(motor, "lookSensitivity") / .12f *
                     (float)Call(motor, "SwipeLookScale", Mathf.Clamp(Time.deltaTime, 0f, .15f)));
             float actual = Mathf.DeltaAngle(yaw, (float)Read(motor, "yaw"));

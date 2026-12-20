@@ -108,7 +108,7 @@ namespace Aaris.MapReview
         // Retain the world index for this flight even if the thrower dies
         // before the fuse ends. Resolve once, never for each exposed limb.
         private AarisNearbyColliders blastCover;
-        private float detonateAt, lastBounceAudio = -10f;
+        private float detonateAt, nextFuseTick, lastBounceAudio = -10f;
         private bool armed, detonated;
 
         public static AarisOfflineFragGrenade Throw(Vector3 origin, Vector3 velocity, GameObject thrower)
@@ -223,6 +223,7 @@ namespace Aaris.MapReview
             if (blastCover == null)
                 blastCover = FindFirstObjectByType<AarisNearbyColliders>();
             detonateAt = Time.time + fuseSeconds;
+            nextFuseTick = Time.time + .35f;
             lastBounceAudio = -10f;
             detonated = false;
             armed = true;
@@ -240,7 +241,16 @@ namespace Aaris.MapReview
 
         private void Update()
         {
-            if (armed && !detonated && Time.time >= detonateAt) Detonate();
+            if (!armed || detonated) return;
+            float now = Time.time;
+            if (now >= detonateAt) { Detonate(); return; }
+            if (now >= nextFuseTick)
+            {
+                AarisAudioDirector.GrenadeTick(transform.position);
+                // Accelerate near detonation; don't emit a catch-up burst
+                // after a hitch. Pool reuse resets the deadline in Launch.
+                nextFuseTick = now + (detonateAt - now <= 1f ? .18f : .42f);
+            }
         }
 
         private void OnCollisionEnter(Collision collision)

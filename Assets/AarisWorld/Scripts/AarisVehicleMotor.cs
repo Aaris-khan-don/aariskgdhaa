@@ -11,7 +11,7 @@ namespace Aaris.MapReview
     /// </summary>
     [DisallowMultipleComponent, RequireComponent(typeof(Rigidbody))]
     [DefaultExecutionOrder(-40)]
-    public sealed class AarisVehicleMotor : MonoBehaviour
+    public sealed class AarisVehicleMotor : MonoBehaviour, IAarisDamageableWithHealth
     {
         private const float WheelRadius = 0.39f;
         private const float BaseForwardGripStiffness = 1.15f;
@@ -273,6 +273,56 @@ namespace Aaris.MapReview
         public bool IsServiceBraking => driver != null && appliedBrakeTorque >= 500f;
         public bool IsRecentImpact => driver != null && Time.time < impactFlashUntil;
         public float Damage01 => damage01;
+        public const float MaximumHealth = 600f;
+        public float CurrentHealth => (1f - damage01) * MaximumHealth;
+        public bool IsWrecked => damage01 >= 1f;
+
+        public void ApplyDamage(float amount, GameObject attacker)
+        {
+            if (!isActiveAndEnabled || IsWrecked || amount <= 0f ||
+                float.IsNaN(amount) || float.IsInfinity(amount)) return;
+            damage01 = amount >= CurrentHealth ? 1f : Mathf.Clamp01(damage01 + amount / MaximumHealth);
+            impactFlashUntil = Time.time + .55f;
+            RefreshBodyWear();
+            if (!IsWrecked) return;
+            // Leave the original solid chassis in place. Never destroy a
+            // vehicle root while the seated player is parented to it.
+            forward = steering = smoothSteer = 0f;
+            ApplyWheelForces(0f, ParkingBrakeTorque);
+            StopRearTyreTraces(false);
+            StopExhaust(false);
+            AarisFoliageReactions.NotifyExplosion(transform.position + Vector3.up, 10f);
+            EmitWreckBurst();
+        }
+
+        private void EmitWreckBurst()
+        {
+            if (sharedExhaustMaterial == null) return;
+            // Only on the irreversible health transition, not per bullet or
+            // per parked car. One shared material; the transient root self-cleans.
+            var flash = new GameObject("Vehicle wreck burst");
+            flash.transform.position = transform.position + Vector3.up;
+            var particles = flash.AddComponent<ParticleSystem>();
+            particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = particles.main;
+            main.playOnAwake = false;
+            main.loop = false;
+            main.duration = .2f;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(.35f, 1.4f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(2f, 6f);
+            main.startSize = new ParticleSystem.MinMaxCurve(.45f, 1.45f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(1f, .48f, .05f, .95f), new Color(.19f, .18f, .17f, .85f));
+            main.maxParticles = 40;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.stopAction = ParticleSystemStopAction.Destroy;
+            var emission = particles.emission;
+            emission.rateOverTime = 0f;
+            var renderer = particles.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = sharedExhaustMaterial;
+            particles.Play();
+            particles.Emit(40);
+        }
         public float LateralSlipMetresPerSecond => body == null ? 0f :
             Mathf.Abs(Vector3.Dot(body.linearVelocity, transform.right));
         // Peak contact slip from the same WheelHit samples already used by
@@ -368,7 +418,7 @@ namespace Aaris.MapReview
             Collider other = collision.collider;
             if (other != null)
                 TryApplyCharacterImpact(other.GetComponentInParent<AarisOfflineHealth>(), impactSpeed);
-            if (driver == null) return;
+            if (driver == null || IsWrecked) return;
             if (impactSpeed < 4f) return;
             AarisAudioDirector.VehicleCrash(transform.position, impactSpeed);
             // Contact impulses are not reliable across Rigidbody mass/road
@@ -380,8 +430,8 @@ namespace Aaris.MapReview
                 if (Time.time >= nextDamageAt)
                 {
                     // One collision can invoke several contacts: limit wear.
-                    damage01 = Mathf.Clamp(damage01 +
-                        Mathf.Max(0f, impactSpeed - 7f) * .011f, 0f, .85f);
+                    damage01 = Mathf.Max(damage01, Mathf.Clamp(damage01 +
+                        Mathf.Max(0f, impactSpeed - 7f) * .011f, 0f, .85f));
                     nextDamageAt = Time.time + .75f;
                     RefreshBodyWear();
                 }
@@ -1707,7 +1757,7 @@ namespace Aaris.MapReview
         public void RestoreStreamedDamage(float savedDamage)
         {
             damage01 = float.IsNaN(savedDamage) || float.IsInfinity(savedDamage)
-                ? 0f : Mathf.Clamp(savedDamage, 0f, .85f);
+                ? 0f : Mathf.Clamp01(savedDamage);
         }
 
         internal void ReactivateParkedVehicle(Vector3 position, Quaternion rotation,
@@ -1802,7 +1852,7 @@ namespace Aaris.MapReview
             if (exhaustParticles == null ||
                 Time.unscaledTime < nextExhaustUpdateAt) return;
             nextExhaustUpdateAt = Time.unscaledTime + .16f;
-            if (driver == null || !driver.isActiveAndEnabled ||
+            if (driver == null || IsWrecked || !driver.isActiveAndEnabled ||
                 !isActiveAndEnabled)
             {
                 if (exhaustParticles.isPlaying) StopExhaust(false);
@@ -1916,7 +1966,7 @@ namespace Aaris.MapReview
             // Never accept a new driver while either movement authority
             // is inactive, even when its old WheelCollider contacts remain.
             if (session == null || !session.isActiveAndEnabled ||
-                !isActiveAndEnabled || IsOccupied || body == null ||
+                !isActiveAndEnabled || IsOccupied || IsWrecked || body == null ||
                 !IsSafeToExit) return false;
             driver = session;
             vehicleMeshLod?.Sample(0f, true);
@@ -1956,7 +2006,7 @@ namespace Aaris.MapReview
             // The player may still be seated during a temporary disable.
             // OnDisable brakes and zeros the motor. Reject subsequent UI
             // callbacks until re-enabled to prevent stale throttle resuming.
-            if (driver == null || !isActiveAndEnabled ||
+            if (driver == null || IsWrecked || !isActiveAndEnabled ||
                 !driver.isActiveAndEnabled || Time.timeScale <= 0f)
             {
                 forward = steering = 0f;
@@ -2066,8 +2116,8 @@ namespace Aaris.MapReview
             impactApproachTime = Time.fixedTime;
             float speed = SpeedMetresPerSecond;
             float speedAbs = Mathf.Abs(speed);
-            float throttle = driver != null ? forward : 0f;
-            float turn = driver != null ? steering : 0f;
+            float throttle = driver != null && !IsWrecked ? forward : 0f;
+            float turn = driver != null && !IsWrecked ? steering : 0f;
             // Reuse last physics step's real WheelHit slip as a zero-query
             // traction-control signal. This avoids cartoon wheelspin on loose
             // terrain/water without adding raycasts or changing WheelCollider
@@ -2093,7 +2143,7 @@ namespace Aaris.MapReview
             {
                 // Realistic rolling drag; touching neither arrow coasts
                 // rather than stopping instantly in mid-air.
-                brake = driver == null ? ParkingBrakeTorque : 155f;
+                brake = driver == null || IsWrecked ? ParkingBrakeTorque : 155f;
             }
             // Damage costs only some torque; preserve drivable exits.
             drive *= Mathf.Lerp(1f, .72f, damage01);

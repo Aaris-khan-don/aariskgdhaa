@@ -17,6 +17,7 @@ namespace Aaris.MapReview
         private static readonly Vector2 Centre = new Vector2(.5f, .5f);
         private static readonly Color Amber = new Color32(255, 206, 88, 255);
         private Camera view;
+        private AudioSource lobbyMusic;
         private AarisCharacterVisual hero;
         private RectTransform controls;
         private Button previous, next;
@@ -70,6 +71,31 @@ namespace Aaris.MapReview
             BuildControls(start);
             Layout();
             StartCoroutine(LoadBackdrop());
+            StartCoroutine(LoadLobbyMusic());
+        }
+
+        private IEnumerator LoadLobbyMusic()
+        {
+            ResourceRequest request = Resources.LoadAsync<AudioClip>("SFX/lobby_ambience_loop");
+            yield return request;
+            var clip = request.asset as AudioClip;
+            if (clip == null || !isActiveAndEnabled) yield break;
+            // Launch scene has its own short-lived camera; never introduce
+            // a second listener into the gameplay world.
+            if (FindFirstObjectByType<AudioListener>() == null)
+                gameObject.AddComponent<AudioListener>();
+            lobbyMusic = gameObject.AddComponent<AudioSource>();
+            lobbyMusic.playOnAwake = false;
+            lobbyMusic.spatialBlend = 0f;
+            lobbyMusic.loop = true;
+            lobbyMusic.volume = .36f;
+            lobbyMusic.clip = clip;
+            lobbyMusic.Play();
+        }
+
+        private void OnDisable()
+        {
+            if (lobbyMusic != null) lobbyMusic.Stop();
         }
 
         private IEnumerator LoadBackdrop()

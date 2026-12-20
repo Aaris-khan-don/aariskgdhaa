@@ -266,7 +266,7 @@ def audit() -> None:
         "private void OnDisable()", 1
     )[0]
     assert "fireHeld = false;" in combat_cancel
-    assert "semiShotQueued = false;" in combat_cancel
+    assert "semiShotQueued = touchShotQueued = false;" in combat_cancel
     assert "fireBufferUntil = 0f;" in combat_cancel
     assert "punchContactTime = -1f;" in combat_cancel
     assert "private void OnApplicationFocus(bool focused)" in state

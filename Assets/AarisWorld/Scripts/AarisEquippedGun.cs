@@ -1434,7 +1434,14 @@ namespace Aaris.MapReview
                             damageable as IAarisDamageableWithHealth;
                         float before = tracked != null ? tracked.CurrentHealth : 0f;
                         damageable.ApplyDamage(damage, attacker);
-                        if (tracked != null) canRegister = tracked.CurrentHealth < before;
+                        if (tracked != null)
+                        {
+                            float loss = before - tracked.CurrentHealth;
+                            canRegister = loss > 0f;
+                            if (canRegister && attacker != null && damageable is AarisVehicleMotor)
+                                AarisCombatFeedbackHUD.NotifyOutgoingDamage(attacker, loss, false,
+                                    hitPosition ?? collider.bounds.center, round, node.GetInstanceID());
+                        }
                     }
                     if (canRegister && attacker != null &&
                         !node.IsChildOf(attacker.transform))

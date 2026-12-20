@@ -100,7 +100,7 @@ namespace Aaris.MapReview
                 if (pressed == Time.frameCount || id < 0) return;
                 // Start a new drag at this press, never at the last location
                 // of a previous contact with the same ID.
-                ReleasePointer(id);
+                ReleasePointer(id, true);
             }
             if (!isHoldAction && heldPointers.Count > 0) return;
             heldPointers.Add(id, Time.frameCount);
@@ -146,7 +146,7 @@ namespace Aaris.MapReview
                     Vector2 travel = aimPositionKnown ? eventData.position - lastAimPosition : Vector2.zero;
                     lastAimPosition = eventData.position;
                     aimPositionKnown = true;
-                    if (travel.sqrMagnitude > 0f) owner.ForwardLookDelta(travel);
+                    if (travel.sqrMagnitude > 0f) owner.ForwardLookDelta(travel, eventData.pointerId);
                 }
                 else if (waitingFirePositions != null)
                     waitingFirePositions[eventData.pointerId] = eventData.position;
@@ -161,7 +161,19 @@ namespace Aaris.MapReview
             if (dragAim && owner != null && aimPositionKnown &&
                 eventData.pointerId == aimPointerId && heldPointers.ContainsKey(aimPointerId))
                 FinishFireDrag(eventData);
-            ReleasePointer(eventData.pointerId);
+            bool cancelled = false;
+            if (eventData.pointerId >= 0 && EventSystem.current != null &&
+                EventSystem.current.currentInputModule is StandaloneInputModule)
+            {
+                for (int i = 0; i < Input.touchCount; i++)
+                {
+                    Touch touch = Input.GetTouch(i);
+                    if (touch.fingerId != eventData.pointerId) continue;
+                    cancelled = touch.phase == TouchPhase.Canceled;
+                    break;
+                }
+            }
+            ReleasePointer(eventData.pointerId, cancelled);
         }
 
         private void FinishFireDrag(PointerEventData eventData)
@@ -177,7 +189,7 @@ namespace Aaris.MapReview
                     Touch touch = Input.GetTouch(i);
                     if (touch.fingerId != eventData.pointerId) continue;
                     if (AarisThirdPersonPlayer.TryFinishLook(touch, lastAimPosition, out Vector2 delta))
-                        owner.ForwardLookDelta(delta);
+                        owner.ForwardLookDelta(delta, eventData.pointerId);
                     return;
                 }
                 if (count > 0) return;
@@ -186,10 +198,10 @@ namespace Aaris.MapReview
             // Mouse, synthetic pointers and other modules have no native phase.
             Vector2 remaining = eventData.position - lastAimPosition;
             if (remaining.sqrMagnitude > 0f && Vector2.Dot(remaining, eventData.delta) > 0f)
-                owner.ForwardLookDelta(remaining);
+                owner.ForwardLookDelta(remaining, eventData.pointerId);
         }
 
-        private void ReleasePointer(int pointerId)
+        private void ReleasePointer(int pointerId, bool cancelled = false)
         {
             if (!heldPointers.Remove(pointerId)) return;
             // Promote a remaining Fire finger without cancelling the shot.
@@ -213,7 +225,11 @@ namespace Aaris.MapReview
             }
             else waitingFirePositions?.Remove(pointerId);
             if (heldPointers.Count == 0) aimPointerId = int.MinValue;
-            if (heldPointers.Count == 0 && owner != null) owner.Up(kind);
+            if (heldPointers.Count == 0 && owner != null)
+            {
+                if (cancelled) owner.Cancel(kind);
+                else owner.Up(kind);
+            }
         }
 
         // PointerUp is usually delivered by the EventSystem. A lost touch
@@ -251,7 +267,7 @@ namespace Aaris.MapReview
                     stalePointers.Add(contact.Key);
             }
             for (int i = 0; i < stalePointers.Count; i++)
-                ReleasePointer(stalePointers[i]);
+                ReleasePointer(stalePointers[i], true);
             stalePointers.Clear();
         }
 
@@ -290,7 +306,7 @@ namespace Aaris.MapReview
             heldPointers.Clear();
             waitingFirePositions?.Clear();
             aimPointerId = int.MinValue;
-            if (owner != null) owner.Up(kind);
+            if (owner != null) owner.Cancel(kind);
         }
 
         // Android can suspend or lose focus while a Fire/Jump finger is down.

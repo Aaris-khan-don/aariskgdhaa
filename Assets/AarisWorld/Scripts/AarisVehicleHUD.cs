@@ -114,7 +114,8 @@ namespace Aaris.MapReview
         private bool exitMode;
         private GameObject speedPanel;
         private Text speedCaption, directionCaption;
-        private Text conditionCaption;
+        private Text conditionCaption, nearbyConditionCaption;
+        private int lastNearbyPercent = -1;
         private float nextSpeedUpdate;
         // Reuse the existing UI text while speed and damage stay unchanged.
         // No "km/h" or condition-string allocation at every 8 Hz HUD poll.
@@ -138,7 +139,7 @@ namespace Aaris.MapReview
         private bool CanDrive => isActiveAndEnabled && Time.timeScale > 0f &&
             session != null && session.isActiveAndEnabled &&
             !AarisTacticalAwareness.BlocksPlayerInput(session.transform) &&
-            session.DrivenCar != null && session.DrivenCar.isActiveAndEnabled;
+            session.DrivenCar != null && session.DrivenCar.isActiveAndEnabled && !session.DrivenCar.IsWrecked;
 
         internal static bool CapturesEnter(Vector2 position) => activeHud != null &&
             activeHud.isActiveAndEnabled && activeHud.driveBounds != null &&
@@ -184,6 +185,9 @@ namespace Aaris.MapReview
             driveSymbol = AarisMobileHudStyle.Symbol(driveButton.transform,
                 AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Steering),
                 Vector2.zero, Vector2.one * 54f, Color.white);
+            nearbyConditionCaption = AarisMobileHudStyle.Number(driveButton.transform, "Nearby Vehicle Health",
+                new Vector2(0f, -42f), new Vector2(65f, 18f), 12);
+            nearbyConditionCaption.color = Color.white;
             AarisMobileHudStyle.BindButton(driveBacking, () =>
             {
                 if (!isActiveAndEnabled || session == null) return;
@@ -207,6 +211,10 @@ namespace Aaris.MapReview
                     new Vector2(-10f, -21f), new Vector2(38f, 17f), 13);
                 directionCaption = AarisMobileHudStyle.Number(readout, "Direction",
                     new Vector2(17f, -21f), new Vector2(16f, 17f), 11);
+                conditionCaption = AarisMobileHudStyle.Number(driveButton.transform, "Vehicle Health",
+                    new Vector2(0f, -42f), new Vector2(65f, 18f), 12);
+                conditionCaption.color = Color.white;
+                conditionCaption.enabled = false;
             }
             arrowPanel.SetActive(false);
             driveButton.SetActive(false);
@@ -357,19 +365,15 @@ namespace Aaris.MapReview
             if (speedCaption.color != textColor) speedCaption.color = textColor;
             if (conditionCaption != null)
             {
-                bool damaged = vehicle.Damage01 > .025f;
-                if (conditionCaption.enabled != damaged)
-                    conditionCaption.enabled = damaged;
-                if (damaged)
+                int percent = Mathf.RoundToInt(vehicle.CurrentHealth / AarisVehicleMotor.MaximumHealth * 100f);
+                if (!conditionCaption.enabled) conditionCaption.enabled = true;
+                if (percent != lastRenderedConditionPercent)
                 {
-                    int percent = Mathf.RoundToInt((1f - vehicle.Damage01) * 100f);
-                    if (percent != lastRenderedConditionPercent)
-                    {
-                        conditionCaption.text = ConditionNumbers[Mathf.Clamp(percent, 0, 100)];
-                        lastRenderedConditionPercent = percent;
-                    }
+                    conditionCaption.text = ConditionNumbers[Mathf.Clamp(percent, 0, 100)];
+                    lastRenderedConditionPercent = percent;
                 }
-                else lastRenderedConditionPercent = -1;
+                Color healthTint = percent <= 25 ? AarisMobileHudStyle.Danger : Color.white;
+                if (conditionCaption.color != healthTint) conditionCaption.color = healthTint;
             }
         }
 
@@ -410,8 +414,23 @@ namespace Aaris.MapReview
                 lastRenderedConditionPercent = -1;
             }
             if (driving) UpdateSpeedIndicator();
+            else if (speedPanel == null && conditionCaption != null)
+            {
+                conditionCaption.enabled = false;
+                lastRenderedConditionPercent = -1;
+            }
             bool show = driving || session.CanEnter;
             if (driveButton.activeSelf != show) driveButton.SetActive(show);
+            var nearby = !driving && show ? session.NearbyCar : null;
+            if (nearbyConditionCaption != null)
+            {
+                bool visible = nearby != null;
+                if (nearbyConditionCaption.enabled != visible) nearbyConditionCaption.enabled = visible;
+                int percent = visible ? Mathf.RoundToInt(nearby.CurrentHealth / AarisVehicleMotor.MaximumHealth * 100f) : -1;
+                if (percent >= 0 && lastNearbyPercent != percent)
+                    nearbyConditionCaption.text = ConditionNumbers[Mathf.Clamp(percent, 0, 100)];
+                lastNearbyPercent = percent;
+            }
             if (show && exitMode != driving)
             {
                 exitMode = driving;

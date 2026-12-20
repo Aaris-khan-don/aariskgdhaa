@@ -458,6 +458,8 @@ namespace Aaris.MapReview
             SetGrenadeAim(false);
             if (fragTouch != null) fragTouch.Clear();
             CancelHealingForAction();
+            // Drop stale Fire ownership, not the independently held Jump.
+            AarisBattleHUD.ReleaseFirePointers();
             if (inventory != null) inventory.InterruptForTacticalAction();
         }
 
@@ -1841,7 +1843,7 @@ namespace Aaris.MapReview
             if (data == null || data.pointerId != holding || wall == null) return;
             Vector2 travel = data.position - lastAimPosition;
             lastAimPosition = data.position;
-            if (travel.sqrMagnitude > 0f) wall.DragAim(travel);
+            if (travel.sqrMagnitude > 0f) wall.DragAim(travel, data.pointerId);
         }
 
         public void OnPointerUp(PointerEventData data)
@@ -1855,7 +1857,7 @@ namespace Aaris.MapReview
                 return;
             }
             if (AarisThirdPersonPlayer.TryFinishLook(touch, lastAimPosition, out Vector2 tail))
-                wall.DragAim(tail);
+                wall.DragAim(tail, data.pointerId);
             wall.ReleaseFromTouch();
         }
 

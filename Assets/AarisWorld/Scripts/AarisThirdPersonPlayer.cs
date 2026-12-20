@@ -74,7 +74,7 @@ namespace Aaris.MapReview
         private float pendingOrbitYaw, pendingOrbitPitch;
         internal bool HasPendingLook => pendingOrbitYaw != 0f || pendingOrbitPitch != 0f ||
             (fireDragFrame == Time.frameCount && pendingFireDrag.sqrMagnitude > 0f);
-        private int fireDragFrame = -1;
+        private int fireDragFrame = -1, fireDragPointer = int.MinValue;
         private Vector2 pendingFireDrag;
         private bool backingUp;
 #if UNITY_EDITOR
@@ -251,6 +251,7 @@ namespace Aaris.MapReview
         public float LastLandingTime => lastLanding;
         public float LastLandingImpactSpeed => lastLandingImpactSpeed;
         public float LastJumpStartedTime => lastJumpStarted;
+        internal bool HasBufferedJump => Time.unscaledTime <= jumpUntil;
         public Camera AimCamera => followCamera;
         internal float AimPresentation => weaponCameraBlend;
         internal AarisNearbyColliders CombatCover => nearbyColliders;
@@ -641,15 +642,22 @@ namespace Aaris.MapReview
         }
         // EventSystem runs before this motor. If a separate look thumb is
         // resting, use the fire drag after reconciling this frame's touches.
-        public void ForwardLookDelta(Vector2 pixels)
+        public void ForwardLookDelta(Vector2 pixels) => ForwardLookDelta(pixels, int.MinValue);
+        internal void ForwardLookDelta(Vector2 pixels, int pointerId)
         {
             if (!isActiveAndEnabled || pixels.sqrMagnitude < 0.0001f ||
                 AarisTacticalAwareness.BlocksPlayerInput(transform)) return;
-            if (fireDragFrame == Time.frameCount) return;
-            fireDragFrame = Time.frameCount;
-            pendingFireDrag = lookFinger >= 0 ? pixels : Vector2.zero;
-            if (lookFinger >= 0) return;
-            Look(pixels);
+            if (fireDragFrame != Time.frameCount)
+            {
+                fireDragFrame = Time.frameCount;
+                fireDragPointer = pointerId;
+                pendingFireDrag = Vector2.zero;
+            }
+            // The same finger can deliver drag and release travel in one
+            // EventSystem tick. Only reject a competing finger, not its tail.
+            if (fireDragPointer != pointerId) return;
+            if (lookFinger >= 0) pendingFireDrag += pixels;
+            else Look(pixels);
         }
         private void ReadInput()
         {

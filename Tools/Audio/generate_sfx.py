@@ -25,8 +25,8 @@ SOUNDS = {
     "shell_drop": .17, "bullet_impact": .21,
     "punch_hit": .18, "grenade_pin": .17,
     "grenade_throw": .28, "grenade_bounce": .20,
-    "grenade_boom": 1.05, "car_start": .85,
-    "car_engine_loop": 1.6, "tire_skid": .70,
+    "grenade_boom": 1.05, "grenade_tick": .11, "car_start": .85,
+    "car_engine_loop": 1.6, "lobby_ambience_loop": 12.0, "tire_skid": .70,
     "car_crash": .73, "gloo_deploy": .42,
 }
 
@@ -58,7 +58,38 @@ def generated(name: str, duration: float) -> bytes:
             prop = sin(126)*.14 + sin(210)*.09 + low*.17 + high*.025
             v = motor * (.88 + .09*sin(3.1)) + prop * (.79 + .16*sin(5.7))
         elif name == "car_engine_loop":
-            v = (sin(48)*.38 + sin(96)*.24 + sin(144)*.10 + low*.10) * (.9+.08*sin(5))
+            # Layers of combustion pulses, chassis resonance and mechanical
+            # texture. Midrange harmonics remain audible on phone speakers.
+            pulse = .78 + .15 * sin(48) + .07 * sin(96)
+            motor = .27*sin(48) + .29*sin(96) + .18*sin(192) + .12*sin(288)
+            motor += .085*sin(384) + .055*sin(576) + .035*sin(768)
+            v = motor * pulse * (.94 + .044*sin(5)) + low*.16 + high*.025
+        elif name == "grenade_tick":
+            attack = min(1, t * 650)
+            v = attack * (sin(1840)*.34 + sin(2960)*.23 + high*.26) * math.exp(-t*55)
+        elif name == "lobby_ambience_loop":
+            # Original cinematic minor-key electronic score. A restrained
+            # sub pulse, wide harmonic bed and mallet motif; no sampled music.
+            beat = .5
+            chord_duration = 3.0
+            chords = ((55.0, 65.406, 82.407, 110.0),
+                      (43.654, 55.0, 65.406, 87.307),
+                      (48.999, 61.735, 73.416, 97.999),
+                      (41.203, 51.913, 61.735, 82.407))
+            chord_i = int(t / chord_duration) % len(chords)
+            chord_t = t % chord_duration
+            fade_in = min(1., chord_t / .22)
+            fade_out = min(1., (chord_duration-chord_t) / .22)
+            bed = sum(.065*sin(f) + .023*sin(f*2) + .010*sin(f*3)
+                      for f in chords[chord_i]) * fade_in * fade_out
+            bass_t = t % beat
+            bass = (.16*sin(chords[chord_i][0]) + .07*sin(chords[chord_i][0]*2))
+            bass *= min(1., bass_t*55) * math.exp(-bass_t*6)
+            motif_freq = chords[chord_i][(int(t/beat)+chord_i)%4] * 4
+            pluck = (.09*sin(motif_freq) + .025*sin(motif_freq*2)) * min(1., bass_t*85)*math.exp(-bass_t*10)
+            kick = math.sin(2*math.pi*(56*bass_t + 25*(1-math.exp(-bass_t*24))/24))
+            kick *= .12*min(1.,bass_t*190)*math.exp(-bass_t*24)
+            v = bed + bass + pluck + kick + high*.018*math.exp(-bass_t*46)
         elif name == "wind_rush_loop":
             v = (low*.55 + slow*.32 + high*.065) * (.78+.14*sin(1.3)+.045*sin(4.4))
         elif name == "canopy_glide_loop":

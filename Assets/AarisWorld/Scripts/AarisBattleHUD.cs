@@ -240,7 +240,7 @@ namespace Aaris.MapReview
                         wall.ReleaseFromTouch();
                         break;
                     }
-                    actions.SetFireHeld(true);
+                    actions.SetTouchFireHeld(true);
                     break;
                 case Action.Jump: player.SetJumpHeld(true); break;
                 // Stance authority cancels auto-run only on an accepted low pose.
@@ -250,9 +250,9 @@ namespace Aaris.MapReview
             }
         }
 
-        internal void ForwardLookDelta(Vector2 pixels)
+        internal void ForwardLookDelta(Vector2 pixels, int pointerId)
         {
-            if (IsVisible && player != null) player.ForwardLookDelta(pixels);
+            if (IsVisible && player != null) player.ForwardLookDelta(pixels, pointerId);
         }
 
         internal void Up(Action action)
@@ -261,9 +261,18 @@ namespace Aaris.MapReview
             {
                 foreach (var button in buttons)
                     if (button.Kind == Action.Fire && button.HasPointers) return;
-                actions.SetFireHeld(false);
+                actions.SetTouchFireHeld(false);
             }
             if (action == Action.Jump && player != null) player.SetJumpHeld(false);
+        }
+
+        internal void Cancel(Action action)
+        {
+            if (action != Action.Fire) { Up(action); return; }
+            if (actions == null) return;
+            foreach (var button in buttons)
+                if (button.Kind == Action.Fire && button.HasPointers) return;
+            actions.InterruptForTacticalAction();
         }
 
         public static bool CapturesScreenPosition(Vector2 screenPosition) =>
@@ -289,6 +298,13 @@ namespace Aaris.MapReview
         /// <summary>Clear held Fire/Jump before switching control modes.</summary>
         public void CancelVehicleInputs() => ReleaseAllPointers();
 
+        internal static void ReleaseFirePointers()
+        {
+            if (instance == null) return;
+            foreach (var button in instance.buttons)
+                if (button.Kind == Action.Fire) button.CancelHold();
+        }
+
         internal static void ReleasePlayerPointers()
         {
             if (instance != null) instance.ReleaseAllPointers();
@@ -301,7 +317,7 @@ namespace Aaris.MapReview
             // Otherwise the next touch cannot press these buttons again.
             foreach (var button in buttons)
                 if (button != null) button.CancelHold();
-            if (actions != null) actions.SetFireHeld(false);
+            if (actions != null) actions.InterruptForTacticalAction();
             if (player != null) player.SetJumpHeld(false);
         }
 
