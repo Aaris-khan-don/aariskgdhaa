@@ -805,6 +805,32 @@ namespace Aaris.MapReview.Editor
             left.OnCancel(trigger);
             Check(!actions.FireHeld, "A canceled Fire touch cannot leave a stuck trigger");
 
+            // Advance shot deadlines and the frame budget without moving Unity's clock.
+            void LateFrame()
+            {
+                Set(actions, "automaticShotFrame", -1);
+                Set(actions, "nextAttack", Time.time - 1f);
+                Set(gun, "nextFire", Time.time - 1f);
+            }
+            int rounds = gun.Magazine;
+            LateFrame();
+            fire.OnPointerDown(trigger);
+            fire.OnPointerUp(trigger);
+            Call(actions, "FireAfterCamera");
+            Check(!actions.FireHeld && gun.Magazine == rounds - 1 &&
+                (float)Read(gun, "nextFire") > Time.time,
+                "A released touch fires once after camera placement and keeps its cooldown");
+            LateFrame();
+            left.OnPointerDown(trigger);
+            Call(actions, "FireAfterCamera");
+            Check(actions.FireHeld && gun.Magazine == rounds - 2 &&
+                (float)Read(gun, "nextFire") > Time.time,
+                "A new trigger press cannot spend idle time after a released tap");
+            LateFrame();
+            Call(actions, "FireAfterCamera");
+            Check(gun.Magazine == rounds - 4, "A held burst still catches up by at most two rounds");
+            left.OnPointerUp(trigger);
+
             fire.OnPointerDown(trigger);
             wallButton.OnPointerDown(cover);
             wallButton.OnPointerUp(cover);

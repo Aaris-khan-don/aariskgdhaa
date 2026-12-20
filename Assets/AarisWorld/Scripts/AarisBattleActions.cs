@@ -716,7 +716,13 @@ namespace Aaris.MapReview
             // animation sequencing cannot drift apart.
             if (equippedGun.TryFire(motor.AimCamera, gameObject))
             {
-                if (equippedGun.Automatic) automaticShotsThisFrame++;
+                if (equippedGun.Automatic)
+                {
+                    automaticShotsThisFrame++;
+                    // A buffered tap can fire after PointerUp already ended the burst.
+                    // Keep the shot's cooldown without carrying cadence across idle time.
+                    if (!fireHeld) equippedGun.BreakAutomaticCadence();
+                }
                 semiShotQueued = touchShotQueued = false;
                 fireBufferUntil = 0f;
                 attackSequence++;
