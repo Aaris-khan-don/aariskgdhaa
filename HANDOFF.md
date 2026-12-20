@@ -1,3 +1,13 @@
+## 2026-12-20 — Mobile frame pacing, streaming and gameplay stability
+
+[PR #399](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/399) merged as ec556a58310c39f72261784f82bbc1ad5c0c0d03 from 056b9085095e06569f51bdf46304b137c049a36e on 60ac316f75767858929fbbbf2045642c3a7a76ec. The selected checkout fast-forwarded cleanly. All 30 changed files matched the merged revision byte for byte. HEAD, origin/main and canonical main matched the tested tree 2c511eb45f3f441a04781a12b39048d3e217add7. Seven PR workflows and eleven main workflows passed.
+
+District retirement now tolerates short camera samples, tracks scene ownership and bounds retries. Frame pacing recognizes a repeated fast-slow-slow rhythm without penalizing a steady lower divisor. Android service requests own their JNI references and discard stale results. Other fixes cover crouch blending, prone movement, punch reach and obstruction, touch interruption, covered loot footprints, stairs, window reservations, shadow restoration and DSP clock changes.
+
+Ninety-nine validation programs passed across source and hydrated asset fixtures. Unity 6000.3.26f1 compiled 19 Android player script assemblies in a temporary compiler installation. The stance, punch, combat feel, audio, movement, vault, hitch capture and mobile diagnostics fixtures passed. The final headless compact-HUD encounter spawned 100 rivals, received 29 live damage events and recorded 10,800 loaded intervals in 180 seconds. Frame interval p99 was 16.765 ms, maximum 21.073 ms, one interval above 20 ms. The Editor logged two QuickSearch indexing exceptions outside the runtime test.
+
+Pending handset work includes frame pacing, CPU and GPU timings, draw calls, GC and thermal behavior during descent, forest camera turns, district travel and combat. Editor timing does not establish Android performance. No APK or release was requested or produced.
+
 ## 2026-12-20 — Automatic Fire after a released tap
 
 [PR #398](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/398) merged as 60ac316f75767858929fbbbf2045642c3a7a76ec from f55aca46b9647096b2409fd2d93e99fd391b7064 on 09f9858337dea60b016cc00dc6d954acbfb30c06. The selected checkout fast-forwarded cleanly. Both tested files matched byte for byte. HEAD, origin/main and canonical main matched the tested tree ebef328e24773927041c7b3328dd8d526656c290. The branch workflow, three PR workflows and seven main workflows passed.
