@@ -260,7 +260,7 @@ namespace Aaris.MapReview
         private bool adreno610Terrain;
         private const float LandingRenderGraceSeconds = 1.5f;
         private AarisMobileWorldBudget worldBudget, temporaryWorldBudget;
-        private bool highView, appliedHighView, appliedBusyView, appliedCriticalView;
+        private bool highView, appliedHighView, appliedBusyView, appliedCriticalView, appliedCompactGrass;
         private float criticalScale;
         private bool vegetationRecoveryPending;
         // World settings and the following vegetation LateUpdate are one
@@ -836,10 +836,12 @@ namespace Aaris.MapReview
             if (androidPipeline == null) return;
             if (Time.timeScale <= 0f) { worldPressure.ResetWindow(); return; }
             bool airborne = startupDrop != null && startupDrop.isActiveAndEnabled && !startupDrop.HasLanded;
+            bool landed = startupDrop != null && startupDrop.HasLanded && Time.unscaledTime >= flightResolutionUntil;
             worldPressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
                 AarisAndroidThermalGovernor.ModerateThermalPressure ||
                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch,
-                AarisMobileStreamingFrameGate.RefreshSeconds);
+                AarisMobileStreamingFrameGate.RefreshSeconds,
+                landed && (worldBudget != null || temporaryWorldBudget != null));
             // A ground-only phone can miss one refresh every few seconds
             // without ever qualifying for lower quality. Request the shared
             // slot for the next EarlyUpdate too, otherwise MarkPeriodicStalls
@@ -922,27 +924,37 @@ namespace Aaris.MapReview
             // Don't resize a CPU-limited ground view. When the driver has
             // no GPU timer, the CPU-only recorder can still veto a resize.
             bool limitedView = flightResolution;
-            if (!limitedView && budget.HasThermalTarget)
+            bool temporaryGround = landed && temporaryWorldBudget != null && worldPressure.LimitDistantWork;
+            if (!limitedView && (budget.HasThermalTarget || temporaryGround))
             {
                 bool cpuBusy = timingSamples >= 4 && cpuLimitedSamples >= 3 &&
                     cpuLimitedSamples >= gpuLimitedSamples * 2;
-                if (cpuOnlyTiming && latestCpuOnlyFrameMs > 0f)
+                bool cpuSample = cpuOnlyTiming && latestCpuOnlyFrameMs > 0f;
+                if (cpuSample)
                     cpuBusy = latestCpuOnlyFrameMs >=
                         .90f * 1000f * AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
                 bool gpuBusy = !cpuOnlyTiming && timingSamples >= 4 && gpuLimitedSamples >= 3 &&
                     gpuLimitedSamples >= cpuLimitedSamples * 2 &&
                     gpuFrameTimeTotalMs >= timingSamples * (1000d / 30d);
-                limitedView = worldPressure.LimitGroundTarget(cpuBusy, gpuBusy, cpuOnlyTiming);
+                limitedView = worldPressure.LimitGroundTarget(cpuBusy, gpuBusy, cpuOnlyTiming, cpuSample);
             }
+            // Temporary profiles can still be drawing the full-size world at
+            // 4x MSAA. Reuse the flight scale with one sample first. The
+            // permanent profile already runs single-sampled. Only spend its
+            // next resolution step when the first one failed to keep up.
+            bool compactTerrain = worldPressure.Critical || (landed && worldPressure.CompactGround);
+            bool compactTarget = landed && limitedView && worldPressure.CompactTarget;
+            bool singleSample = worldPressure.Severe || compactTarget || (temporaryGround && limitedView);
+            if (!worldPressure.Severe && !compactTarget) severeScale = .80f;
             bool settling = budget.SettlingTarget(dt, holdGrowth);
-            bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, limitedView,
-                severeScale, worldPressure.Critical) ||
+            bool allowRecovery = !budget.NeedsRecovery(pressure, singleSample, limitedView,
+                severeScale, compactTerrain) ||
                 (!settling && !holdGrowth && TryClaimWorldBudgetWork(true));
             if (!allowRecovery) worldPressure.DeferRecovery();
             // Relief and the active flight cap remain immediate even while
             // recovery of a different property is waiting for its frame.
-            budget.SetPressureWithRecovery(pressure, allowRecovery, worldPressure.Critical);
-            budget.SetResolutionPressureWithRecovery(worldPressure.Severe, limitedView,
+            budget.SetPressureWithRecovery(pressure, allowRecovery, compactTerrain);
+            budget.SetResolutionPressureWithRecovery(singleSample, limitedView,
                 allowRecovery && !budget.TerrainRecoveryPending && !budget.ExpandedThisFrame, severeScale);
         }
 
@@ -1237,7 +1249,7 @@ namespace Aaris.MapReview
             if (pastGrace && worldPressure.Heavy && Time.timeScale > 0f &&
                 startupDrop != null && startupDrop.HasLanded)
                 temporary.EndFlightPreview();
-            bool manageRange = pastGrace && (worldPressure.Severe || temporary.GroundRangeTier > 0);
+            bool manageRange = pastGrace && (worldPressure.LimitDistantWork || temporary.GroundRangeTier > 0);
             bool ground = (worldPressure.LimitDistantWork || AarisChunkHlodGroup.Limited || manageRange) &&
                 Time.timeScale > 0f &&
                 startupDrop != null && startupDrop.HasLanded && scopedViewPlayer != null;
@@ -1260,7 +1272,7 @@ namespace Aaris.MapReview
             }
             AarisChunkHlodGroup.LimitDistantProxies(hideDistant, hideDistant ? camera.transform.position : default);
             if (!manageRange || Time.timeScale <= 0f) return;
-            int tier = wide ? (worldPressure.Critical ? 2 : worldPressure.Severe ? 1 : 0) : 0;
+            int tier = wide ? (worldPressure.Critical ? 2 : worldPressure.LimitDistantWork ? 1 : 0) : 0;
             // A lens change must preserve visibility immediately. Ordinary
             // recovery waits for a separate frame from terrain or target growth.
             if (wide && tier < temporary.GroundRangeTier)
@@ -1288,7 +1300,11 @@ namespace Aaris.MapReview
             if (worldBudget == null || Time.timeScale <= 0f) return;
             bool busy = worldPressure.Heavy;
             bool critical = worldPressure.Critical;
-            bool changed = vegetationRecoveryPending || busy != appliedBusyView ||
+            bool compactGrass = worldPressure.CompactGround && !highView && AarisDistantGrass.Available;
+            if (scopedVegetationTier == 0)
+                worldBudget.BlendWideGrass(compactGrass, appliedCompactGrass || vegetationRecoveryPending);
+            compactGrass &= worldBudget.CompactGrassReady;
+            bool changed = vegetationRecoveryPending || busy != appliedBusyView || compactGrass != appliedCompactGrass ||
                 highView != appliedHighView || critical != appliedCriticalView;
             float now = Time.unscaledTime;
             // Poll cheaply in normal view. During zoom, contract the range
@@ -1315,9 +1331,14 @@ namespace Aaris.MapReview
             if (desired > scopedVegetationTier &&
                 !TryClaimWorldBudgetWork(false)) return;
             bool recovering = vegetationRecoveryPending || (appliedBusyView && !busy) ||
-                (appliedHighView && !highView) || (appliedCriticalView && !critical);
+                (appliedHighView && !highView) || (appliedCriticalView && !critical) ||
+                (appliedCompactGrass && !compactGrass);
+            // A narrow lens can request its first tile on a slow frame. Give
+            // the remaining tiles the same chance or the first stays alone
+            // forever at 15-20 FPS and the shared fade never reaches the scope.
             bool allowRecovery = !recovering ||
-                (!worldBudget.TerrainRecoveryPending && !worldBudget.ExpandedThisFrame && !worldPressure.RecoveryBlocked &&
+                (!worldBudget.TerrainRecoveryPending && !worldBudget.ExpandedThisFrame &&
+                    (desired != 0 || !worldPressure.RecoveryBlocked) &&
                     !AarisMobileStreamingFrameGate.CameraTurning && TryClaimWorldBudgetWork(true));
             if (!allowRecovery) worldPressure.DeferRecovery();
             scopedVegetationTier = desired;
@@ -1329,6 +1350,7 @@ namespace Aaris.MapReview
             appliedHighView = highView;
             appliedBusyView = busy;
             appliedCriticalView = critical;
+            appliedCompactGrass = compactGrass;
             // A single recovery used to expand all four terrain tiles at
             // once on descent and after pressure cleared in a dense forest.
             // Give one tile the growth slot. Shrinks still apply to every tile,
@@ -1374,7 +1396,8 @@ namespace Aaris.MapReview
                 }
                 float details = ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired);
                 if (desired == 0 && (busy || highView))
-                    details = Mathf.Min(details, AarisMobileWorldBudget.PressureDetails);
+                    details = Mathf.Min(details, compactGrass ? AarisMobileWorldBudget.CompactDetails :
+                        AarisMobileWorldBudget.PressureDetails);
                 if (!allowGrowth)
                 {
                     vegetationRecoveryPending |= details > appliedDetailDistances[i];
@@ -2095,6 +2118,7 @@ namespace Aaris.MapReview
             public int lowMemoryWindZonesDisabled, lowMemoryGrassTilesDisabled;
             public float lowMemoryShadowDistance;
             public bool highAltitudeView, worldHeavy, worldSevere, worldCritical, distantWorkLimited;
+            public bool compactGround, compactTarget;
             public float treeDrawMetres, detailDrawMetres;
             public float treeBillboardMetres, treeLodMultiplier, terrainBasemapMetres, terrainPixelError;
             // Read-only URP snapshot: distinguish real GPU state on the phone
@@ -2219,6 +2243,8 @@ namespace Aaris.MapReview
             s.worldSevere = worldPressure.Severe;
             s.worldCritical = worldPressure.Critical;
             s.distantWorkLimited = worldPressure.LimitDistantWork;
+            s.compactGround = worldPressure.CompactGround;
+            s.compactTarget = worldPressure.CompactTarget;
             if (terrains != null && terrains.Length > 0 && terrains[0] != null)
             {
                 s.treeDrawMetres = terrains[0].treeDistance;

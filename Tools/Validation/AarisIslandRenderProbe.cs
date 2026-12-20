@@ -27,6 +27,9 @@ public static class AarisIslandRenderProbe
     private static string[] cases = { "critical", "limited" };
     private static bool forest, severe, compareSingles, singlesActive, compareTreeLod;
     private static bool isolateFoliage, compareGrass, mobileDetails, compareCadence;
+    private static bool compareGround, previousAsync;
+    private static AarisDistantGrass meadow;
+    private static float previousFade;
     private static AarisChunkFallbackVisibility[] singles;
     private static MethodInfo enableSingle, disableSingle;
     private static int warmedView = -1;
@@ -98,7 +101,14 @@ public static class AarisIslandRenderProbe
         severe = compareTreeLod || compareSingles || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SEVERE") == "1";
         forest = severe || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOREST") == "1";
         compareCadence = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_CADENCE") == "1";
-        if (compareCadence)
+        compareGround = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_GROUND") == "1";
+        if (compareGround)
+        {
+            if (forest || compareCadence) throw new InvalidOperationException("Run the ground comparison on its own");
+            forest = true;
+            cases = new[] { "unlisted", "limited", "regular", "compact", "scaled", "repeat" };
+        }
+        else if (compareCadence)
         {
             if (severe) throw new InvalidOperationException("Run the cadence comparison on its own");
             forest = true;
@@ -126,6 +136,15 @@ public static class AarisIslandRenderProbe
             RenderTextureReadWrite.sRGB, 1);
         tiles = Terrain.activeTerrains;
         if (tiles.Length != 4) throw new InvalidOperationException("Expected four terrains");
+        if (compareGround)
+        {
+            previousAsync = ShaderUtil.allowAsyncCompilation;
+            ShaderUtil.allowAsyncCompilation = false;
+            previousFade = Shader.GetGlobalFloat("_AarisGrassInvRangeSq");
+            meadow = Aaris.MapReview.Editor.AarisDistantGrassBake.Prepare(EditorSceneManager.GetActiveScene());
+            if (!meadow || !SystemInfo.supportsInstancing) throw new InvalidOperationException("Grass layer unavailable");
+            typeof(AarisDistantGrass).GetMethod("OnEnable", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(meadow, null);
+        }
         pipeline = (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
         previousShadowDistance = pipeline.shadowDistance;
         previousLodBias = QualitySettings.lodBias;
@@ -173,7 +192,7 @@ public static class AarisIslandRenderProbe
         try
         {
             int pose = sample / cases.Length + (compareGrass ? 3 : mobileDetails ? 1 : 0);
-            if (pose == (compareGrass || mobileDetails || compareCadence ? 5 : compareTreeLod ? 7 : 3)) { Finish(0); return; }
+            if (pose == (compareGrass || mobileDetails || compareCadence || compareGround ? 5 : compareTreeLod ? 7 : 3)) { Finish(0); return; }
             string mode = cases[sample % cases.Length];
             if (pose == 0) view.transform.SetPositionAndRotation(start, rotation);
             else if (pose >= 3)
@@ -198,10 +217,38 @@ public static class AarisIslandRenderProbe
             view.farClipPlane = 3500f;
             bool original = mode == "temporary" || mode == "repeat";
             bool busy = mode == "busy";
+            bool compact = mode == "compact" || mode == "scaled";
+            if (compareGround)
+            {
+                // Match the ratio of the two 720p world targets. The camera
+                // draws to a texture, so vary that texture, not URP renderScale.
+                int height = mode == "scaled" ? 312 : 360;
+                if (view.targetTexture.height != height)
+                {
+                    var old = view.targetTexture;
+                    view.targetTexture = RenderTexture.GetTemporary(Mathf.RoundToInt(height * 16f / 9f),
+                        height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB, 1);
+                    RenderTexture.ReleaseTemporary(old);
+                }
+                float fade = compact ? 32f : 40f;
+                Shader.SetGlobalFloat("_AarisGrassInvRangeSq", mode == "unlisted" ? 0f : 1f / (fade * fade));
+            }
             if (compareCadence) QualitySettings.lodBias = Mathf.Min(previousLodBias, busy ? .50f : .68f);
             foreach (var tile in tiles)
             {
                 tile.drawTreesAndFoliage = true;
+                if (compareGround)
+                {
+                    bool large = mode == "unlisted" || mode == "limited";
+                    tile.treeLODBiasMultiplier = .68f / .50f;
+                    tile.treeDistance = large ? (mode == "unlisted" ? 850f : 360f) : 240f;
+                    tile.treeBillboardDistance = mode == "unlisted" ? 175f : 55f;
+                    tile.treeMaximumFullLODCount = large ? 150 : 50;
+                    tile.detailObjectDistance = mode == "unlisted" ? 145f : compact ? 32f : 40f;
+                    tile.heightmapPixelError = compact ? 16f : 12f;
+                    tile.basemapDistance = compact ? 48f : 72f;
+                    continue;
+                }
                 if (compareCadence)
                 {
                     // Constrained wide ground camera before, during and after
@@ -269,7 +316,7 @@ public static class AarisIslandRenderProbe
             limit(!compareCadence && (compareSingles || limited), view.transform.position);
             // Warm every visibility transition before comparing submissions.
             // The original forest sweep still warms once per camera pose.
-            int viewKey = severe || compareCadence ? sample : pose;
+            int viewKey = severe || compareCadence || compareGround ? sample : pose;
             if (forest && warmedView != viewKey)
             {
                 view.Render();
@@ -282,13 +329,15 @@ public static class AarisIslandRenderProbe
 #else
             else throw new PlatformNotSupportedException("Forest counters require Linux GLCore");
 #endif
+            if (compareGround)
+                Debug.Log($"ISLAND_MEADOW pose={pose} mode={mode} tufts={meadow.SubmittedTufts} batches={meadow.SubmittedBatches}");
             sample++;
             var previous = RenderTexture.active;
-            var image = new Texture2D(640, 360, TextureFormat.RGB24, false);
+            var image = new Texture2D(view.targetTexture.width, view.targetTexture.height, TextureFormat.RGB24, false);
             try
             {
                 RenderTexture.active = view.targetTexture;
-                image.ReadPixels(new Rect(0, 0, 640, 360), 0, 0, false);
+                image.ReadPixels(new Rect(0, 0, image.width, image.height), 0, 0, false);
                 image.Apply(false, false);
                 var pixels = image.GetPixels32();
                 int different = 0;
@@ -328,6 +377,13 @@ public static class AarisIslandRenderProbe
     private static void Finish(int code)
     {
         EditorApplication.update -= Step;
+        if (meadow)
+        {
+            typeof(AarisDistantGrass).GetMethod("OnDisable", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(meadow, null);
+            typeof(AarisDistantGrass).GetMethod("OnDestroy", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(meadow, null);
+            Shader.SetGlobalFloat("_AarisGrassInvRangeSq", previousFade);
+            ShaderUtil.allowAsyncCompilation = previousAsync;
+        }
         limit(false, default);
         BindSingles(false);
         QualitySettings.lodBias = previousLodBias;

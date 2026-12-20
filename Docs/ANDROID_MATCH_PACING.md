@@ -138,7 +138,7 @@ For a device comparison, open the performance overlay in the plane, select **60s
 
 ### Grass and tree visibility during a turn
 
-The four island tiles each divide 1,000 m into 512 detail cells with eight cells per patch. The resulting 15.625 m patch is larger than the previous 12 m critical draw radius. The regular mobile radius is 48 m. Flight and repeated or critical misses now retain 40 m around the camera, including across a turn. Turning leaves the painted density and native detail layers unchanged. Authored shorter limits still win.
+The four island tiles each divide 1,000 m into 512 detail cells with eight cells per patch. The resulting 15.625 m patch is larger than the previous 12 m critical draw radius. The regular mobile radius is 48 m. Flight and the first stage of ground pressure retain 40 m around the camera, including across a turn. Turning leaves the painted density and native detail layers unchanged. Authored shorter limits still win.
 
 For ordinary instanced grass the vertex shader uses squared distance from the camera to the root. A clump keeps its size through 20 m and shrinks smoothly to zero by 40 m. The same fade on both wide budgets hides the outer 8 m of native meadow meshes before the budget contracts. A scope can move the cap out to 68 m, with the fade ending at 64 m. The shader waits for all tiles before widening the fade. Shrub profiles, the 600 m tactical cover pass, native trees, colliders and combat queries retain their own rules.
 
@@ -191,6 +191,36 @@ The clearest repeatable reduction was in the busy tier at the two tree headings.
 A phone outside the startup profile previously skipped timing observations in flight. It now observes intervals from the plane while retaining normal quality through isolated stalls. Sustained slow windows or severe pressure can admit a temporary flight profile through the shared streaming gate. This path keeps the previous frame target. After landing grace the ground lens can take over the original distance snapshots even if pressure continues. Turning a scope on and off therefore cannot strand that camera at the aerial range.
 
 On this four-tile island the temporary profile releases tile changes first. Restoring render scale, re-enabling multisampling and restoring the global shadow and LOD settings have separate opportunities. Multisampling waits for the larger target to settle. A camera turn or a competing work reservation can defer recovery. The C# replay in `Tools/Validation/run_mobile_diagnostics_csharp.py` covers an isolated stall, sustained descent misses, changing lenses after touchdown and an interrupted return to full quality.
+
+### Prolonged ground pressure and screen recording
+
+A phone presenting a frame every 50 ms can stay at 20 FPS without reaching the 16 FPS emergency tier. Before this change the permanent profile stopped at its first resolution reduction. A phone outside the startup profiles could still draw the full 850 m tree radius, 145 m of terrain details and a multisampled target.
+
+- Four consecutive slow windows require misses on at least half the frames and a capped mean of at least 48 ms or 1.2 times the frame budget, whichever is longer. During ordinary ground play this also brings the temporary wide view to 360 m of trees, 55 m to billboards and 40 m of terrain details. An eligible temporary target moves to at most 0.80 with one sample.
+- Four more slow windows after landing grace and profile admission select the 48 m terrain basemap distance and 16 pixel error threshold. With an active baked grass layer the permanent profile crossfades the dense grass limit from 40 m to 32 m in about half a second. The sparse outer fade still ends at 72 m. Recovery extends one native tile per admitted frame before widening the shared fade. A scoped camera can complete its own tile requests during sustained misses.
+- The second target reduction to at most 0.65 requires time at the first target and either GPU evidence or a valid CPU-only sample below the busy threshold. A missing CPU counter alone cannot request this reduction. The existing severe and critical paths remain independent. On a 720-pixel short edge the change from 0.75 to 0.65 uses about 25% fewer world target pixels. UI resolution stays fixed. Handset frame time also depends on CPU work, memory traffic and other GPU passes.
+
+Run `python3 Tools/Validation/run_mobile_diagnostics_csharp.py` for the controlled replays. The diagnostic fields `compactGround` and `compactTarget` record policy decisions. Compare them with the actual `renderScale`, CPU samples and frame intervals.
+
+For a handset comparison, use the same phone, refresh rate, quality settings and starting temperature. Hold three idle fingers for 1.2 seconds to open the overlay and select **60s now**. Walk the same forest route, turn both ways beside the same tree, scope in and out, then fire. Repeat with the system recorder on at fixed resolution and frame rate. Alternate the order after cooling. Check that each recording plays back and compare the sustained FPS, p95 frame interval, intervals at least 50 ms, CPU time, draw submissions and thermal status. Keep cold-start loading separate. The game responds to measured pressure and does not detect or control the system recorder.
+
+#### Five camera views under sustained pressure
+
+Copy `Tools/Validation/AarisIslandRenderProbe.cs` into the Editor folder of a disposable hydrated project. Use a fresh `AARIS_RENDER_PROBE_OUT` directory, `AARIS_RENDER_PROBE_GROUND=1`, and `-batchmode -force-glcore -force-gfx-direct -executeMethod AarisIslandRenderProbe.Run`. Let the probe exit after 30 images. Each setting gets a warm-up draw. Check `ISLAND_FOREST` for the GPU pipeline queries and `ISLAND_MEADOW` for the instanced grass counts.
+
+The table gives millions of fragment shader invocations per view from Unity 6000.3.26f1 on Linux software GLCore. The unlisted and limited columns compare the original 850 m trees and 145 m terrain details with the temporary 360 m and 40 m limits. For the permanent profile, regular uses 40 m of dense grass, compact uses 32 m plus the terrain changes, and scaled also reduces the target from 640 × 360 to 555 × 312 to approximate the 0.75 to 0.65 ratio. The last column repeats regular as a control. All columns use the same single-sampled output, shadow distance of zero, tree LOD compensation and distant building limit. The Editor retains its reference HDR intermediate. The comparison excludes any benefit from reducing multisampling.
+
+| Camera | Unlisted | Limited | Regular | Compact | Scaled | Regular repeat |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Start | 18.81 | 10.74 | 10.74 | 10.64 | 8.69 | 10.74 |
+| Forest slope | 29.90 | 19.13 | 19.13 | 18.97 | 15.48 | 19.13 |
+| Elevated view | 75.73 | 7.99 | 7.99 | 7.83 | 6.36 | 7.99 |
+| Tree at −60° | 57.86 | 21.34 | 21.34 | 19.78 | 16.32 | 21.34 |
+| Tree at +60° | 48.05 | 11.04 | 11.04 | 10.72 | 8.77 | 11.04 |
+
+In the two tree views, the compact settings alone reduced submitted primitives by 26.8% and 13.2%. Across all five views the scaled target with compact settings reduced fragment invocations by 19.1–23.5% compared with regular. The change depends on camera position and heading. The elevated view looks across numerous patches from 28 m above the ground. It exaggerates the savings relative to many ground-level views. The final heading was measured in a separate Editor run after the first batch timed out. These counters measure submitted graphics work in a saved scene. They cannot predict recording stability, heat, frame time or FPS on Android.
+
+The separate `AarisDistantGrassQA` run checked the 32 m transition on one painted patch. In its magnified sweep the compact and native reference views both covered 7,871 pixels at 10 m. Compact coverage stayed positive at each 5 m stop through 70 m and reached zero at 75 and 80 m. A wide view still showed the patch at 50 m. The warmed grass submission callback allocated zero managed bytes over 256 travel samples. These are patch and callback measurements only.
 
 ## Recovery within a match
 
