@@ -105,6 +105,52 @@ def check_graph():
     assert exponent_slots[2]["m_Value"]["x"] == 16.0
 
 
+def check_distant_grass():
+    world = ROOT / "Assets/AarisWorld"
+    source = (world / "Scripts/AarisDistantGrass.cs").read_text()
+    bake = (world / "Editor/AarisDistantGrassBake.cs").read_text()
+    shader = (FOLIAGE / "AarisDistantGrass.shader").read_text()
+    material = (world / "Generated/DistantGrass.mat").read_text()
+    guid, = re.findall(r"^guid: (\w+)$", (FOLIAGE / "AarisDistantGrass.shader.meta").read_text(), re.M)
+    assert guid in material and "m_EnableInstancingVariants: 1" in material
+    assert shader.count("BladePosition(input, root)") == 2
+    assert '"LightMode"="DepthOnly"' in shader and '"ShadowCaster"' not in shader
+    assert "ComputeDetailInstanceTransforms" in bake and "ComputeDetailInstanceTransforms" not in source
+    assert "BuildTarget.Android" in bake and "scene.path != AarisMatchLoading.WorldScenePath" in bake
+    assert source.index("Fill(ref cell") < source.index("GeometryUtility.TestPlanesAABB")
+    # Each axis wraps independently. No two patches in the live window can
+    # occupy the same slot, also when crossing zero on either island seam.
+    side = int(re.search(r"const int Side = (\d+)", source)[1])
+    outer = int(re.search(r"const float Outer = (\d+)f", source)[1])
+    assert f"smoothstep(50.0 * 50.0, {outer}.0 * {outer}.0" in shader
+    for step in (12, 1000 / 64):
+        radius = math.ceil(outer / step) + 1
+        for centre in (-64, -1, 0, 1, 63, 64):
+            indices = range(centre - radius, centre + radius + 1)
+            assert len({i % side for i in indices}) == len(indices)
+            assert radius * step >= outer + step
+
+    def ramp(value):
+        t = min(1, max(0, value))
+        return t * t * (3 - 2 * t)
+
+    for end in (40, 48 * 1.2 - 4, 64):
+        last = 0
+        for tenth in range(801):
+            d = tenth / 10
+            near = ramp((d*d/(end*end) - .25) / .75)
+            far = 1 - ramp((d*d - 50**2) / (outer**2 - 50**2))
+            weight = near * (2 - near) * far
+            assert 0 <= weight <= 1 and abs(last - weight) < .02
+            if d <= end * .5 or d >= outer:
+                assert weight == 0
+            if d <= 50:
+                assert (1 - near) + weight >= 1 - 1e-6
+            if 20 <= d <= 60:
+                assert (1 - near) + weight > .5
+            last = weight
+
+
 def check_interaction():
     shader = (FOLIAGE / "CustomFunctions/AarisGrassInteraction.hlsl").read_text()
     motor = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleSession.cs").read_text()
@@ -1460,6 +1506,7 @@ def check_tactical_bush_scatter():
 if __name__ == "__main__":
     check_graph()
     check_interaction()
+    check_distant_grass()
     check_red_bush_broadphase()
     check_mobile_transmission()
     check_ground_transmission_edge_gate_math()
@@ -1485,4 +1532,4 @@ if __name__ == "__main__":
     check_vertical_canopy_exposure_math()
     check_tactical_bush_scatter()
     print("AARIS_MOBILE_FOLIAGE_CONTRACT_PASS")
-    print("26 foliage source/math groups checked")
+    print("27 foliage source/math groups checked")

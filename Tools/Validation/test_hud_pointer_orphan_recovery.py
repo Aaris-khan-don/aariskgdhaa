@@ -8,6 +8,8 @@ BUTTON = (SCRIPTS / "AarisHudButton.cs").read_text("utf-8")
 ARROW = (SCRIPTS / "AarisVehicleHUD.cs").read_text("utf-8")
 DROP = (SCRIPTS / "AarisOfflineDrop.cs").read_text("utf-8").split(
     "public sealed class AarisOfflineDropStick", 1)[1]
+WALL, FRAG = (SCRIPTS / "AarisOfflineTacticalHUD.cs").read_text("utf-8").split(
+    "public sealed class AarisGlooTouchButton", 1)[1].split("internal sealed class AarisFragTouchPreview", 1)
 
 
 class OrphanedPointerRecovery(unittest.TestCase):
@@ -60,6 +62,23 @@ class OrphanedPointerRecovery(unittest.TestCase):
         self.assertIn("phase == TouchPhase.Moved || phase == TouchPhase.Stationary", BUTTON)
         self.assertIn("data.pointerId == finger", DROP)
         self.assertIn("data.useDragThreshold = false", DROP)
+
+    def test_inventory_buttons_require_a_fresh_hold_and_valid_release(self):
+        for code, finger, commit in ((WALL, "holding", "wall.ReleaseFromTouch()"),
+                                     (FRAG, "pointer", "owner.CommitGrenadeAim()")):
+            self.assertIn("pressFrame = Time.frameCount;", code)
+            self.assertIn(f"{finger} != data.pointerId || {finger} < 0 || pressFrame == Time.frameCount", code)
+            self.assertIn(f"AarisHudButton.IsPointerPhysicallyHeld({finger}, pressFrame)", code)
+            self.assertIn("Input.touchCount == 0 && !Input.GetMouseButton(0)", code)
+            self.assertLess(code.index("CanCommitRelease("), code.index(commit))
+        release = WALL.split("internal static bool CanCommitRelease", 1)[1].split("private void LateUpdate", 1)[0]
+        self.assertIn("if (touch.fingerId != pointerId) continue;", release)
+        self.assertIn("return touch.phase == TouchPhase.Ended;", release)
+        self.assertIn("if (events == null || events.currentInputModule == null) return false;", release)
+        drag = WALL.split("public void OnDrag(", 1)[1].split("public void OnPointerUp(", 1)[0]
+        self.assertLess(drag.index("data.position - lastAimPosition"), drag.index("lastAimPosition = data.position"))
+        self.assertIn("wall.DragAim(travel)", drag)
+        self.assertNotIn("data.delta", drag)
 
 
 if __name__ == "__main__":

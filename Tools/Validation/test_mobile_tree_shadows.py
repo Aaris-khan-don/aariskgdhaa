@@ -47,6 +47,28 @@ def read_lod_renderers(source):
     return lods
 
 class NativeSpeedTreeMobileShadowBudget(unittest.TestCase):
+    def test_terrain_transitions_follow_projected_size(self):
+        for path in (*SPECIES, "DeepForest/DeepForestPine"):
+            with self.subTest(species=path):
+                source = (BASE / (path + ".prefab")).read_text(encoding="utf-8")
+                self.assertIn("m_FadeMode: 1", source)
+                self.assertIn("m_AnimateCrossFading: 0", source)
+                bands = re.findall(r"screenRelativeHeight: ([0-9.]+)\s+fadeTransitionWidth: ([0-9.]+)", source)
+                self.assertEqual(len(bands), 4)
+                upper = 1.0
+                for level, (end, portion) in enumerate(bands):
+                    end, portion = float(end), float(portion)
+                    self.assertGreater(upper, end)
+                    self.assertGreater(end, 0)
+                    self.assertTrue(0 < portion < 1)
+                    start = end + portion * (upper - end)
+                    # Bound the span that draws both meshes. Distant trees
+                    # are much more numerous and use a narrower band.
+                    if level < 3:
+                        fraction = (start - end) / ((start + end) * .5)
+                        self.assertAlmostEqual(fraction, (.144, .110, .076)[level], delta=.001)
+                    upper = end
+
     def test_near_realism_far_mobile_shadow_passes(self):
         for path in SPECIES:
             with self.subTest(species=path):
