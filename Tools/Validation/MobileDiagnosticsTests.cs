@@ -593,6 +593,65 @@ static class MobileDiagnosticsTests
             Console.WriteLine("DENSE_GRASS_TRANSITION_PASS fps=15,16,18,20");
         }
 
+        private static void TestRecurringSlowGround()
+        {
+            int patterns = 0;
+            foreach (int fps in new[] { 17, 18, 19, 20, 22, 24 })
+            foreach (int period in new[] { 3, 4, 5, 6 })
+            for (int phase = 0; phase < period; phase++)
+            {
+                var sim = BudgetPhone(12f, 720);
+                int frame = 0;
+                float stall = period / (float)fps - (period - 1) / 30f;
+                float elapsed = 0;
+                while (frame < 16 * fps)
+                {
+                    float dt = (frame + phase) % period == 0 ? stall : 1f / 30f;
+                    elapsed += dt;
+                    sim.Tick(++frame, true, dt);
+                    Require(!sim.worldPressure.Severe && !sim.worldPressure.Critical,
+                        "Recurring misses escalated to emergency");
+                    if (fps > 20 || elapsed < 3.99f)
+                        Require(!sim.worldPressure.LimitDistantWork && sim.androidPipeline.renderScale == .8f,
+                            "Unjustified recurring relief");
+                    if (elapsed < 7.99f) Require(!sim.worldPressure.CompactGround, "Skipped the second dwell");
+                }
+                bool slow = fps <= 20;
+                Require(sim.worldPressure.LimitDistantWork == slow && sim.worldPressure.CompactGround == slow &&
+                    sim.androidPipeline.renderScale == (slow ? .65f : .8f),
+                    $"Recurring ground relief at {fps} FPS period {period} offset {phase}");
+                if (slow) ++patterns;
+                for (int i = 0; i < 480; i++) sim.Tick(++frame);
+                Require(!sim.worldPressure.Heavy && !AarisChunkHlodGroup.Limited &&
+                    sim.androidPipeline.renderScale == .8f, "Failed recurring recovery");
+                sim.worldBudget.Restore();
+            }
+            foreach (string timer in new[] { "cpu", "gpu", "missing" })
+            {
+                var sim = BudgetPhone(timer == "cpu" ? 39f : -1f, 720);
+                if (timer == "gpu")
+                {
+                    sim.cpuOnlyTiming = false;
+                    sim.timingSamples = sim.gpuLimitedSamples = 5;
+                    sim.gpuFrameTimeTotalMs = 210d;
+                }
+                for (int i = 0; i < 280; ++i) sim.Tick(i + 1, true, i % 3 == 2 ? .1f : 1f / 30f);
+                Require(sim.worldPressure.CompactGround && sim.androidPipeline.renderScale ==
+                    (timer == "cpu" ? .8f : timer == "gpu" ? .65f : .75f), "Ignored timing " + timer);
+                sim.worldBudget.Restore();
+            }
+            foreach (bool pause in new[] { false, true })
+            {
+                var p = new Pressure();
+                for (int i = 0; i < 54; ++i) p.Observe(i % 3 == 2 ? .1f : 1f / 30f);
+                if (pause) p.ResetWindow();
+                for (int i = 0; i < 54; ++i) p.Observe(i % 3 == 2 ? .1f : 1f / 30f, 1f / (pause ? 30 : 60));
+                Require(!p.LimitDistantWork, "Combined unrelated pre-pause or pre-cadence samples");
+            }
+            AarisChunkHlodGroup.LimitDistantProxies(false, default);
+            Console.WriteLine($"RECURRING_GROUND_PASS slow={patterns} controls={108-patterns}");
+        }
+
         private static void TestLowLoad()
         {
             Require(AarisMobileWorldBudget.LowLoadScale(0) == .65f &&
@@ -603,6 +662,7 @@ static class MobileDiagnosticsTests
                 var f = BudgetPhone(38f, height);
                 f.worldBudget.Restore();
                 f.lowLoad = true;
+                f.monitorFromFlight = true;
                 AarisDistantGrass.Available = meadow;
                 float cap = height == 720 ? .65f : .55f;
                 f.androidPipeline.renderScale = AarisMobileWorldBudget.LowLoadScale(height);
@@ -1476,6 +1536,7 @@ static class MobileDiagnosticsTests
 
         internal static void Test()
         {
+            TestRecurringSlowGround();
             TestLowLoad();
             TestUnlistedSlowGround();
             TestLongSlowGround();

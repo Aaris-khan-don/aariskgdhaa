@@ -109,6 +109,8 @@ namespace Aaris.MapReview
             private float elapsed, cappedElapsed, burstElapsed, pacedBudget, stallRemainder;
             private const float LongHitchSeconds = .250f;
             private float presentElapsed, lastExcess, secondExcess, thirdExcess;
+            private float lastSlowExcess, secondSlowExcess, thirdSlowExcess;
+            private int stutteringWindows;
             private int longFrames, clusteredWindows, consecutiveStalls;
             private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
             private int recurringWindows, slowWindows, healthyWindows, severeHistory, severeSamples;
@@ -124,8 +126,9 @@ namespace Aaris.MapReview
                 // With frame timing disabled a GPU vote never arrives. Allow
                 // the intermediate target only on sustained low throughput.
                 // A timer reset during a normal GPU report is not CPU-only mode.
-                if (!cpuBusy && !(cpuOnly && cpuVeto) && (HeatLimited || (slowGroundWindows >= 4 && measuredGpuLoad) ||
-                    (cpuOnly && lowThroughputWindows >= 4)))
+                bool slow = lowThroughputWindows >= 4;
+                if (!cpuBusy && !(cpuOnly && cpuVeto) && (HeatLimited ||
+                    ((slowGroundWindows >= 4 || slow) && measuredGpuLoad) || (cpuOnly && slow)))
                 {
                     groundTargetHeld = true;
                     // A second reduction needs a real timing signal. A missing
@@ -166,6 +169,8 @@ namespace Aaris.MapReview
             {
                 elapsed = cappedElapsed = burstElapsed = 0f;
                 presentElapsed = lastExcess = secondExcess = thirdExcess = 0f;
+                lastSlowExcess = secondSlowExcess = thirdSlowExcess = 0f;
+                stutteringWindows = 0;
                 longFrames = clusteredWindows = consecutiveStalls = 0;
                 stallRemainder = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
@@ -202,6 +207,24 @@ namespace Aaris.MapReview
             }
 
             private static bool AtLeastTwo(int bits) => (bits & (bits - 1)) != 0;
+
+            // Two 33 ms frames and one 100 ms frame average 18 FPS, yet
+            // only one in three misses. Require repeated long presents in
+            // each of four windows. Sum elapsed time against the frame
+            // count so a long frame crossing a boundary gets one vote.
+            // presentElapsed substitutes one budget for hitches >=250 ms.
+            private bool RepeatedSlowPresents(float threshold)
+            {
+                stutteringWindows = longFrames >= 2 && presentElapsed > frames * .040f
+                    ? System.Math.Min(4, stutteringWindows + 1) : 0;
+                float excess = presentElapsed - frames * threshold;
+                bool slow = stutteringWindows == 4 &&
+                    excess + lastSlowExcess + secondSlowExcess + thirdSlowExcess >= 0f;
+                thirdSlowExcess = secondSlowExcess;
+                secondSlowExcess = lastSlowExcess;
+                lastSlowExcess = excess;
+                return slow;
+            }
 
             // Count misses and bound the influence of outliers. One loading
             // hitch must not select a lower tier. Ignore pause/resume gaps.
@@ -312,9 +335,14 @@ namespace Aaris.MapReview
                 // Require four more slow windows on the ground with the
                 // first profile actually installed. A long flight or an
                 // unadmitted profile cannot consume the second dwell time.
-                lowThroughputWindows = misses * 2 >= frames &&
-                    cappedElapsed >= frames * System.Math.Max(.048f, budget * 1.20f)
+                float slowThreshold = System.Math.Max(.048f, budget * 1.20f);
+                bool repeatedSlow = RepeatedSlowPresents(slowThreshold);
+                bool widespread = misses * 2 >= frames && cappedElapsed >= frames * slowThreshold;
+                lowThroughputWindows = widespread || repeatedSlow
                     ? System.Math.Min(groundProfileActive ? 8 : 4, lowThroughputWindows + 1) : 0;
+                // The first positive rolling vote already covers four
+                // windows. Additional tiers still need their own dwell.
+                if (repeatedSlow && lowThroughputWindows < 4) lowThroughputWindows = 4;
                 // A CPU veto can postpone the first change. Even then,
                 // measure the intermediate target before reducing it again.
                 groundTargetWindows = groundTargetHeld && groundProfileActive && lowThroughputWindows >= 4
@@ -349,7 +377,7 @@ namespace Aaris.MapReview
                 busyHistory = ((busyHistory << 1) | (busy ? 1 : 0)) & historyMask;
                 bool intermittent = busy && (busyHistory & (1 << 4)) != 0 &&
                     ((busyHistory >> 1) & 7) != 0;
-                bool trim = Sustained || recurringWindows >= 3 || PeriodicStalls || resize || intermittent;
+                bool trim = Sustained || recurringWindows >= 3 || PeriodicStalls || resize || intermittent || repeatedSlow;
                 // Wait for four fresh windows at the lower scale. Apply the
                 // same tests there, without reusing any pre-resize time.
                 windowsAfterResize = Severe ? System.Math.Min(4, windowsAfterResize + 1) : 0;
