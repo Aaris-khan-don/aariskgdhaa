@@ -1,3 +1,11 @@
+## 2026-12-20 — Quiet radar updates at landing
+
+[PR #361](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/361) merged as 1b3f63f71f59c5c79d5b25e19d6ce7f0c0e4f62b from 5745a250b3ae4f87ccc6a5d6c6b02b146ba256c5 on fefa99530c7122315ce725543ae8ad01d073778a. Verified clean fast-forward of the selected checkout, both source files, canonical main and tree 0c2265d30dd421399622d57834115cdc8f3ca48f. Both PR workflows, one branch workflow and all five main workflows passed. The Cloudflare camera QA job hit a two-second Docker inspect timeout and passed after rerunning only the failed job.
+
+Three-match headless Unity 6000.3.26f1 observation: first visible tactical HUD call took 6.875 ms, later matches 0.333/0.336 ms. These are cold Editor costs. Of 217 empty polls all called DrawSounds on parent. The candidate observed 232 empty polls, zero calls. Different run lengths. The deadline still advances and a previous visible sample is retired even when the overview drained the queue. Counters removed before publishing. Both HUD variants passed 156 checks with 2 restarts, separate compact sound QA passed 43 checks including return from silence, stale clearing and turning. 21 Python HUD cases, geometry, mobile hotpaths, native work fixtures and both Android-symbol Unity Roslyn compiles passed. Use bundled DotNetSdkRoslyn for C# 9. Initial 60 Hz iron-sight forest route had an Editor SearchDatabase startup exception. Dedicated AARIS_TACTICAL_QA_DIR with compact HUD prevented startup indexing on the fresh clean run. 234 contacts, no oversize steps, max landing 0.3500 m, fire and release verified. No phone performance claim.
+
+Next inspect unchanged parked vehicle grid traversals from #186 against #359. Preserve native state checks, support releases, pool changes and grid amendments. Do not bulk merge the old graphics changes.
+
 ## 2026-12-20 — Mobile HUD pistol replacement regression
 
 [PR #360](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/360) merged as fefa99530c7122315ce725543ae8ad01d073778a from 989ac8da41291c0c595e2a88c9b27054b0e76b94 on 66a716e748d23e20f04623ce06d667c84a51c2bb. Clean selected checkout fast-forwarded, verified canonical main, tree 90dce4892c74d43e8c76e8de4a5e6de516ed935a and the single Editor file. One PR, one branch and 4 main push workflows passed.
