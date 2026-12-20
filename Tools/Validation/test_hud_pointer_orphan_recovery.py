@@ -5,6 +5,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "Assets/AarisWorld/Scripts"
 BUTTON = (SCRIPTS / "AarisHudButton.cs").read_text("utf-8")
+HUD = (SCRIPTS / "AarisBattleHUD.cs").read_text("utf-8")
 ARROW = (SCRIPTS / "AarisVehicleHUD.cs").read_text("utf-8")
 DROP = (SCRIPTS / "AarisOfflineDrop.cs").read_text("utf-8").split(
     "public sealed class AarisOfflineDropStick", 1)[1]
@@ -13,6 +14,36 @@ WALL, FRAG = (SCRIPTS / "AarisOfflineTacticalHUD.cs").read_text("utf-8").split(
 
 
 class OrphanedPointerRecovery(unittest.TestCase):
+    def test_hidden_battle_hud_cannot_capture_or_forward_touches(self):
+        visibility = HUD.split("public static bool IsVisible", 1)[1].split("private Canvas canvas", 1)[0]
+        for token in ("safeRoot.gameObject.activeInHierarchy", "Time.timeScale > 0f",
+                      "!instance.health.IsDead"):
+            self.assertIn(token, visibility)
+        late = HUD.split("private void LateUpdate()", 1)[1].split("private void UpdateStick()", 1)[0]
+        self.assertNotIn("if (!IsVisible) return;", late)
+        self.assertIn("safeRoot == null", late)
+        forward = HUD.split("internal void ForwardLookDelta", 1)[1].split(
+            "internal void ReleaseLookOwner", 1)[0]
+        self.assertIn("IsVisible", forward)
+
+    def test_wall_confirmation_pointer_is_not_a_fire_trigger(self):
+        self.assertIn("HashSet<int> fireTriggerPointers", HUD)
+        down = HUD.split("internal void Down(", 1)[1].split(
+            "internal void ForwardLookDelta", 1)[0]
+        self.assertIn("int pointerId", down)
+        self.assertLess(down.index("wall.ReleaseFromTouch();"),
+                        down.index("fireTriggerPointers.Add(pointerId);"))
+        self.assertIn("IsFireTriggerPointer(pointerId)", HUD)
+        self.assertIn("fireTriggerPointers.Remove(pointerId)", HUD)
+        self.assertIn("fireTriggerPointers.Count > 0", HUD)
+        pointer_down = BUTTON.split("public void OnPointerDown", 1)[1].split(
+            "public void OnInitializePotentialDrag", 1)[0]
+        self.assertIn("owner.Down(kind, id);", pointer_down)
+        release = BUTTON.split("private void ReleasePointer", 1)[1].split(
+            "private void LateUpdate", 1)[0]
+        self.assertIn("owner.Cancel(kind, pointerId)", release)
+        self.assertIn("owner.Up(kind, pointerId)", release)
+
     def test_hud_releases_after_event_system_loss(self):
         body = BUTTON[BUTTON.index("private void LateUpdate()"):
                       BUTTON.index("internal static bool IsPointerPhysicallyHeld(")]

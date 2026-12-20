@@ -110,17 +110,22 @@ namespace Aaris.MapReview
             }
             if (!isHoldAction && heldPointers.Count > 0) return;
             heldPointers.Add(id, Time.frameCount);
-            if (heldPointers.Count == 1)
+            bool firstPointer = heldPointers.Count == 1;
+            if (firstPointer && kind == AarisBattleHUD.Action.Fire)
             {
-                if (kind == AarisBattleHUD.Action.Fire)
-                {
-                    aimPointerId = eventData.pointerId;
-                    lastAimPosition = eventData.position;
-                    aimPositionKnown = true;
-                }
-                owner.Down(kind);
+                aimPointerId = eventData.pointerId;
+                lastAimPosition = eventData.position;
+                aimPositionKnown = true;
             }
-            else if (waitingFirePositions != null)
+            if (kind == AarisBattleHUD.Action.Fire)
+            {
+                // Every Fire contact has independent trigger authority. A raw
+                // hold may only be a Gloo confirmation and must stay captured
+                // without keeping another button's shot alive.
+                owner.Down(kind, id);
+            }
+            else if (firstPointer) owner.Down(kind, id);
+            if (!firstPointer && waitingFirePositions != null)
                 waitingFirePositions[eventData.pointerId] = eventData.position;
         }
 
@@ -230,10 +235,15 @@ namespace Aaris.MapReview
             }
             else waitingFirePositions?.Remove(pointerId);
             if (heldPointers.Count == 0) aimPointerId = int.MinValue;
-            if (heldPointers.Count == 0 && owner != null)
+            if (kind == AarisBattleHUD.Action.Fire && owner != null)
             {
-                if (cancelled) owner.Cancel(kind);
-                else owner.Up(kind);
+                if (cancelled) owner.Cancel(kind, pointerId);
+                else owner.Up(kind, pointerId);
+            }
+            else if (heldPointers.Count == 0 && owner != null)
+            {
+                if (cancelled) owner.Cancel(kind, pointerId);
+                else owner.Up(kind, pointerId);
             }
         }
 
@@ -333,10 +343,22 @@ namespace Aaris.MapReview
                 return;
             }
             if (aimPointerId != int.MinValue) owner?.ReleaseLookOwner(aimPointerId);
+            stalePointers.Clear();
+            if (kind == AarisBattleHUD.Action.Fire)
+                foreach (var contact in heldPointers) stalePointers.Add(contact.Key);
             heldPointers.Clear();
             waitingFirePositions?.Clear();
             aimPointerId = int.MinValue;
-            if (owner != null) owner.Cancel(kind);
+            if (owner != null)
+            {
+                if (kind == AarisBattleHUD.Action.Fire)
+                {
+                    for (int i = 0; i < stalePointers.Count; i++)
+                        owner.Cancel(kind, stalePointers[i]);
+                }
+                else owner.Cancel(kind, int.MinValue);
+            }
+            stalePointers.Clear();
         }
 
         // Android can suspend or lose focus while a Fire/Jump finger is down.

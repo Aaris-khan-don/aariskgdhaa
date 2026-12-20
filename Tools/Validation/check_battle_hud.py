@@ -523,7 +523,8 @@ def check() -> None:
     assert "AarisMobileHudStyle.SafeArea" in hud and "CanvasScaler.ScaleMode.ScaleWithScreenSize" in hud
     assert "ActionLabels" not in hud and "typeof(Text)" not in hud
     assert "AarisHudGlyphs.Get((AarisHudGlyphs.Glyph)action)" in hud
-    assert "button.Kind == Action.Fire && button.HasPointers" in hud
+    assert "HashSet<int> fireTriggerPointers" in hud
+    assert "fireTriggerPointers.Remove(pointerId)" in hud
     assert "OnPointerDown" in button and "OnPointerUp" in button
     # Android may pause while a Fire/Jump pointer is held without delivering
     # another pointer-up event. No stale finger may lock the next press.
@@ -534,7 +535,7 @@ def check() -> None:
         "if (!focused) Release();",
         "private void OnDisable() => Release();",
         "heldPointers.Clear();",
-        "if (owner != null) owner.Cancel(kind);",
+        "owner.Cancel(kind, stalePointers[i]);",
     ):
         assert fragment in button, "Missing held-touch interruption cleanup: " + fragment
     assert "InterruptForTacticalAction()" in hud and "CapturesScreenPosition" in hud
@@ -555,8 +556,8 @@ def check() -> None:
         "if (!heldPointers.Remove(pointerId)) return;",
         "if (pointerId == aimPointerId)",
         "if (heldPointers.Count == 0 && owner != null)",
-        "if (cancelled) owner.Cancel(kind);",
-        "else owner.Up(kind);",
+        "if (cancelled) owner.Cancel(kind, pointerId);",
+        "else owner.Up(kind, pointerId);",
     ):
         assert fragment in button, "Missing orphaned-pointer recovery: " + fragment
 

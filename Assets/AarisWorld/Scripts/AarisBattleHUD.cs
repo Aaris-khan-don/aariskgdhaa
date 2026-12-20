@@ -12,6 +12,7 @@ namespace Aaris.MapReview
         internal enum Action { Fire, Jump, Crouch, Prone, Sprint }
 
         private static AarisBattleHUD instance;
+        private readonly HashSet<int> fireTriggerPointers = new HashSet<int>();
         internal static AarisThirdPersonPlayer InputPlayer => instance != null ? instance.player : null;
         internal static bool HasDueFireInput => instance != null &&
             instance.actions != null && instance.actions.HasDueFireInput;
@@ -35,14 +36,16 @@ namespace Aaris.MapReview
             {
                 if (button == null || !button.OwnsPointer(id)) continue;
                 captured = true;
-                return instance.actions != null && instance.actions.FireHeld &&
+                return instance.IsFireTriggerPointer(id) &&
                     button.TryGetFireDragOrigin(id, out origin);
             }
             return false;
         }
 
         public static bool IsVisible => instance != null && instance.isActiveAndEnabled &&
-            instance.canvas != null && instance.canvas.isActiveAndEnabled;
+            instance.canvas != null && instance.canvas.isActiveAndEnabled &&
+            instance.safeRoot != null && instance.safeRoot.gameObject.activeInHierarchy &&
+            Time.timeScale > 0f && (instance.health == null || !instance.health.IsDead);
         private Canvas canvas;
         private RectTransform moveRing, moveKnob;
         private readonly List<AarisHudButton> buttons = new List<AarisHudButton>(6);
@@ -92,6 +95,7 @@ namespace Aaris.MapReview
             instance = this;
             actions = state;
             player = motor;
+            health = player.GetComponent<AarisOfflineHealth>();
             CreateEventSystemIfMissing();
 
             var canvasObj = new GameObject("Mobile Battle Canvas", typeof(RectTransform),
@@ -178,7 +182,9 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
-            if (!IsVisible) return;
+            // IsVisible includes safeRoot's gameplay visibility. Use the
+            // owning canvas here so an unpause or respawn can show it again.
+            if (instance != this || canvas == null || !canvas.isActiveAndEnabled || safeRoot == null) return;
             UpdateSafeArea(false);
             if (health == null && player != null) health = player.GetComponent<AarisOfflineHealth>();
             bool visible = (health == null || !health.IsDead) && Time.timeScale > 0f;
@@ -232,7 +238,7 @@ namespace Aaris.MapReview
                 moveKnob.anchoredPosition = knobPosition;
         }
 
-        internal void Down(Action action)
+        internal void Down(Action action, int pointerId)
         {
             if (actions == null || !actions.isActiveAndEnabled || player == null ||
                 !player.isActiveAndEnabled || Time.timeScale <= 0f ||
@@ -242,11 +248,15 @@ namespace Aaris.MapReview
                 case Action.Fire:
                     // WALL first: Fire confirms. During a burst, another
                     // trigger is a handoff, never permission to spend cover.
+                    if (!actions.FireHeld) fireTriggerPointers.Clear();
                     if (!actions.FireHeld && player.TryGetComponent<AarisOfflineGlooWall>(out var wall) && wall.Aiming)
                     {
                         wall.ReleaseFromTouch();
                         break;
                     }
+                    // Raw button ownership also includes a Gloo confirmation.
+                    // Only a contact recorded here may keep Fire or drag aim.
+                    fireTriggerPointers.Add(pointerId);
                     actions.SetTouchFireHeld(true);
                     break;
                 case Action.Jump: player.SetJumpHeld(true); break;
@@ -261,9 +271,12 @@ namespace Aaris.MapReview
         {
             // FIRE can serve as a WALL confirmation without becoming an
             // active trigger. Never let that confirmation steal aim.
-            if (IsVisible && player != null && actions != null && actions.FireHeld)
+            if (IsVisible && player != null && IsFireTriggerPointer(pointerId))
                 player.ForwardLookDelta(pixels, pointerId);
         }
+
+        private bool IsFireTriggerPointer(int pointerId) =>
+            actions != null && actions.FireHeld && fireTriggerPointers.Contains(pointerId);
 
         internal void ReleaseLookOwner(int pointerId)
         {
@@ -277,18 +290,18 @@ namespace Aaris.MapReview
                 if (button != null && button.HasPointers) button.ReconcilePhysicalPointers();
         }
 
-        internal void Up(Action action)
+        internal void Up(Action action, int pointerId)
         {
             if (action == Action.Fire && actions != null)
             {
-                foreach (var button in buttons)
-                    if (button.Kind == Action.Fire && button.HasPointers) return;
+                if (!fireTriggerPointers.Remove(pointerId)) return;
+                if (fireTriggerPointers.Count > 0) return;
                 actions.SetTouchFireHeld(false);
             }
             if (action == Action.Jump && player != null) player.SetJumpHeld(false);
         }
 
-        internal void Cancel(Action action)
+        internal void Cancel(Action action, int pointerId)
         {
             if (action == Action.Jump)
             {
@@ -296,8 +309,8 @@ namespace Aaris.MapReview
                 return;
             }
             if (action != Action.Fire || actions == null) return;
-            foreach (var button in buttons)
-                if (button.Kind == Action.Fire && button.HasPointers) return;
+            if (!fireTriggerPointers.Remove(pointerId)) return;
+            if (fireTriggerPointers.Count > 0) return;
             actions.InterruptForTacticalAction();
         }
 
@@ -343,6 +356,7 @@ namespace Aaris.MapReview
             // Otherwise the next touch cannot press these buttons again.
             foreach (var button in buttons)
                 if (button != null) button.CancelHold();
+            fireTriggerPointers.Clear();
             if (actions != null) actions.InterruptForTacticalAction();
             if (player != null) player.SetJumpHeld(false);
         }
