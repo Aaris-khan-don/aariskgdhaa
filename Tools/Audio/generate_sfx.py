@@ -143,7 +143,10 @@ def generated(name: str, duration: float) -> bytes:
                 dt = t-onset
                 if dt >= 0:
                     debris += (high*.13 + sin(freq)*.14) * math.exp(-dt*26)
-            v = pressure + fracture + debris
+            # Preserve the sharp physical attack but start/end at zero
+            # rather than an arbitrary nonzero noise sample (speaker click).
+            edge = min(1., t * 800., (count - 1 - i) / (RATE * .025))
+            v = (pressure + fracture + debris) * edge
         elif name in (
             "smg_shot", "ar_shot", "battle_rifle_shot", "sniper_shot",
             "shotgun_shot", "grenade_boom", "car_crash", "bullet_impact"):
