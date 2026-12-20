@@ -779,6 +779,17 @@ namespace Aaris.MapReview
             sweepVelocity.y = IntegrateSink(ref downwardSpeed, sink, rate, dt);
         }
 
+        private const float SupportRayLift = .75f;
+        private const float TouchdownClearance = .48f;
+
+        // The terrain sample cannot see raised roofs and bridges. Reach the
+        // full preparation window below the feet from the elevated ray origin.
+        private static float LandingProbeLength(float verticalSpeed, out float prepareHeight)
+        {
+            prepareHeight = TouchdownClearance - verticalSpeed * .14f;
+            return SupportRayLift + Mathf.Max(.5f, prepareHeight);
+        }
+
         private void MoveAirborne(float dt)
         {
             if (capsule == null || !capsule.enabled) return;
@@ -804,17 +815,18 @@ namespace Aaris.MapReview
             if (IsUnderCanopy && downwardSpeed < -0.1f && Time.time >= nextContactSample)
             {
                 nextContactSample = Time.time + 0.10f;
-                bool hasSupport = TryGetDistanceToSupport(out float height, 1.25f);
+                float probeLength = LandingProbeLength(downwardSpeed, out float prepareHeight);
+                bool hasSupport = TryGetDistanceToSupport(out float height, probeLength);
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // Give the landing pose and the first motor update priority
                 // over model integration. A missed contact or water recovery
                 // cannot keep renewing the reservation at zero altitude.
-                if (hasSupport && height > .48f && height <= .48f - downwardSpeed * .14f)
+                if (hasSupport && height > TouchdownClearance && height <= prepareHeight)
                     AarisMobileStreamingFrameGate.ProtectInteraction(
                         AarisMobileStreamingFrameGate.FrameActivity.Drop,
                         Mathf.Clamp(Mathf.CeilToInt(.12f / Time.deltaTime), 1, 15));
 #endif
-                if (hasSupport && height <= 0.48f)
+                if (hasSupport && height <= TouchdownClearance)
                 {
                     if (noGroundContactSince < 0f) noGroundContactSince = Time.time;
                     if (TryNativeTerrainTouchdown(beforeMove)) return;
@@ -1002,7 +1014,7 @@ namespace Aaris.MapReview
                     support = Mathf.Max(support, p.y + t.SampleHeight(position));
                 }
 
-            Ray groundRay = new Ray(position + Vector3.up * 0.75f, Vector3.down);
+            Ray groundRay = new Ray(position + Vector3.up * SupportRayLift, Vector3.down);
             int n = AarisPhysicsHitBuffer.Raycast(groundRay, rayLength,
                 Physics.DefaultRaycastLayers, ref groundHits, 256,
                 out RaycastHit[] supportHits);
