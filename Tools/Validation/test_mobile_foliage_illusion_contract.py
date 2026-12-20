@@ -118,6 +118,25 @@ def check_distant_grass():
     assert "ComputeDetailInstanceTransforms" in bake and "ComputeDetailInstanceTransforms" not in source
     assert "BuildTarget.Android" in bake and "scene.path != AarisMatchLoading.WorldScenePath" in bake
     assert source.index("Fill(ref cell") < source.index("GeometryUtility.TestPlanesAABB")
+    # Palette and silhouette travel with the same root through both passes.
+    # Check both ends of the quantised range and every orientation sign.
+    assert "RootBytes = 6" in source and "mesh.SetUVs(0, crown)" in source
+    assert "m.m20 = -m.m02;" in source and "m.m00 = m.m22 =" in source
+    assert "UNITY_MATRIX_M[0].z != 0.0 ? input.crownOS : input.positionOS" in shader
+    assert "UNITY_MATRIX_M[0].x + UNITY_MATRIX_M[0].z < 0.0" in shader
+    for dry, shrub, red in [(False, False, False), (True, False, False),
+                            (False, True, False), (True, True, False), (False, True, True)]:
+        for w in (1, 63, 127):
+            for h in (1, 63 if shrub else 127):
+                width_code = w | (128 if dry else 0)
+                height_code = h | (128 if shrub else 0) | (64 if red else 0)
+                width = (width_code & 127) * (6.4 if height_code >= 128 else 1.6) / 127
+                axis = width / math.sqrt(2) if height_code >= 192 else (-width if width_code >= 128 else width)
+                x = 0 if 128 <= height_code < 192 else axis
+                z = axis if height_code >= 128 else 0
+                assert (z != 0, x + z < 0, z != 0 and x != 0) == (shrub, dry, red)
+                assert math.isclose(x*x + z*z, width*width)
+                assert height_code & (63 if shrub else 127) == h
     # Each axis wraps independently. No two patches in the live window can
     # occupy the same slot, also when crossing zero on either island seam.
     side = int(re.search(r"const int Side = (\d+)", source)[1])
@@ -149,7 +168,7 @@ def check_distant_grass():
     assert "Array.Copy(resident, start, batch, visibleCount, first)" in source
     assert "Array.Copy(resident, start + first, batch, 0, remaining)" in source
     assert "dx * dx + dy * dy + dz * dz" in source
-    for end in (40, 48 * 1.2 - 4, 64):
+    for end in (32, 36, 40, 48 * 1.2 - 4, 64):
         last = 0
         for tenth in range(801):
             d = tenth / 10
@@ -171,6 +190,10 @@ def check_distant_grass():
 def check_interaction():
     shader = (FOLIAGE / "CustomFunctions/AarisGrassInteraction.hlsl").read_text()
     motor = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleSession.cs").read_text()
+    scatter = (ROOT / "Assets/AarisWorld/Scripts/AarisTacticalBushScatter.cs").read_text()
+    assert "_AarisPaintedCanopies > 0.0 && _AarisGrassInvRangeSq > 0.0" in shader
+    assert "coverProperties.SetFloat(AarisDistantGrass.CanopyId, 0f)" in scatter
+    assert "matProps = coverProperties" in scatter
     # The fade must run without a nearby interactor, including before landing.
     # Ordinary grass shares its graph with shrubs and persistent rifle cover.
     assert shader.index("Profile.x < 0.001 && _AarisGrassInvRangeSq > 0.0") < shader.index(
