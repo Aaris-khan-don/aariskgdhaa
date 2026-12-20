@@ -121,6 +121,9 @@ namespace Aaris.MapReview
         private AarisFragTouchPreview fragTouch;
         private AarisGrenadeTrajectory grenadeTrajectory;
         private bool grenadeAimRequested, grenadeReleaseAfterCamera;
+        private AarisBattleActions tacticalCombat;
+        internal bool HasCommittedTacticalTouch => tacticalCombat != null &&
+            tacticalCombat.HasCommittedTacticalTouch;
         private AarisWeaponLootWorld compoundLootWorld;
         private bool compoundSuppliesLoaded;
         public int GuaranteedCompoundCount { get; private set; }
@@ -224,6 +227,7 @@ namespace Aaris.MapReview
         private void Start()
         {
             motor = GetComponent<AarisThirdPersonPlayer>();
+            tacticalCombat = GetComponent<AarisBattleActions>();
             compoundLootWorld = FindFirstObjectByType<AarisWeaponLootWorld>();
             grenadeTrajectory = GetComponent<AarisGrenadeTrajectory>();
             if (grenadeTrajectory == null) grenadeTrajectory = gameObject.AddComponent<AarisGrenadeTrajectory>();
@@ -416,8 +420,7 @@ namespace Aaris.MapReview
                 else if (gloo != null) gloo.CancelAim();
                 // The previous trigger must not stay latched when the
                 // grenade takes over; Jump remains an independent action.
-                AarisBattleHUD.ReleaseFirePointers();
-                if (inventory != null) inventory.InterruptForTacticalAction();
+                TransferCombatToTactical();
                 if (grenadeTrajectory != null) grenadeTrajectory.RefreshPreview();
             }
             else if (grenadeTrajectory != null) grenadeTrajectory.ResetForNewMatch();
@@ -431,7 +434,7 @@ namespace Aaris.MapReview
             // Fast swipe/release or jump/release must use the camera and
             // capsule that this same frame will actually display.
             if (motor != null && (motor.HasPendingLook || motor.LookFingerId >= 0 ||
-                motor.HasBufferedJump))
+                motor.HasBufferedJump || HasCommittedTacticalTouch))
             {
                 grenadeReleaseAfterCamera = true;
                 return;
@@ -466,6 +469,7 @@ namespace Aaris.MapReview
 
         internal void CancelForWeaponAction()
         {
+            if (tacticalCombat != null) tacticalCombat.CancelCommittedTacticalTouch();
             CancelHealingForAction();
             SetGrenadeAim(false);
             if (fragTouch != null) fragTouch.Clear();
@@ -479,8 +483,18 @@ namespace Aaris.MapReview
             if (fragTouch != null) fragTouch.Clear();
             CancelHealingForAction();
             // Drop stale Fire ownership, not the independently held Jump.
+            TransferCombatToTactical();
+        }
+
+        private void TransferCombatToTactical()
+        {
+            if (tacticalCombat == null) tacticalCombat = GetComponent<AarisBattleActions>();
+            AarisEquippedGun released = tacticalCombat != null ?
+                tacticalCombat.CaptureReadyReleasedTouch() : null;
             AarisBattleHUD.ReleaseFirePointers();
             if (inventory != null) inventory.InterruptForTacticalAction();
+            else if (tacticalCombat != null) tacticalCombat.InterruptForTacticalAction();
+            if (tacticalCombat != null) tacticalCombat.RestoreReadyReleasedTouch(released);
         }
 
         public void ResetForNewMatch()
@@ -1790,6 +1804,7 @@ namespace Aaris.MapReview
 
         internal void CancelTacticalInput()
         {
+            if (tacticalCombat != null) tacticalCombat.CancelCommittedTacticalTouch();
             SetGrenadeAim(false);
             StopHealing();
             SetSupplyCue(null);

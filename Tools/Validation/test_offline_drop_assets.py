@@ -1214,7 +1214,13 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         aim = tactical.split("public void SetGrenadeAim(bool held)", 1)[1].split(
             "internal void CommitGrenadeAim()", 1)[0]
         self.assertIn("grenadeReleaseAfterCamera = false;", aim)
-        self.assertIn("AarisBattleHUD.ReleaseFirePointers();", aim)
+        self.assertIn("TransferCombatToTactical();", aim)
+        transfer = tactical.split("private void TransferCombatToTactical()", 1)[1].split(
+            "public void ResetForNewMatch()", 1)[0]
+        self.assertLess(transfer.index("CaptureReadyReleasedTouch()"), transfer.index("AarisBattleHUD.ReleaseFirePointers();"))
+        self.assertLess(transfer.index("inventory.InterruptForTacticalAction();"),
+                        transfer.index("RestoreReadyReleasedTouch(released)"))
+        self.assertIn("HasCommittedTacticalTouch", commit)
         self.assertNotIn("onClick.AddListener(ThrowFrag)", tactical)
         touch = tactical.split("internal sealed class AarisFragTouchPreview", 1)[1]
         self.assertIn("owner.GrenadeAiming", touch)

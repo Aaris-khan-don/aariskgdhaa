@@ -101,6 +101,24 @@ class OrphanedPointerRecovery(unittest.TestCase):
                 total += travel
         self.assertEqual(total, 13)
 
+    def test_ready_released_tap_crosses_tactical_boundary_once(self):
+        actions = (SCRIPTS / "AarisBattleActions.cs").read_text()
+        capture = actions.split("internal AarisEquippedGun CaptureReadyReleasedTouch()",1)[1].split(
+            "internal void RestoreReadyReleasedTouch",1)[0]
+        for token in ("fireHeld", "Time.time < nextAttack", "equippedGun.Reloading",
+                      "equippedGun.CanFireThisFrame(Time.time)", "touchReleaseFrame == Time.frameCount",
+                      "touchShotQueued && semiShotQueued"):
+            self.assertIn(token, capture)
+        fire = actions.split("internal void FireAfterCamera()",1)[1].split("private void QueuePunch()",1)[0]
+        self.assertLess(fire.index("CancelCommittedTacticalTouch();"), fire.index("if (committedTouch)"))
+        self.assertIn("if (Time.time >= nextAttack && equippedGun.CanFireThisFrame(Time.time))", fire)
+        cleanup = actions.split("private void CancelPendingCombatInput()",1)[1]
+        self.assertIn("CancelCommittedTacticalTouch();", cleanup)
+        tactical = (SCRIPTS / "AarisOfflineTacticalHUD.cs").read_text()
+        self.assertIn("motor.HasBufferedJump || HasCommittedTacticalTouch", tactical)
+        wall = (SCRIPTS / "AarisOfflineGlooWall.cs").read_text()
+        self.assertIn("tacticalHud.HasCommittedTacticalTouch", wall)
+
     def test_missing_native_touch_release_cancels_before_drag_or_buffer(self):
         release = BUTTON.split("public void OnPointerUp(", 1)[1].split("private void ReleasePointer(", 1)[0]
         self.assertLess(release.index("cancelled = CancelNativeRelease("),

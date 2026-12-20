@@ -92,6 +92,8 @@ namespace Aaris.MapReview
         private float nextProneSupportSample;
         private bool fireHeld;
         private bool semiShotQueued, touchShotQueued;
+        private int touchReleaseFrame = -1, tacticalTouchFrame = -1;
+        private AarisEquippedGun tacticalTouchGun;
         // Short trigger edges survive a cooldown / slow Android input frame,
         // but must not manufacture a delayed shot after a long reload.
         private const float SemiTapBufferSeconds = 0.16f;
@@ -109,14 +111,17 @@ namespace Aaris.MapReview
         public PlayerStance MovementStance => movementStance;
         public bool IsStanceTransitioning => stanceTransitioning;
         public bool FireHeld => fireHeld;
+        internal bool HasCommittedTacticalTouch => tacticalTouchFrame >= 0 &&
+            tacticalTouchFrame == Time.frameCount && tacticalTouchGun != null && tacticalTouchGun == equippedGun;
         internal bool HasDueFireInput
         {
             get
             {
-                if (!fireHeld && !semiShotQueued) return false;
+                if (!fireHeld && !semiShotQueued && !HasCommittedTacticalTouch) return false;
                 float now = Time.time;
                 if (now < nextAttack || !IsArmed) return false;
-                bool due = (equippedGun.Automatic && fireHeld) || semiShotQueued && now <= fireBufferUntil;
+                bool due = HasCommittedTacticalTouch || (equippedGun.Automatic && fireHeld) ||
+                    semiShotQueued && now <= fireBufferUntil;
                 return due && equippedGun.CanFireThisFrame(now) && AcceptsCombatInput;
             }
         }
@@ -208,6 +213,8 @@ namespace Aaris.MapReview
         {
             if (equippedGun != null) equippedGun.BreakAutomaticCadence();
             equippedGun = gun;
+            CancelCommittedTacticalTouch();
+            touchReleaseFrame = -1;
             // A weapon transition invalidates the previous unarmed wind-up.
             // Releasing Fire still permits contact; changing equipment does not.
             punchContactTime = -1f;
@@ -233,9 +240,13 @@ namespace Aaris.MapReview
             bool newPress = held && !fireHeld;
             if (newPress)
             {
+                CancelCommittedTacticalTouch();
+                touchReleaseFrame = -1;
                 var tactical = GetComponent<AarisOfflineTacticalHUD>();
                 if (tactical != null) tactical.CancelForWeaponAction();
             }
+            if (!held && fireHeld && touch && touchShotQueued)
+                touchReleaseFrame = Time.frameCount;
             fireHeld = held;
             // A released trigger edge retains its brief buffer until it
             // fires or expires. Continuous automatic cadence stops on lift.
@@ -263,6 +274,33 @@ namespace Aaris.MapReview
             if (Time.time < nextAttack || touchShotQueued) return;
             if (IsArmed) ShootEquippedWeapon();
             else QueuePunch();
+        }
+
+        // A completed touch tap which is already eligible to shoot belongs
+        // to this camera frame, even if the player immediately starts WALL
+        // or FRAG. This is not permission to replay a held or cooling-down
+        // trigger later: those are still cancelled by the tactical takeover.
+        internal AarisEquippedGun CaptureReadyReleasedTouch()
+        {
+            if (!AcceptsCombatInput || !IsArmed || fireHeld ||
+                Time.time < nextAttack || equippedGun.Reloading ||
+                !equippedGun.CanFireThisFrame(Time.time)) return null;
+            if (HasCommittedTacticalTouch) return tacticalTouchGun;
+            return touchReleaseFrame == Time.frameCount && touchShotQueued && semiShotQueued &&
+                Time.time <= fireBufferUntil ? equippedGun : null;
+        }
+
+        internal void RestoreReadyReleasedTouch(AarisEquippedGun gun)
+        {
+            if (gun == null || gun != equippedGun || !AcceptsCombatInput || !IsArmed) return;
+            tacticalTouchGun = gun;
+            tacticalTouchFrame = Time.frameCount;
+        }
+
+        internal void CancelCommittedTacticalTouch()
+        {
+            tacticalTouchFrame = -1;
+            tacticalTouchGun = null;
         }
 
         public bool ToggleCrouch() =>
@@ -622,7 +660,16 @@ namespace Aaris.MapReview
         // jump and collision-adjusted camera placement.
         internal void FireAfterCamera()
         {
-            if ((!fireHeld && !semiShotQueued) || !AcceptsCombatInput || !IsArmed) return;
+            bool committedTouch = HasCommittedTacticalTouch;
+            if (tacticalTouchFrame >= 0) CancelCommittedTacticalTouch(); // same-frame only, single attempt
+            if ((!fireHeld && !semiShotQueued && !committedTouch) ||
+                !AcceptsCombatInput || !IsArmed) return;
+            if (committedTouch)
+            {
+                if (Time.time >= nextAttack && equippedGun.CanFireThisFrame(Time.time))
+                    ShootEquippedWeapon();
+                return;
+            }
             // Keep a single edge through a short cooldown, including a fast
             // automatic tap released before this camera update.
             bool bufferedSemi = semiShotQueued && Time.time <= fireBufferUntil;
@@ -785,6 +832,8 @@ namespace Aaris.MapReview
             // backgrounding. Never let held fire, a buffered semi-auto tap or
             // a queued punch contact survive a control-authority interruption.
             fireHeld = false;
+            CancelCommittedTacticalTouch();
+            touchReleaseFrame = -1;
             if (equippedGun != null) equippedGun.BreakAutomaticCadence();
             semiShotQueued = touchShotQueued = false;
             fireBufferUntil = 0f;

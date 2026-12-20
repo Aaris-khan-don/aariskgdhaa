@@ -352,6 +352,7 @@ namespace Aaris.MapReview.Editor
                     if (!mobilePickup.gameObject.activeInHierarchy) return false;
                     VerifyFireHandoff();
                     VerifyCanceledJumpAndGrenadeRelease();
+                    VerifyReadyTapBeforeTactical();
                     Check(inventory.Current == firstHudGun && inventory.HasStowedGun, "Full slots require a deliberate tap to swap");
                     var suggested = (AarisWeaponPickup)Read(mobileLoot, "manualPickup");
                     Check(suggested != null && ((Text)Read(weaponHud, "pickupName")).text == suggested.Spec.displayName &&
@@ -647,6 +648,97 @@ namespace Aaris.MapReview.Editor
             Check(!tactical.GrenadeAiming && !(bool)Read(tactical, "grenadeReleaseAfterCamera") &&
                 (int)Read(tactical, "GrenadeCount") == before, "Input cancellation revokes a pending grenade release");
             Call(motor, "CancelJumpInput");
+        }
+
+        private static void VerifyReadyTapBeforeTactical()
+        {
+            var hud = Object.FindFirstObjectByType<AarisBattleHUD>();
+            var fire = hud.transform.Find("Mobile Battle Canvas/Safe Area/HUD Fire").GetComponent<AarisHudButton>();
+            AarisEquippedGun gun = inventory.Current;
+            var saved = gun.CaptureState();
+            float savedDeadline = (float)Read(battle, "nextAttack");
+            Require(saved.Spec != null && saved.Spec.magazineSize >= 3 && !saved.Reloading,
+                "TACTICAL_TAP_FIXTURE_REQUIRES_SETTLED_GUN");
+            int pointer = 90;
+            void Ready(bool cooling, bool automatic = false)
+            {
+                var spec = AarisWeaponCatalog.Get(automatic ? "SMG" : "Pistol");
+                Require(spec != null && spec.Valid && spec.automatic == automatic,
+                    "READY_TAP_AUTHORED_WEAPON_SPEC");
+                gun.Configure(new AarisWeaponState(spec, spec.magazineSize, spec.reserveAmmo,
+                    0f, cooling ? Time.time + .08f : 0f, false, saved.SpreadSeed));
+                battle.Equip(gun);
+            }
+            void TapFire()
+            {
+                var data = new PointerEventData(EventSystem.current)
+                { pointerId = pointer++, button = PointerEventData.InputButton.Left };
+                fire.OnPointerDown(data);
+                fire.OnPointerUp(data);
+            }
+            try
+            {
+                for (int mode = 0; mode < 2; mode++)
+                {
+                    Ready(false, mode == 1);
+                    int before = gun.Magazine;
+                    int sequence = battle.AttackSequence;
+                    TapFire();
+                    if (mode == 0)
+                    {
+                        gloo.BeginAim();
+                        Require(gloo.Aiming, "READY_TAP_WALL_AIM_REJECTED");
+                        Call(gloo, "ReleaseFromTouch");
+                        Check((bool)Read(gloo, "releaseAfterLook"), "WALL waits for a valid preceding same-frame shot");
+                    }
+                    else
+                    {
+                        tactical.SetGrenadeAim(true);
+                        Require(tactical.GrenadeAiming, "READY_TAP_GRENADE_AIM_REJECTED");
+                        Call(tactical, "CommitGrenadeAim");
+                        Check((bool)Read(tactical, "grenadeReleaseAfterCamera"),
+                            "FRAG waits for a valid preceding same-frame shot");
+                    }
+                    Check((bool)Read(battle, "HasCommittedTacticalTouch") && !battle.FireHeld &&
+                        gun.Magazine == before && battle.AttackSequence == sequence,
+                        "Completed ready tap is reserved for the final camera, not fired twice");
+                    Call(motor, "PlaceCamera", false);
+                    Call(battle, "FireAfterCamera");
+                    Call(battle, "FireAfterCamera");
+                    Check(gun.Magazine == before - 1 && battle.AttackSequence == sequence + 1 &&
+                        !(bool)Read(battle, "HasCommittedTacticalTouch"),
+                        "Fast tactical takeover preserves exactly one real shot with no replay");
+                    Call(tactical, "CancelTacticalInput");
+                }
+
+                Ready(true);
+                int coolingAmmo = gun.Magazine;
+                TapFire();
+                tactical.SetGrenadeAim(true);
+                Check(!(bool)Read(battle, "HasCommittedTacticalTouch") &&
+                    !(bool)Read(battle, "semiShotQueued"), "Cooling trigger is still cancelled by tactical takeover");
+                Call(battle, "FireAfterCamera");
+                Check(gun.Magazine == coolingAmmo, "Tactical takeover never bypasses the gun cooldown");
+                Call(tactical, "CancelTacticalInput");
+
+                Ready(false);
+                int canceledAmmo = gun.Magazine;
+                TapFire();
+                tactical.SetGrenadeAim(true);
+                Require((bool)Read(battle, "HasCommittedTacticalTouch"), "READY_TAP_CANCEL_FIXTURE");
+                Call(tactical, "CancelTacticalInput");
+                Call(battle, "FireAfterCamera");
+                Check(gun.Magazine == canceledAmmo && !(bool)Read(battle, "HasCommittedTacticalTouch"),
+                    "Focus or authority cancellation revokes even the ready same-frame reservation");
+            }
+            finally
+            {
+                Call(tactical, "CancelTacticalInput");
+                battle.InterruptForTacticalAction();
+                gun.Configure(saved);
+                battle.Equip(gun);
+                Set(battle, "nextAttack", savedDeadline);
+            }
         }
 
         private static void VerifyShortFireSwipe()
