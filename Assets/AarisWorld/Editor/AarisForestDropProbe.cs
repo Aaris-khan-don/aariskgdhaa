@@ -221,6 +221,23 @@ namespace Aaris.MapReview.Editor
             {
                 worstLanding = Mathf.Max(worstLanding, Vector3.Distance(camera.position, previous));
                 previous = camera.position;
+                // Keep the no-input baseline. On firing routes also exercise a
+                // small look correction on the first grounded frame, before
+                // the long canopy arm has settled into the shoulder view.
+                if (FireSweep && elapsed == 0)
+                {
+                    lastYaw = camera.eulerAngles.y;
+                    float gain = AarisThirdPersonPlayer.SwipeDegrees(Vector2.right, Screen.height).x;
+                    motor.ForwardLookDelta(new Vector2(.25f / gain, 0f));
+                }
+                if (FireSweep && elapsed == 1)
+                {
+                    float turned = Mathf.DeltaAngle(lastYaw, camera.eulerAngles.y);
+                    Debug.Log($"QA_LANDING_DRAG hz={hz} turn={turned:F4} step={worstLanding:F4}");
+                    // The shoulder blend also contributes a small positive yaw.
+                    if (!(turned > .20f && turned < .50f))
+                        throw new InvalidOperationException("Landing swipe delayed or applied twice");
+                }
                 if (elapsed < 2 * hz) return;
                 // Same native tree as the single-arm clearance fixture. Sweep
                 // both ways and repeat after the shoulder timer expires.
@@ -306,7 +323,7 @@ namespace Aaris.MapReview.Editor
             }
             if (hits == 0) throw new InvalidOperationException("Route missed the terrain-side obstacle");
             Debug.Log($"QA_ROUTE hz={hz} touches={hits} jumps={jumps} maxTreeStep={worst:F4} maxYawStep={worstTurn:F3} maxLandingStep={worstLanding:F4}");
-            // The controlled line lands without lateral input. Respect the
+            // The controlled line lands without movement input. Respect the
             // controller's 21 m/s handoff bound, allowing for float rounding.
             if (jumps != 0 || !float.IsFinite(worstLanding) || worstLanding > 21f / hz + .01f ||
                 worstTurn < 60f / hz || worstTurn > 240f / hz)
