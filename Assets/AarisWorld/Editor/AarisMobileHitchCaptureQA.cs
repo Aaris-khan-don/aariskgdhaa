@@ -414,8 +414,10 @@ namespace Aaris.MapReview.Editor
             catch (Exception ex) { Finish(false, ex.GetBaseException().ToString()); }
         }
 
+        // Reflection needs the optional probeOnly argument too. Exercise a
+        // real admission so the spacing and fairness counters advance.
         private static bool FitsBudget(object work, bool due) =>
-            (bool)budgetFits.Invoke(null, new object[] { work, due });
+            (bool)budgetFits.Invoke(null, new object[] { work, due, false });
 
         private static int BudgetCounter(string name) =>
             (int)budgetGate.GetProperty(name, HiddenStatic).GetValue(null);
@@ -612,18 +614,31 @@ namespace Aaris.MapReview.Editor
                 contentionStartedFrame = Time.frameCount;
                 budgetPhase = 10; return;
             }
-            bool accepted = FitsBudget(otherWork, true);
             int age = Time.frameCount - contentionStartedFrame;
-            if (age <= expiryFrames)
+            if (budgetPhase == 10)
             {
-                Need(!accepted, "OLDEST_LIVE_WAITER_ARBITRATION_WAS_BYPASSED");
-                if (age >= dueWaitFrames + 1) report.abandonedOldestInitiallyBlocks = true;
+                // The second caller starts one frame later. Its first
+                // eligible frame belongs to the older request, but an
+                // unclaimed offer cannot reserve the next free frame too.
+                bool accepted = FitsBudget(otherWork, true);
+                if (age <= dueWaitFrames + 1)
+                {
+                    Need(!accepted, "OLDEST_LIVE_WAITER_ARBITRATION_WAS_BYPASSED");
+                    if (age == dueWaitFrames + 1) report.abandonedOldestInitiallyBlocks = true;
+                    return;
+                }
+                Need(report.abandonedOldestInitiallyBlocks && accepted && age == dueWaitFrames + 2,
+                    "UNCLAIMED_OFFER_STRANDED_LIVE_WORK");
+                report.abandonedWaitAfterFrames = age;
+                budgetPhase = 11;
                 return;
             }
-            report.abandonedOldestExpires = accepted;
-            report.abandonedWaitAfterFrames = age;
-            Need(report.abandonedOldestInitiallyBlocks && accepted && age <= expiryFrames + 4,
-                "ABANDONED_OLDEST_WAITER_STRANDED_LIVE_WORK");
+            // Independently check expiry. A returning caller must start a
+            // fresh wait even though the shared spacing has elapsed.
+            if (age <= expiryFrames) return;
+            Need(age - report.abandonedWaitAfterFrames >= spacingFrames, "EXPIRY_CONTROL_INSIDE_COOLDOWN");
+            report.abandonedOldestExpires = !FitsBudget(concurrentWork[2], true);
+            Need(report.abandonedOldestExpires, "EXPIRED_WAITER_REUSED_STALE_TURN");
             Finish(true, "NATIVE_CPU_COUNTER_ALLOCATION_AND_FAIR_BUDGET_PROGRESS_CONTROLS_PASS");
         }
 
