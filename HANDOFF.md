@@ -1,3 +1,11 @@
+## 2026-12-20 — Gloo Wall gesture timing and shared touch snapshot
+
+[PR #386](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/386) merged as 3fa762087f9d6de39d011a32120928a2e6bee35d from 343464a3ef22ebec2b9cd5405cb701ae9607a5b0 on e9b9aa95779d4d9cfa3595e4034b2419583289b8. Passed 5 PR, 3 branch and 7 main workflows. Separate native gunplay workflow excluded this branch. Fast-forwarded the clean checkout and compared all four files. HEAD, origin/main and canonical main matched the tested tree d6577d19800be406df0a914290b2b324a7665b37.
+
+Android PreUpdate previews the actual wall finger’s unconsumed motion on either side of the screen. Use free look, then Fire, then wall motion for simultaneous drags. Reuse the HUD touch snapshot. Preserve release, shot timing and sensitivity. Before the patch a zero native delta could hide a real swipe, a stale delta could reserve a turn and wall travel could mask a smaller aim correction. Twelve two-finger replays now need two counted touch reads instead of four.
+
+Passed 43,110 Android streaming assertions, 606 each desktop and Editor, 853,492 native-work assertions, 253,797 diagnostics assertions, 142 Python tests and mobile hotpath checks. Additional controlled replay with production wall lookup passed owner, cancellation and missing HUD checks. Android and development compilation passed against Unity references. Editor retained three unrelated unused-field warnings. Device frame time and subjective touch response remain unmeasured. No package built.
+
 ## 2026-12-20 — Held fire, crouch reversals and Gloo Wall placement
 
 [PR #385](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/385) merged as e9b9aa95779d4d9cfa3595e4034b2419583289b8 from 35f5da37b25af3cd5678e43fa886c39d38c9dc04 on 56a2644026d006d4e1470c0901f293370ac17b67. All 11 main workflows passed. The clean checkout fast-forwarded to the merge. All nine changed files matched the tested copy and the merge tree matched 22ab00339da161419f08e7e1d4b03ce87018f6a0.
