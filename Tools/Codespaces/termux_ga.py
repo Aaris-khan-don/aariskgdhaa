@@ -19,7 +19,7 @@ import hashlib, os, pathlib, pwd, sys, tempfile
 os.umask(0o077)
 machine, digest = sys.argv[1:]
 if os.environ.get("CODESPACE_NAME", machine) != machine:
-    sys.exit("GA_MACHINE_CHANGED")
+    sys.exit("GA_TRANSFER_HOST_MISMATCH")
 data = sys.stdin.buffer.read(131073)
 if len(data) > 131072 or hashlib.sha256(data).hexdigest() != digest:
     sys.exit("GA_TRANSFER_FAILED")
@@ -84,13 +84,28 @@ def selected(c, start):
         raise SetupError("GA_HOSTING_ACCOUNT_CHANGED")
     info = c.verify_codespace_owner(c.gh_json(["api", "user/codespaces/" + chosen["machine"]],
                                              profile, transport_limit=25))
-    if (info["id"] != chosen.get("machine_id") or info["name"] != chosen["machine"]
-            or info["repository"]["full_name"].lower() != chosen["machine_repository"].lower()):
-        raise SetupError("GA_MACHINE_CHANGED")
+    if type(chosen.get("machine_id")) is not int or info["id"] != chosen["machine_id"]:
+        raise SetupError("GA_MACHINE_ID_MISMATCH")
+    if info["name"] != chosen["machine"]:
+        raise SetupError("GA_MACHINE_NAME_MISMATCH")
+    # GitHub can link an existing Codespace to the hosting user's fork.
+    # Reuse CD's lineage check on this one exact machine. Never list, select
+    # or fall back to another host. The audit input remains canonical main.
+    canonical = DEFAULT_MAIN.repository.lower()
+    fork = chosen["hosting_login"].lower() + "/" + canonical.split("/")[1]
+    original = str(chosen.get("machine_repository", "")).lower()
+    current = info["repository"]["full_name"].lower()
+    if original not in (canonical, fork) or current not in (canonical, fork):
+        raise SetupError("GA_REPOSITORY_MISMATCH")
+    if c.existing_codespace([info], profile) is not info:
+        raise SetupError("GA_REPOSITORY_ANCESTRY_UNVERIFIED")
     if info["state"] != "Available":
         if start and info["state"] in ("Shutdown", "Stopped"):
             return None
         raise SetupError("GA_CODESPACE_OFFLINE")
+    if current != original:
+        print("GA · उसी Codespace का GitHub fork सत्यापित। ऑडिट का स्रोत Unity-Game-Aris/main है।",
+              flush=True)
     return chosen
 
 

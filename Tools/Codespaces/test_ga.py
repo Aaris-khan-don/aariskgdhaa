@@ -272,22 +272,56 @@ ga.main(sys.argv[1:])
         self.addCleanup(c.close)
         profile = str(c.selection_path("a"*32).parent/"github-staging")
         chosen = dict(id="a"*32, hosting_user_id=9, hosting_login="user", hosting_profile=profile,
-                      machine="example-host", machine_id=11, machine_repository="owner/repo")
+                      machine="example-host", machine_id=11, machine_repository=phone.DEFAULT_MAIN.repository)
         c.read_codespace_selection = Mock(return_value=chosen)
         c.active_terminal_operation = Mock(return_value={**chosen, "command": "codespace"})
         c.github_user = Mock(return_value={"login": "user", "id": 9})
         c.gh_json = Mock(return_value=dict(name="example-host", id=11, state="Available",
-                         owner=dict(login="user", id=9), repository=dict(id=12, full_name="owner/repo")))
+                         owner=dict(login="user", id=9), repository=dict(id=phone.DEFAULT_MAIN.repository_id,
+                         full_name=phone.DEFAULT_MAIN.repository)))
         self.assertEqual(phone.selected(c, True), chosen)
         c.gh_json.assert_called_once_with(["api", "user/codespaces/example-host"], profile, transport_limit=25)
         c.lock.close()
         c.gh_json.return_value["id"] = 13
-        with self.assertRaisesRegex(SetupError, "MACHINE_CHANGED"):
+        with self.assertRaisesRegex(SetupError, "MACHINE_ID_MISMATCH"):
             phone.selected(c, True)
         c.lock.close()
         c.github_user.return_value["id"] = 10
         with self.assertRaisesRegex(SetupError, "ACCOUNT_CHANGED"):
             phone.selected(c, True)
+
+    def test_existing_host_can_be_linked_to_verified_fork(self):
+        c = Controller(base=self.root/"phone")
+        self.addCleanup(c.close)
+        chosen = dict(id="a"*32, hosting_user_id=9, hosting_login="user", hosting_profile="saved-host",
+                      machine="original-host", machine_id=11, machine_repository=phone.DEFAULT_MAIN.repository)
+        c.read_codespace_selection = Mock(return_value=chosen)
+        c.active_terminal_operation = Mock(return_value={**chosen, "command": "codespace"})
+        c.github_user = Mock(return_value={"login": "user", "id": 9})
+        host = dict(name="original-host", id=11, state="Available", owner=dict(login="user", id=9),
+                    repository=dict(id=99, full_name="user/Unity-Game-Aris"))
+        fork = dict(fork=True, id=99, owner=dict(id=9), parent=dict(id=phone.DEFAULT_MAIN.repository_id))
+        def api(args, profile, transport_limit):
+            self.assertEqual(profile, "saved-host")
+            self.assertEqual(args[0], "api")
+            return {"user/codespaces/original-host": host, "repos/user/Unity-Game-Aris": fork}[args[1]]
+        c.gh_json = Mock(side_effect=api)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIs(phone.selected(c, True), chosen)
+        self.assertEqual(c.gh_json.call_count, 2)
+        self.assertEqual(chosen["machine_repository"], phone.DEFAULT_MAIN.repository)
+        for change in ({"fork": False}, {"owner": {"id": 10}}, {"parent": {"id": 888}}, {"id": 77}):
+            c.lock.close()
+            with patch.dict(fork, change), self.assertRaisesRegex(SetupError, "ANCESTRY_UNVERIFIED"):
+                phone.selected(c, True)
+        for change, failure in (({"name": "other-host"}, "NAME_MISMATCH"), ({"id": 12}, "ID_MISMATCH"),
+                                ({"repository": dict(id=99, full_name="other/Unity-Game-Aris")}, "REPOSITORY_MISMATCH"),
+                                ({"owner": dict(login="user", id=123)}, "OWNER_OR_IDENTITY")):
+            c.lock.close()
+            c.gh_json.reset_mock()
+            with patch.dict(host, change), self.assertRaisesRegex(SetupError, failure):
+                phone.selected(c, True)
+            self.assertEqual(c.gh_json.call_count, 1)
 
     def test_private_transfer_and_ssh(self):
         c = Mock()
