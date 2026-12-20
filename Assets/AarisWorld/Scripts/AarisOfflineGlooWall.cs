@@ -192,6 +192,11 @@ namespace Aaris.MapReview
             if (aiming && motor != null) motor.ForwardLookDelta(delta, pointerId);
         }
 
+        internal void ReleaseDragOwner(int pointerId)
+        {
+            if (motor != null) motor.ReleaseForwardLookOwner(pointerId);
+        }
+
         public void CancelAim()
         {
             releaseAfterLook = false;
@@ -207,7 +212,7 @@ namespace Aaris.MapReview
             // is still in flight commit after the camera, in the same rendered
             // frame. Taps have no pending view change and commit immediately.
             if (aiming && motor != null && (motor.HasPendingLook || motor.LookFingerId >= 0 ||
-                motor.HasBufferedJump))
+                motor.HasBufferedJump || (tacticalHud != null && tacticalHud.HasCommittedTacticalTouch)))
                 releaseAfterLook = true;
             else ReleaseAndDeploy();
         }

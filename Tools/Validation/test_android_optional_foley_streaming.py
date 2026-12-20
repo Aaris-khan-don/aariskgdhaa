@@ -23,9 +23,9 @@ class AndroidAudioBootTest(unittest.TestCase):
         )[0]
         for key in ("plane_engine_loop", "jump_whoosh", "wind_rush_loop",
                     "canopy_glide_loop", "parachute_open", "parachute_land", "grenade_boom",
-                    "grenade_tick", "car_engine_loop"):
+                    "grenade_tick", "car_engine_loop", "vehicle_boom"):
             self.assertIn('key == "' + key + '"', immediate)
-        self.assertEqual(immediate.count('key == "'), 9)
+        self.assertEqual(immediate.count('key == "'), 10)
 
     def test_android_base_cues_are_serialized_off_first_frame(self):
         body = SOURCE.split("private IEnumerator LoadAndroidAudioAcrossFrames()", 1)[1].split(

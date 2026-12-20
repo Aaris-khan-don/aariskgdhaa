@@ -756,7 +756,18 @@ namespace Aaris.MapReview.Editor
                 // with the left pointer that this Editor can actually provide.
                 pointer = GrenadePointer(touch, PointerInputModule.kMouseLeftId);
                 ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+                // A fast aim-and-release uses the final camera, not the
+                // preview before this frame's look event. Simulate exactly
+                // the motor's placement barrier before the later HUD commit.
+                motor.ForwardLookDelta(new Vector2(11f, -3f));
                 ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerUpHandler);
+                Check((bool)Read(tactical, "grenadeReleaseAfterCamera") &&
+                    (int)Read(tactical, "GrenadeCount") == grenades,
+                    "Swipe/release queues grenade without early spending");
+                Call(motor, "PlaceCamera", false);
+                Check((bool)Call(tactical, "TryGetGrenadePreview", launch),
+                    "Deferred grenade preview uses finalized camera");
+                Call(tactical, "CompleteGrenadeRelease");
                 AarisOfflineFragGrenade grenade = null;
                 foreach (var candidate in Object.FindObjectsByType<AarisOfflineFragGrenade>(FindObjectsSortMode.None))
                     if ((GameObject)Read(candidate, "owner") == motor.gameObject) { grenade = candidate; break; }

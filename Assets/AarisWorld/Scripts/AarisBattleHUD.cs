@@ -252,7 +252,22 @@ namespace Aaris.MapReview
 
         internal void ForwardLookDelta(Vector2 pixels, int pointerId)
         {
-            if (IsVisible && player != null) player.ForwardLookDelta(pixels, pointerId);
+            // FIRE can serve as a WALL confirmation without becoming an
+            // active trigger. Never let that confirmation steal aim.
+            if (IsVisible && player != null && actions != null && actions.FireHeld)
+                player.ForwardLookDelta(pixels, pointerId);
+        }
+
+        internal void ReleaseLookOwner(int pointerId)
+        {
+            if (player != null) player.ReleaseForwardLookOwner(pointerId);
+        }
+
+        internal static void ReconcileBeforeMotor(AarisThirdPersonPlayer motor)
+        {
+            if (instance == null || instance.player != motor) return;
+            foreach (var button in instance.buttons)
+                if (button != null && button.HasPointers) button.ReconcilePhysicalPointers();
         }
 
         internal void Up(Action action)
@@ -268,8 +283,12 @@ namespace Aaris.MapReview
 
         internal void Cancel(Action action)
         {
-            if (action != Action.Fire) { Up(action); return; }
-            if (actions == null) return;
+            if (action == Action.Jump)
+            {
+                if (player != null) player.CancelJumpInput();
+                return;
+            }
+            if (action != Action.Fire || actions == null) return;
             foreach (var button in buttons)
                 if (button.Kind == Action.Fire && button.HasPointers) return;
             actions.InterruptForTacticalAction();

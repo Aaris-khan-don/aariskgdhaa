@@ -20,7 +20,8 @@ class OrphanedPointerRecovery(unittest.TestCase):
         self.assertIn("Release();", body)
         self.assertLess(body.index("if (EventSystem.current == null)"),
                         body.index("currentInputModule is StandaloneInputModule"))
-        self.assertIn("if (heldPointers.Count == 0) return;", body)
+        self.assertIn("if (heldPointers.Count == 0 || lastReconcileFrame == Time.frameCount) return;", body)
+        self.assertIn("lastReconcileFrame = Time.frameCount;", body)
 
     def test_vehicle_arrows_release_after_event_system_loss(self):
         body = ARROW[ARROW.index("private void LateUpdate()"):
@@ -67,7 +68,8 @@ class OrphanedPointerRecovery(unittest.TestCase):
         src = Path(__file__).resolve().parents[2] / "Assets/AarisWorld/Scripts"
         motor = (src / "AarisThirdPersonPlayer.cs").read_text()
         actions = (src / "AarisBattleActions.cs").read_text()
-        self.assertIn("if (fireDragPointer != pointerId) return;", motor)
+        self.assertIn("if (fireDragOwned && fireDragPointer != pointerId) return;", motor)
+        self.assertIn("fireDragPointer == pointerId) fireDragOwned = false;", motor)
         self.assertIn("pendingFireDrag += pixels;", motor)
         self.assertNotIn("if (fireDragFrame == Time.frameCount) return;", motor)
         self.assertIn("touchShotQueued = touch && IsArmed;", actions)
@@ -86,6 +88,57 @@ class OrphanedPointerRecovery(unittest.TestCase):
                 total[0] += delta[0]
                 total[1] += delta[1]
         self.assertEqual(total, [4,8])
+        # A release by the actual owner allows a later fresh drag, while
+        # a non-owner release never lets concurrent drags stack.
+        owner, total = None, 0
+        for kind, finger, travel in [("drag", 1, 8), ("drag", 2, 12),
+                                      ("release", 2, 0), ("drag", 2, 20),
+                                      ("release", 1, 0), ("drag", 2, 5)]:
+            if kind == "release":
+                if owner == finger: owner = None
+            elif owner is None or owner == finger:
+                owner = finger
+                total += travel
+        self.assertEqual(total, 13)
+
+    def test_ready_released_tap_crosses_tactical_boundary_once(self):
+        actions = (SCRIPTS / "AarisBattleActions.cs").read_text()
+        capture = actions.split("internal AarisEquippedGun CaptureReadyReleasedTouch()",1)[1].split(
+            "internal void RestoreReadyReleasedTouch",1)[0]
+        for token in ("fireHeld", "Time.time < nextAttack", "equippedGun.Reloading",
+                      "equippedGun.CanFireThisFrame(Time.time)", "touchReleaseFrame == Time.frameCount",
+                      "touchShotQueued && semiShotQueued"):
+            self.assertIn(token, capture)
+        fire = actions.split("internal void FireAfterCamera()",1)[1].split("private void QueuePunch()",1)[0]
+        self.assertLess(fire.index("CancelCommittedTacticalTouch();"), fire.index("if (committedTouch)"))
+        self.assertIn("if (Time.time >= nextAttack && equippedGun.CanFireThisFrame(Time.time))", fire)
+        cleanup = actions.split("private void CancelPendingCombatInput()",1)[1]
+        self.assertIn("CancelCommittedTacticalTouch();", cleanup)
+        tactical = (SCRIPTS / "AarisOfflineTacticalHUD.cs").read_text()
+        self.assertIn("motor.HasBufferedJump || HasCommittedTacticalTouch", tactical)
+        wall = (SCRIPTS / "AarisOfflineGlooWall.cs").read_text()
+        self.assertIn("tacticalHud.HasCommittedTacticalTouch", wall)
+
+    def test_missing_native_touch_release_cancels_before_drag_or_buffer(self):
+        release = BUTTON.split("public void OnPointerUp(", 1)[1].split("private void ReleasePointer(", 1)[0]
+        self.assertLess(release.index("cancelled = CancelNativeRelease("),
+                        release.index("if (!cancelled && dragAim"))
+        self.assertIn("found ? phase != TouchPhase.Ended : mobile || touchCount > 0;", release)
+        self.assertIn("ReleasePointer(eventData.pointerId, cancelled);", release)
+        self.assertIn("Application.isMobilePlatform", release)
+
+    def test_motor_reconciles_cancelled_jump_before_consuming_input(self):
+        motor = (SCRIPTS / "AarisThirdPersonPlayer.cs").read_text()
+        hud = (SCRIPTS / "AarisBattleHUD.cs").read_text()
+        self.assertLess(motor.index("AarisBattleHUD.ReconcileBeforeMotor(this);"),
+                        motor.index("ReadInput();"))
+        self.assertIn("player.CancelJumpInput();", hud)
+        clear = motor.split("internal void CancelJumpInput()",1)[1].split("}",1)[0]
+        self.assertIn("jumpUntil = -10f;", clear)
+        self.assertIn("jumpButtonHeld = false;", clear)
+        held = motor.split("public void SetJumpHeld(bool held)",1)[1].split("}",1)[0]
+        self.assertIn("if (held) RequestJump();", held)
+        self.assertNotIn("jumpUntil = -10f;", held)
 
     def test_inventory_buttons_require_a_fresh_hold_and_valid_release(self):
         for code, finger, commit in ((WALL, "holding", "wall.ReleaseFromTouch()"),

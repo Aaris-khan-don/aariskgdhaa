@@ -45,7 +45,7 @@ namespace Aaris.MapReview
             // sequence. It is not needed for the cold drop frame, but must be
             // resident before the player can reasonably reach the first fight.
             "first_kill", "one_more_kill",
-            "grenade_pin", "grenade_throw", "grenade_bounce", "grenade_boom", "grenade_tick",
+            "grenade_pin", "grenade_throw", "grenade_bounce", "grenade_boom", "grenade_tick", "vehicle_boom",
             "step_dirt", "step_road",
             "step_water", "jump_start", "land_thud", "smg_shot",
             "ar_shot", "battle_rifle_shot", "sniper_shot", "shotgun_shot",
@@ -266,7 +266,7 @@ namespace Aaris.MapReview
             return key == "plane_engine_loop" || key == "jump_whoosh" ||
                    key == "wind_rush_loop" || key == "canopy_glide_loop" ||
                    key == "parachute_open" || key == "parachute_land" || key == "grenade_boom" ||
-                   key == "grenade_tick" || key == "car_engine_loop";
+                   key == "grenade_tick" || key == "car_engine_loop" || key == "vehicle_boom";
         }
 
         // One Android audio staging pipeline. Both base cues and optional
@@ -383,7 +383,11 @@ namespace Aaris.MapReview
                 return softLandingFoley;
             // Direct starts and rapid rematches may beat the Android load
             // queue. Reuse resident short cues until the real clips arrive.
-            if (name == "grenade_pin" || name == "grenade_throw" || name == "grenade_bounce")
+            if (name == "vehicle_boom" &&
+                (!clips.TryGetValue(name, out AudioClip wreck) || wreck == null))
+                name = "grenade_boom";
+            if (name == "grenade_pin" || name == "grenade_throw" || name == "grenade_bounce" ||
+                name == "grenade_tick")
             {
                 if (clips.TryGetValue(name, out AudioClip grenade) && grenade != null) return grenade;
                 if (name == "grenade_throw" && clips.TryGetValue("jump_whoosh", out AudioClip air) &&
@@ -447,7 +451,7 @@ namespace Aaris.MapReview
             if (key == "empty_magazine") return 40;
             if (key == "magazine_latch" || key == "bolt_reload") return local ? 44 : 130;
             if (IsFootstep(key)) return local ? 70 : 54 + (int)Mathf.Clamp(distance, 0f, 35f);
-            if (key == "grenade_boom") return 72;
+            if (key == "grenade_boom" || key == "vehicle_boom") return 72;
             if (key == "grenade_tick") return 78;
             if (key == "grenade_throw") return distance <= 10f ? 76 : 120;
             if (key == "grenade_bounce" && distance <= 24f) return 84;
@@ -504,7 +508,7 @@ namespace Aaris.MapReview
                 !AarisLeafMotion.Finite(point)) return;
             bool local = IsLocalCue(name) && !forceWorld;
             bool shot = IsGunshot(name), footstep = IsFootstep(name);
-            bool explosion = name == "grenade_boom";
+            bool explosion = name == "grenade_boom" || name == "vehicle_boom";
             bool grenade = !local && (explosion || name == "grenade_throw" || name == "grenade_bounce" || name == "grenade_tick");
             AudioListener ear = grenade ? FindActiveListener() : null;
             float distanceSquared = local ? 0f :
@@ -1139,6 +1143,13 @@ namespace Aaris.MapReview
             AarisAudioDirector director = instance;
             if (director == null || !director.isActiveAndEnabled || !AarisLeafMotion.Finite(position)) return;
             director.OneShot("grenade_boom", position, 1f, forceWorld: true);
+        }
+
+        public static void VehicleExplosion(Vector3 position)
+        {
+            AarisAudioDirector director = instance;
+            if (director == null || !director.isActiveAndEnabled || !AarisLeafMotion.Finite(position)) return;
+            director.OneShot("vehicle_boom", position, 1f, forceWorld: true);
         }
 
         public static void GlooDeployed(Vector3 position)

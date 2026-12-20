@@ -543,7 +543,7 @@ def check() -> None:
     for fragment in (
         "eventData.button != PointerEventData.InputButton.Left",
         "currentInputModule is StandaloneInputModule",
-        "if (heldPointers.Count == 0) return;",
+        "if (heldPointers.Count == 0 || lastReconcileFrame == Time.frameCount) return;",
         "heldPointers.Add(id, Time.frameCount);",
         "if (!IsPointerPhysicallyHeld(contact.Key, contact.Value))",
         "ReleasePointer(stalePointers[i], true);",
@@ -581,9 +581,9 @@ def check() -> None:
     forwarded = motor.split("public void ForwardLookDelta(Vector2 pixels)", 1)[1]
     forwarded = forwarded.split("private void ReadInput()", 1)[0]
     assert "if (!isActiveAndEnabled" in forwarded
-    assert "if (fireDragPointer != pointerId) return;" in forwarded
+    assert "if (fireDragOwned && fireDragPointer != pointerId) return;" in forwarded
     assert "if (lookFinger >= 0) pendingFireDrag += pixels;" in forwarded
-    assert forwarded.index("if (fireDragPointer != pointerId) return;") < forwarded.index("Look(pixels);")
+    assert forwarded.index("if (fireDragOwned && fireDragPointer != pointerId) return;") < forwarded.index("Look(pixels);")
     assert "Look(pixels);" in forwarded
     assert "standaloneInputModule" not in hud  # Do not rely on arbitrary user-provided code.
     # Disabling the HUD releases held fire/jump and clears the singleton.

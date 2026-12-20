@@ -100,7 +100,7 @@ namespace Aaris.MapReview.Editor
                     "receiver-controller-contact", "receiver-controller-stationary",
                     "receiver-controller-grazing", "receiver-controller-approaching",
                     "receiver-controller-restored", "bot-front", "bot-reverse", "bot-graze",
-                    "bot-away", "bot-lethal", "bot-parked", "bot-miss", "swipe-density", "vehicle-weapon-health",
+                    "bot-away", "bot-lethal", "bot-parked", "bot-miss", "swipe-density", "vehicle-weapon-health", "vehicle-wreck-blast",
                     "bot-drive", "bot-fast", "bot-backup", "bot-dodge", "bot-blind",
                     "bot-overlap-front", "bot-overlap-reverse", "bot-overlap-stale", "bot-overlap-warp",
                     "bot-ledge", "bot-occluded", "bot-opposite-side", "bot-low-rail", "bot-head-beam", "bot-gap" };
@@ -112,6 +112,7 @@ namespace Aaris.MapReview.Editor
                         if (kind.StartsWith("bot-", StringComparison.Ordinal)) CheckBotStrike(kind);
                         else if (kind == "swipe-density") CheckSwipe();
                         else if (kind == "vehicle-weapon-health") CheckVehicleWeaponHealth();
+                        else if (kind == "vehicle-wreck-blast") CheckVehicleWreckBlast();
                         else if (kind.StartsWith("controller-", StringComparison.Ordinal) ||
                             kind.StartsWith("receiver-", StringComparison.Ordinal) || kind == "rigidbody-contact")
                             CheckPlayContact(kind);
@@ -162,6 +163,66 @@ namespace Aaris.MapReview.Editor
                 Require(!Hit(20f), "VEHICLE_NO_REPEATED_HIT");
                 car.RestoreStreamedDamage(1f);
                 Require(car.IsWrecked && car.CurrentHealth == 0f, "VEHICLE_WRECK_STREAM_PERSISTENCE");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        private static void CheckVehicleWreckBlast()
+        {
+            var root = new GameObject("Temporary wreck explosion QA");
+            try
+            {
+                var carObject = new GameObject("Wreck");
+                carObject.transform.SetParent(root.transform);
+                carObject.transform.position = Origin;
+                var car = carObject.AddComponent<AarisVehicleMotor>();
+                carObject.GetComponent<Rigidbody>().isKinematic = true;
+                carObject.AddComponent<BoxCollider>().size = new Vector3(2, 2, 3);
+                Vector3 blast = Origin + Vector3.up;
+                AarisOfflineHealth Target(string name, Vector3 offset)
+                {
+                    var health = Victim(root.transform, name);
+                    health.transform.position = blast + offset;
+                    health.gameObject.AddComponent<BoxCollider>().size = Vector3.one * .5f;
+                    return health;
+                }
+                var near = Target("Exposed", Vector3.right * 2);
+                var far = Target("Far exposed", Vector3.left * 4.5f);
+                var blocked = Target("Covered", Vector3.back * 4);
+                var outside = Target("Outside radius", Vector3.forward * 8);
+                Box(root.transform, "Solid cover", blast + Vector3.back * 2.5f,
+                    new Vector3(2, 3, .4f));
+                Box(near.transform, "Duplicate limb", near.transform.position + Vector3.up * .3f,
+                    Vector3.one * .5f);
+                var seated = Victim(carObject.transform, "Occupant without active capsule");
+                var session = seated.gameObject.AddComponent<AarisVehicleSession>();
+                Set(car, "driver", session);
+                var attacker = new GameObject("Attacker");
+                attacker.transform.SetParent(root.transform);
+                // Fill the broad-phase buffers without blocking the target rays.
+                for (int i = 0; i < 110; i++)
+                    Box(root.transform, "Dense debris " + i, blast + Vector3.up * 3f +
+                        new Vector3(i % 11 * .08f, i / 11 * .08f, 1), Vector3.one * .06f);
+                int hits = 0;
+                bool credit = false, explosion = false;
+                near.Damaged += (_, amount, who) => { hits++; credit = who == attacker; };
+                near.DamageReceived += (_, notice) => explosion =
+                    notice.Kind == AarisDamageKind.Explosion && notice.Origin == blast;
+                Physics.SyncTransforms();
+
+                car.ApplyDamage(AarisVehicleMotor.MaximumHealth, attacker);
+                float nearLoss = near.MaximumHealth - near.CurrentHealth;
+                float farLoss = far.MaximumHealth - far.CurrentHealth;
+                Require(car.IsWrecked && nearLoss > farLoss && farLoss > 0f &&
+                    nearLoss <= 90f, "WRECK_DISTANCE_FALLOFF");
+                Require(blocked.CurrentHealth == blocked.MaximumHealth &&
+                    outside.CurrentHealth == outside.MaximumHealth, "WRECK_COVER_AND_RANGE");
+                Require(hits == 1 && credit && explosion, "WRECK_ONCE_AND_ATTACKER_CREDIT");
+                Require(Mathf.Abs(seated.MaximumHealth - seated.CurrentHealth - 90f) < .001f,
+                    "WRECK_OCCUPANT_WITHOUT_COLLIDER");
+                car.ApplyDamage(100f, attacker);
+                Require(hits == 1 && Mathf.Abs(near.MaximumHealth - near.CurrentHealth - nearLoss) < .001f,
+                    "WRECK_IRREVERSIBLE_ONE_BLAST");
             }
             finally { Object.DestroyImmediate(root); }
         }

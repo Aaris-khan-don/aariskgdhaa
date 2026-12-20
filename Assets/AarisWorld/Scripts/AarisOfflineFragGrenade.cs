@@ -104,6 +104,8 @@ namespace Aaris.MapReview
             new Dictionary<IAarisDamageable, (float amount, Collider collider)>(96);
         private readonly List<MonoBehaviour> damageableScratch = new List<MonoBehaviour>(8);
         private Rigidbody body;
+        private Collider grenadeBodyCollider;
+        private CharacterController ignoredThrower;
         private GameObject owner;
         // Retain the world index for this flight even if the thrower dies
         // before the fuse ends. Resolve once, never for each exposed limb.
@@ -215,6 +217,7 @@ namespace Aaris.MapReview
 
         private void Launch(Rigidbody rigidbody, Vector3 velocity, GameObject thrower)
         {
+            ClearIgnoredThrower();
             body = rigidbody;
             owner = thrower;
             AarisThirdPersonPlayer throwerMotor = owner != null
@@ -233,10 +236,26 @@ namespace Aaris.MapReview
             if (owner != null)
             {
                 var playerCapsule = owner.GetComponent<CharacterController>();
-                var grenadeCollider = GetComponent<Collider>();
-                if (playerCapsule != null && grenadeCollider != null)
+                if (grenadeBodyCollider == null) grenadeBodyCollider = GetComponent<Collider>();
+                var grenadeCollider = grenadeBodyCollider;
+                if (playerCapsule != null && playerCapsule.enabled && playerCapsule.gameObject.activeInHierarchy &&
+                    grenadeCollider != null && grenadeCollider.enabled)
+                {
                     Physics.IgnoreCollision(grenadeCollider, playerCapsule, true);
+                    ignoredThrower = playerCapsule;
+                }
             }
+        }
+
+        private void ClearIgnoredThrower()
+        {
+            // Do not retain a previous thrower's collider across pool reuse,
+            // nor rely on PhysX's disable/enable handling of ignored pairs.
+            if (ignoredThrower != null && ignoredThrower.enabled && ignoredThrower.gameObject.activeInHierarchy &&
+                grenadeBodyCollider != null && grenadeBodyCollider.enabled &&
+                grenadeBodyCollider.gameObject.activeInHierarchy)
+                Physics.IgnoreCollision(grenadeBodyCollider, ignoredThrower, false);
+            ignoredThrower = null;
         }
 
         private void Update()
@@ -336,6 +355,7 @@ namespace Aaris.MapReview
             blastTargets.Clear();
             damageableScratch.Clear();
             System.Array.Clear(overlaps, 0, overlaps.Length);
+            ClearIgnoredThrower();
             owner = null;
             blastCover = null;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -356,7 +376,13 @@ namespace Aaris.MapReview
             Destroy(gameObject);
         }
 
-        private bool HasBlastLineOfSight(Vector3 origin, Vector3 destination, Transform target)
+        private bool HasBlastLineOfSight(Vector3 origin, Vector3 destination, Transform target) =>
+            IsBlastExposed(origin, destination, target, transform, blastCover, rays);
+
+        // Shared by projectile and vehicle explosions: streamed-out solid
+        // cover has exactly the same authority as active PhysX geometry.
+        internal static bool IsBlastExposed(Vector3 origin, Vector3 destination, Transform target,
+            Transform sourceRoot, AarisNearbyColliders blastCover, RaycastHit[] rays)
         {
             Vector3 delta = destination - origin;
             if (delta.sqrMagnitude < 0.0001f) return true;
@@ -378,7 +404,7 @@ namespace Aaris.MapReview
             {
                 RaycastHit hit = candidates[i];
                 Collider c = hit.collider;
-                if (c == null || c.transform.IsChildOf(transform) ||
+                if (c == null || (sourceRoot != null && c.transform.IsChildOf(sourceRoot)) ||
                     c.transform.IsChildOf(target) || target.IsChildOf(c.transform))
                     continue;
                 // Any solid obstruction before the victim blocks this explosion ray.

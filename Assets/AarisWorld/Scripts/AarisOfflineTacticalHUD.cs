@@ -120,7 +120,10 @@ namespace Aaris.MapReview
         private AarisGlooTouchButton wallTouch;
         private AarisFragTouchPreview fragTouch;
         private AarisGrenadeTrajectory grenadeTrajectory;
-        private bool grenadeAimRequested;
+        private bool grenadeAimRequested, grenadeReleaseAfterCamera;
+        private AarisBattleActions tacticalCombat;
+        internal bool HasCommittedTacticalTouch => tacticalCombat != null &&
+            tacticalCombat.HasCommittedTacticalTouch;
         private AarisWeaponLootWorld compoundLootWorld;
         private bool compoundSuppliesLoaded;
         public int GuaranteedCompoundCount { get; private set; }
@@ -224,6 +227,7 @@ namespace Aaris.MapReview
         private void Start()
         {
             motor = GetComponent<AarisThirdPersonPlayer>();
+            tacticalCombat = GetComponent<AarisBattleActions>();
             compoundLootWorld = FindFirstObjectByType<AarisWeaponLootWorld>();
             grenadeTrajectory = GetComponent<AarisGrenadeTrajectory>();
             if (grenadeTrajectory == null) grenadeTrajectory = gameObject.AddComponent<AarisGrenadeTrajectory>();
@@ -333,6 +337,7 @@ namespace Aaris.MapReview
                 if (wallTouch != null) wallTouch.CancelHold();
                 else if (gloo.Aiming) gloo.CancelAim();
                 if (fragTouch != null) fragTouch.Clear();
+                else SetGrenadeAim(false);
                 return;
             }
             if (Input.GetKeyDown(KeyCode.Q)) SetGrenadeAim(true);
@@ -405,13 +410,17 @@ namespace Aaris.MapReview
 
         public void SetGrenadeAim(bool held)
         {
-            if (held && (!AcceptsTacticalInput || fragGrenades <= 0 || Time.time < nextThrow)) return;
+            if (held && (grenadeReleaseAfterCamera || !AcceptsTacticalInput ||
+                fragGrenades <= 0 || Time.time < nextThrow)) return;
+            grenadeReleaseAfterCamera = false;
             grenadeAimRequested = held;
             if (held)
             {
                 if (wallTouch != null) wallTouch.CancelHold();
                 else if (gloo != null) gloo.CancelAim();
-                if (inventory != null) inventory.InterruptForTacticalAction();
+                // The previous trigger must not stay latched when the
+                // grenade takes over; Jump remains an independent action.
+                TransferCombatToTactical();
                 if (grenadeTrajectory != null) grenadeTrajectory.RefreshPreview();
             }
             else if (grenadeTrajectory != null) grenadeTrajectory.ResetForNewMatch();
@@ -421,8 +430,22 @@ namespace Aaris.MapReview
         // gloo, focus loss and pointer exit revoke this latch immediately.
         internal void CommitGrenadeAim()
         {
-            if (!grenadeAimRequested) return;
-            ThrowFrag();
+            if (!grenadeAimRequested || grenadeReleaseAfterCamera) return;
+            // Fast swipe/release or jump/release must use the camera and
+            // capsule that this same frame will actually display.
+            if (motor != null && (motor.HasPendingLook || motor.LookFingerId >= 0 ||
+                motor.HasBufferedJump || HasCommittedTacticalTouch))
+            {
+                grenadeReleaseAfterCamera = true;
+                return;
+            }
+            CompleteGrenadeRelease();
+        }
+
+        private void CompleteGrenadeRelease()
+        {
+            grenadeReleaseAfterCamera = false;
+            if (grenadeAimRequested) ThrowFrag();
             SetGrenadeAim(false);
         }
 
@@ -446,6 +469,7 @@ namespace Aaris.MapReview
 
         internal void CancelForWeaponAction()
         {
+            if (tacticalCombat != null) tacticalCombat.CancelCommittedTacticalTouch();
             CancelHealingForAction();
             SetGrenadeAim(false);
             if (fragTouch != null) fragTouch.Clear();
@@ -459,8 +483,18 @@ namespace Aaris.MapReview
             if (fragTouch != null) fragTouch.Clear();
             CancelHealingForAction();
             // Drop stale Fire ownership, not the independently held Jump.
+            TransferCombatToTactical();
+        }
+
+        private void TransferCombatToTactical()
+        {
+            if (tacticalCombat == null) tacticalCombat = GetComponent<AarisBattleActions>();
+            AarisEquippedGun released = tacticalCombat != null ?
+                tacticalCombat.CaptureReadyReleasedTouch() : null;
             AarisBattleHUD.ReleaseFirePointers();
             if (inventory != null) inventory.InterruptForTacticalAction();
+            else if (tacticalCombat != null) tacticalCombat.InterruptForTacticalAction();
+            if (tacticalCombat != null) tacticalCombat.RestoreReadyReleasedTouch(released);
         }
 
         public void ResetForNewMatch()
@@ -1761,12 +1795,16 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
+            // Execution order 250 follows the player camera at 20. Keep
+            // the same-frame release independent of the next input frame.
+            if (grenadeReleaseAfterCamera) CompleteGrenadeRelease();
             UpdateHealing();
             RefreshSafeArea();
         }
 
         internal void CancelTacticalInput()
         {
+            if (tacticalCombat != null) tacticalCombat.CancelCommittedTacticalTouch();
             SetGrenadeAim(false);
             StopHealing();
             SetSupplyCue(null);
@@ -1853,11 +1891,22 @@ namespace Aaris.MapReview
             if (wall == null) return;
             if (!CanCommitRelease(data.pointerId, out Touch touch))
             {
+                wall.ReleaseDragOwner(data.pointerId);
                 wall.CancelAim();
                 return;
             }
             if (AarisThirdPersonPlayer.TryFinishLook(touch, lastAimPosition, out Vector2 tail))
                 wall.DragAim(tail, data.pointerId);
+            else if (data.pointerId < 0 ||
+                (EventSystem.current != null && !(EventSystem.current.currentInputModule is StandaloneInputModule)))
+            {
+                // Mouse/synthetic modules have no native Touch. Consume the
+                // same coherent final displacement as the Fire button.
+                Vector2 remaining = data.position - lastAimPosition;
+                if (remaining.sqrMagnitude > 0f && Vector2.Dot(remaining, data.delta) > 0f)
+                    wall.DragAim(remaining, data.pointerId);
+            }
+            wall.ReleaseDragOwner(data.pointerId);
             wall.ReleaseFromTouch();
         }
 
@@ -1913,6 +1962,7 @@ namespace Aaris.MapReview
             // A real pointer or active aim is still cancelled immediately.
             if (holding == int.MinValue && (wall == null || !wall.Aiming))
                 return;
+            if (wall != null && holding != int.MinValue) wall.ReleaseDragOwner(holding);
             holding = int.MinValue;
             if (wall != null) wall.CancelAim();
         }

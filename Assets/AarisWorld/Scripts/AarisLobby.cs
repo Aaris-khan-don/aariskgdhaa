@@ -18,6 +18,9 @@ namespace Aaris.MapReview
         private static readonly Color Amber = new Color32(255, 206, 88, 255);
         private Camera view;
         private AudioSource lobbyMusic;
+        private AudioListener ownedListener;
+        private Coroutine lobbyMusicLoad;
+        private bool lobbyOpened, applicationPaused;
         private AarisCharacterVisual hero;
         private RectTransform controls;
         private Button previous, next;
@@ -71,31 +74,71 @@ namespace Aaris.MapReview
             BuildControls(start);
             Layout();
             StartCoroutine(LoadBackdrop());
-            StartCoroutine(LoadLobbyMusic());
+            lobbyOpened = true;
+            ResumeLobbyMusic();
         }
 
         private IEnumerator LoadLobbyMusic()
         {
             ResourceRequest request = Resources.LoadAsync<AudioClip>("SFX/lobby_ambience_loop");
             yield return request;
+            lobbyMusicLoad = null;
             var clip = request.asset as AudioClip;
             if (clip == null || !isActiveAndEnabled) yield break;
-            // Launch scene has its own short-lived camera; never introduce
-            // a second listener into the gameplay world.
-            if (FindFirstObjectByType<AudioListener>() == null)
-                gameObject.AddComponent<AudioListener>();
-            lobbyMusic = gameObject.AddComponent<AudioSource>();
-            lobbyMusic.playOnAwake = false;
-            lobbyMusic.spatialBlend = 0f;
-            lobbyMusic.loop = true;
-            lobbyMusic.volume = .36f;
-            lobbyMusic.clip = clip;
-            lobbyMusic.Play();
+            InstallLobbyMusic(clip);
         }
+
+        private void InstallLobbyMusic(AudioClip clip)
+        {
+            if (lobbyMusic == null)
+            {
+                lobbyMusic = gameObject.AddComponent<AudioSource>();
+                lobbyMusic.playOnAwake = false;
+                lobbyMusic.spatialBlend = 0f;
+                lobbyMusic.loop = true;
+                lobbyMusic.volume = .36f;
+            }
+            lobbyMusic.clip = clip;
+            ResumeLobbyMusic();
+        }
+
+        private void ResumeLobbyMusic()
+        {
+            if (!lobbyOpened || !isActiveAndEnabled || applicationPaused) return;
+            if (lobbyMusic == null)
+            {
+                if (lobbyMusicLoad == null) lobbyMusicLoad = StartCoroutine(LoadLobbyMusic());
+                return;
+            }
+
+            // FindFirstObjectByType also finds disabled listeners. Only a
+            // live listener can hear the lobby, and the one we own must
+            // never coexist with another active listener after resume.
+            bool externalListener = false;
+            foreach (var listener in FindObjectsByType<AudioListener>(FindObjectsSortMode.None))
+                if (listener != ownedListener && listener.isActiveAndEnabled)
+                { externalListener = true; break; }
+            if (ownedListener != null) ownedListener.enabled = !externalListener;
+            else if (!externalListener) ownedListener = gameObject.AddComponent<AudioListener>();
+            if (!lobbyMusic.isPlaying && lobbyMusic.clip != null) lobbyMusic.Play();
+        }
+
+        private void OnEnable() => ResumeLobbyMusic();
 
         private void OnDisable()
         {
+            if (lobbyMusicLoad != null)
+            {
+                StopCoroutine(lobbyMusicLoad);
+                lobbyMusicLoad = null;
+            }
             if (lobbyMusic != null) lobbyMusic.Stop();
+            if (ownedListener != null) ownedListener.enabled = false;
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused) ResumeLobbyMusic();
         }
 
         private IEnumerator LoadBackdrop()
@@ -283,7 +326,20 @@ namespace Aaris.MapReview
             changed = false;
         }
 
-        private void OnApplicationPause(bool paused) { if (paused) SaveSelection(); }
+        private void OnApplicationPause(bool paused)
+        {
+            applicationPaused = paused;
+            if (paused)
+            {
+                SaveSelection();
+                if (lobbyMusic != null) lobbyMusic.Pause();
+            }
+            else
+            {
+                if (lobbyMusic != null && isActiveAndEnabled) lobbyMusic.UnPause();
+                ResumeLobbyMusic();
+            }
+        }
 
         internal void Close()
         {

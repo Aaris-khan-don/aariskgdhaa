@@ -65,6 +65,13 @@ namespace Aaris.MapReview
                 AarisFallingLeaves.Explosion(position, radius, 10);
         }
 
+        internal static void NotifyVehicleExplosion(Vector3 position, float radius)
+        {
+            AarisAudioDirector.VehicleExplosion(position);
+            if (AddExplosion(position, radius) >= 0)
+                AarisFallingLeaves.Explosion(position, radius, 10);
+        }
+
         internal static int AddExplosion(Vector3 position, float radius)
         {
             if (owner == null || !Finite(position) || !Finite(radius) || radius <= 0f) return -1;
