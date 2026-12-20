@@ -24,6 +24,17 @@ class VisibleCarBounds(unittest.TestCase):
         self.assertEqual(section.count('AccumulateLocalBounds('), 2)
         self.assertNotIn('renderer.bounds', section)
 
+    def test_detached_gt_shell_skips_named_body_scan_but_keeps_fallback(self):
+        lamps = WORLD.split('Bounds lampBounds = bounds;', 1)[1].split(
+            'motor.ConfigureExteriorLights(lampBounds,', 1)[0]
+        gt, fallback = lamps.split('else if (record.type.useEmbeddedAuthoredWheels &&', 1)
+        self.assertIn('if (record.type.id == "GT" && record.type.useEmbeddedAuthoredWheels &&', gt)
+        self.assertIn('TryGetVisualBoundsLocal(root.transform, mesh.transform, out Bounds gtLampBounds)', gt)
+        self.assertIn('lampBounds = gtLampBounds;', gt)
+        self.assertNotIn('TryGetAuthoredLampBodyBounds(', gt)
+        self.assertIn('TryGetAuthoredLampBodyBounds(root.transform, mesh.transform,', fallback)
+        self.assertIn('lampBounds = bodyOnly;', fallback)
+
     def test_all_runtime_fit_points_share_visible_bounds(self):
         build = WORLD.split('private bool Build(', 1)[1].split('private void Update()', 1)[0]
         self.assertLess(build.index('if (!HasRenderableVehicleBody(renderers))'),

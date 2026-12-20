@@ -3111,13 +3111,15 @@ namespace Aaris.MapReview
             // authored wheel set passed inspection. Lamp placement is in the
             // same fitted local chassis space as the physical wheelbase.
             Bounds lampBounds = bounds;
-            if (record.type.useEmbeddedAuthoredWheels &&
-                TryGetAuthoredLampBodyBounds(root.transform, mesh.transform,
-                    lampBounds, out Bounds bodyOnly))
-                lampBounds = bodyOnly;
+            // The detached GT shell is authoritative when measurable. Only
+            // scan named body meshes if that measurement is unavailable.
             if (record.type.id == "GT" && record.type.useEmbeddedAuthoredWheels &&
                 TryGetVisualBoundsLocal(root.transform, mesh.transform, out Bounds gtLampBounds))
                 lampBounds = gtLampBounds;
+            else if (record.type.useEmbeddedAuthoredWheels &&
+                TryGetAuthoredLampBodyBounds(root.transform, mesh.transform,
+                    lampBounds, out Bounds bodyOnly))
+                lampBounds = bodyOnly;
             motor.ConfigureExteriorLights(lampBounds,
                 headlampGlassMaterial, headlampOnMaterial,
                 taillampGlassMaterial, brakeLampMaterial,
