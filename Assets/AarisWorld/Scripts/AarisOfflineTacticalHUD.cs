@@ -159,6 +159,13 @@ namespace Aaris.MapReview
         internal int WallCount => gloo != null ? gloo.Count : 0;
         internal int GrenadeCount => fragGrenades;
 
+        internal static bool TryGetWallDragOrigin(int id, out Vector2 origin)
+        {
+            origin = default;
+            return activeHud != null && activeHud.wallTouch != null &&
+                activeHud.wallTouch.TryGetDragOrigin(id, out origin);
+        }
+
         internal static bool CapturesScreenPosition(Vector2 position)
         {
             AarisOfflineTacticalHUD hud = activeHud;
@@ -1855,6 +1862,12 @@ namespace Aaris.MapReview
         private int holding = int.MinValue;
         private int pressFrame;
         private Vector2 lastAimPosition;
+
+        internal bool TryGetDragOrigin(int id, out Vector2 origin)
+        {
+            origin = lastAimPosition;
+            return holding == id && wall != null && wall.Aiming;
+        }
 
         public void Bind(AarisOfflineGlooWall value) => wall = value;
         public void OnPointerDown(PointerEventData data)

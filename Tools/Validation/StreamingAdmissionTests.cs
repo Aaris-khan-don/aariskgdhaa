@@ -67,6 +67,21 @@ namespace UnityEngine
         public bool TryReserveRetirement(float due) { /* FLIGHT_RETIRE */ }
 #endif
     }
+    public static class AarisHudButton
+    {
+        /* FRAME_TOUCH */
+        public static void ResetSnapshot() => sampledFrame = -1;
+    }
+    public static class AarisOfflineTacticalHUD
+    {
+        public static int wallDrag = -1;
+        public static Vector2 wallOrigin;
+        public static bool TryGetWallDragOrigin(int id, out Vector2 origin)
+        {
+            origin = wallOrigin;
+            return id == wallDrag;
+        }
+    }
     public static class AarisVehicleHUD
     {
         public static int arrow = -1;
@@ -89,7 +104,8 @@ namespace UnityEngine
     {
         public static Touch[] touches;
         public static int touchCount => touches.Length;
-        public static Touch GetTouch(int i) => touches[i];
+        public static int reads;
+        public static Touch GetTouch(int i) { reads++; return touches[i]; }
     }
     public static class Mathf
     {
@@ -180,6 +196,7 @@ internal static class StreamingAdmissionTests
         typeof(AarisMobileStreamingFrameGate).GetMethod("Reset",
             BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null);
 #endif
+        AarisHudButton.ResetSnapshot();
         SystemInfo.ram = ram; SystemInfo.gpu = gpu;
         Application.targetFrameRate = targetFps;
         Screen.resolution = new Resolution {
@@ -1327,7 +1344,7 @@ internal static class StreamingAdmissionTests
     private static void OwnedSwipeTiming()
     {
         // Exercise PreUpdate before the real owners advance their last position.
-        foreach (string owner in new[] { "foot", "flight", "fire" })
+        foreach (string owner in new[] { "foot", "flight", "fire", "wall" })
         foreach (float x in new[] { 315f, 980f })
         foreach (float pixels in new[] { 0f, 6f, 40f })
         {
@@ -1340,6 +1357,11 @@ internal static class StreamingAdmissionTests
             {
                 player.isActiveAndEnabled = false;
                 player.Flight = new AarisOfflineDrop { LookFingerId = 8, LastLookPosition = origin };
+            }
+            else if (owner == "wall")
+            {
+                AarisOfflineTacticalHUD.wallDrag = 8;
+                AarisOfflineTacticalHUD.wallOrigin = origin;
             }
             else if (owner == "fire")
             {
@@ -1363,8 +1385,47 @@ internal static class StreamingAdmissionTests
                     label + " admission");
             AarisBattleHUD.fireDrag = -1;
             AarisBattleHUD.fireOrigin = default;
+            AarisOfflineTacticalHUD.wallDrag = -1;
+            AarisOfflineTacticalHUD.wallOrigin = default;
         }
         AarisBattleHUD.InputPlayer = null;
+        Input.touches = Array.Empty<Touch>();
+    }
+
+    private static void WallDragTiming()
+    {
+        foreach (bool fire in new[] { false, true })
+        foreach (bool wallFirst in new[] { false, true })
+        foreach (float pixels in new[] { 0f, 6f, 40f })
+        {
+            Configure();
+            Frame(10);
+            var origin = new Vector2 { x = 910, y = 320 };
+            AarisBattleHUD.InputPlayer = new AarisThirdPersonPlayer {
+                LookFingerId = fire ? -1 : 3, LastLookPosition = origin };
+            AarisBattleHUD.fireDrag = fire ? 3 : -1;
+            AarisBattleHUD.fireOrigin = origin;
+            AarisOfflineTacticalHUD.wallDrag = 4;
+            AarisOfflineTacticalHUD.wallOrigin = origin;
+            var aim = new Touch { phase = TouchPhase.Moved, fingerId = 3,
+                position = new Vector2 { x = origin.x + pixels, y = origin.y } };
+            var wall = new Touch { phase = TouchPhase.Moved, fingerId = 4,
+                position = new Vector2 { x = origin.x - 40, y = origin.y },
+                deltaPosition = new Vector2 { x = -40 } };
+            Input.touches = wallFirst ? new[] { wall, aim } : new[] { aim, wall };
+            Input.reads = 0;
+            ReadGesture();
+            Check(AarisMobileStreamingFrameGate.CameraTurning, "Lost simultaneous wall aim");
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame == (pixels != 6f),
+                "Wall motion overrode the active aim owner");
+            // The motor and uGUI reconcile against this same snapshot.
+            Check(AarisHudButton.FrameTouch(1).fingerId == Input.touches[1].fingerId &&
+                AarisHudButton.FrameTouch(0).fingerId == Input.touches[0].fingerId && Input.reads == 2,
+                "Early gesture scan duplicated touch reads");
+        }
+        AarisBattleHUD.InputPlayer = null;
+        AarisBattleHUD.fireDrag = AarisOfflineTacticalHUD.wallDrag = -1;
+        AarisBattleHUD.fireOrigin = AarisOfflineTacticalHUD.wallOrigin = default;
         Input.touches = Array.Empty<Touch>();
     }
 
@@ -3302,6 +3363,7 @@ internal static class StreamingAdmissionTests
         StickTiming();
         ButtonDragTiming();
         OwnedSwipeTiming();
+        WallDragTiming();
         RoomStreamDuringTurn();
         RidgeApproach();
         RoomArtOnApproach();
