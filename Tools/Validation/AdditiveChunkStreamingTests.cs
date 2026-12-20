@@ -101,7 +101,7 @@ namespace UnityEngine.SceneManagement
         public static bool refuseNext;
         public static bool failPriority, throwNext;
         public static string activating;
-        public static int handle;
+        public static int handle, pendingHandle;
         public static int loadCount, unloadCount;
         public static Scene GetSceneByPath(string path)
         {
@@ -123,8 +123,21 @@ namespace UnityEngine.SceneManagement
         {
             if (pending != null) throw new InvalidOperationException("concurrent operation");
             unloadCount++;
+            pendingHandle = 0;
+            if (throwNext) { throwNext = false; throw new InvalidOperationException("unload refused"); }
             if (refuseNext) { refuseNext = false; return null; }
             pendingPath = path;
+            pendingLoad = false;
+            return pending = new AsyncOperation();
+        }
+        public static AsyncOperation UnloadSceneAsync(Scene scene)
+        {
+            if (pending != null) throw new InvalidOperationException("concurrent operation");
+            unloadCount++;
+            pendingHandle = scene.handle;
+            if (throwNext) { throwNext = false; throw new InvalidOperationException("unload refused"); }
+            if (refuseNext) { refuseNext = false; return null; }
+            pendingPath = scene.path;
             pendingLoad = false;
             return pending = new AsyncOperation();
         }
@@ -137,7 +150,7 @@ namespace UnityEngine.SceneManagement
         }
         public static void Reset()
         {
-            loaded.Clear(); pending = null; loadCount = unloadCount = 0;
+            loaded.Clear(); pending = null; loadCount = unloadCount = pendingHandle = 0;
             refuseNext = false;
             activating = null; handle = 1; failPriority = throwNext = false;
         }
@@ -189,7 +202,8 @@ namespace Aaris.MapReview
         internal enum Work { SceneLoad, SceneUnload, Index }
         internal static bool PaceOptionalWork => true;
         internal static long Timestamp() { return 1; }
-        internal static void RecordMeasuredWork(Work work, long start) { }
+        internal static int measuredWork;
+        internal static void RecordMeasuredWork(Work work, long start) { measuredWork++; }
         internal static bool TryClaimMeasuredWork(Work work, bool due = false) { return allowOptionalBuild; }
         internal static int requiredClaims;
         internal static int physicsClaims, teardownClaims, trackedSceneLoads;
@@ -228,6 +242,20 @@ internal static class AdditiveChunkStreamingTests
     {
         typeof(AarisAdditiveChunkStreamer).GetMethod(method,
             BindingFlags.NonPublic | BindingFlags.Instance).Invoke(instance, null);
+    }
+    private static object Invoke(AarisAdditiveChunkStreamer instance, string method,
+        params object[] values)
+    {
+        return typeof(AarisAdditiveChunkStreamer).GetMethod(method,
+            BindingFlags.NonPublic | BindingFlags.Instance).Invoke(instance, values);
+    }
+    private static T State<T>(AarisAdditiveChunkStreamer instance, int index, string field)
+    {
+        Array states = (Array)typeof(AarisAdditiveChunkStreamer).GetField("states",
+            BindingFlags.NonPublic | BindingFlags.Instance).GetValue(instance);
+        object state = states.GetValue(index);
+        return (T)state.GetType().GetField(field,
+            BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance).GetValue(state);
     }
     private static int ResidentCount(AarisAdditiveChunkStreamer instance)
     {
@@ -271,6 +299,7 @@ internal static class AdditiveChunkStreamingTests
         AarisMobileStreamingFrameGate.teardownClaims = 0;
         AarisMobileStreamingFrameGate.trackedSceneLoads = 0;
         AarisMobileStreamingFrameGate.retiredSceneNotifications = 0;
+        AarisMobileStreamingFrameGate.measuredWork = 0;
         AarisMobileStreamingFrameGate.LimitViewPrefetch = false;
         AarisMobileStreamingFrameGate.DistrictPrefetchHeld = false;
         AarisMobileStreamingFrameGate.allowOptionalBuild = true;
@@ -416,6 +445,58 @@ internal static class AdditiveChunkStreamingTests
         SceneManager.Finish();
         Frame(manager, target, 1.7f, 0f);
         Check(ResidentCount(manager) == 1, "a priority error must not orphan an accepted request");
+    }
+
+    private static void CheckDispatchOwnershipAndAccounting()
+    {
+        var target = new Transform();
+        ResetScene();
+        var manager = Make(target);
+        Frame(manager, target, 1f, 0f);
+        SceneManager.Finish();
+        Frame(manager, target, 1.1f, 0f);
+        int owned = State<int>(manager, 0, "ownedHandle");
+        Check(!(bool)Invoke(manager, "NeedsTransition", 0, true) &&
+            State<bool>(manager, 0, "loadedByThisStreamer") &&
+            !State<bool>(manager, 0, "externallyOwned") &&
+            State<int>(manager, 0, "ownedHandle") == owned,
+            "a loaded scene keeps this streamer's matching ownership");
+
+        // A root callback can replace the scene after NeedsTransition but
+        // before dispatch. The exact owned handle must be checked again.
+        SceneManager.handle = owned + 1;
+        Invoke(manager, "StartOperation", 0, false);
+        Check(SceneManager.unloadCount == 0 && SceneManager.pending == null &&
+            ResidentCount(manager) == 1 &&
+            State<bool>(manager, 0, "externallyOwned"),
+            "a same-path replacement cannot be unloaded by a stale owner");
+
+#if UNITY_6000_0_OR_NEWER
+        ResetScene();
+        manager = Make(target);
+        SceneManager.refuseNext = true;
+        Invoke(manager, "StartOperation", 0, true);
+        Check(AarisMobileStreamingFrameGate.measuredWork == 1,
+            "a null scene request still consumes measured frame work");
+
+        ResetScene();
+        manager = Make(target);
+        SceneManager.throwNext = true;
+        Invoke(manager, "StartOperation", 0, true);
+        Check(AarisMobileStreamingFrameGate.measuredWork == 1,
+            "a thrown load still consumes measured frame work");
+
+        ResetScene();
+        manager = Make(target);
+        Frame(manager, target, 1f, 0f);
+        SceneManager.Finish();
+        Frame(manager, target, 1.1f, 0f);
+        AarisMobileStreamingFrameGate.measuredWork = 0;
+        SceneManager.throwNext = true;
+        Invoke(manager, "StartOperation", 0, false);
+        Check(AarisMobileStreamingFrameGate.measuredWork == 1,
+            "a thrown unload still consumes measured frame work");
+#endif
     }
 
     private static void CheckCameraPrefetch()
@@ -827,6 +908,7 @@ internal static class AdditiveChunkStreamingTests
         }
 #endif
         CheckOperationOutcomes();
+        CheckDispatchOwnershipAndAccounting();
         CheckUnavailableScene();
         CheckCameraPrefetch();
         CheckDrivingPrefetch();

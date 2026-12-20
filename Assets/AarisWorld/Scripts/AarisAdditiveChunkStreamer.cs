@@ -847,7 +847,12 @@ namespace Aaris.MapReview
             if (load)
             {
                 if (!existing.IsValid()) return true;
-                if (existing.isLoaded) ReleaseOwnership(index, true);
+                if (existing.isLoaded)
+                {
+                    if (states[index].loadedByThisStreamer &&
+                        existing.handle == states[index].ownedHandle) return false;
+                    ReleaseOwnership(index, true);
+                }
                 else states[index].retryAt = Time.unscaledTime + Mathf.Max(.05f, pollSeconds);
                 return false;
             }
@@ -870,6 +875,18 @@ namespace Aaris.MapReview
         private void StartOperation(int index, bool load)
         {
             string path = chunks[index].scenePath;
+            Scene ownedScene = default(Scene);
+            if (!load)
+            {
+                ownedScene = SceneManager.GetSceneByPath(path);
+                bool resident = ownedScene.IsValid() && ownedScene.isLoaded;
+                if (!resident || !states[index].loadedByThisStreamer ||
+                    ownedScene.handle != states[index].ownedHandle)
+                {
+                    ReleaseOwnership(index, resident);
+                    return;
+                }
+            }
 #if UNITY_6000_0_OR_NEWER
             long startedAt = AarisMobileStreamingFrameGate.Timestamp();
 #endif
@@ -878,12 +895,22 @@ namespace Aaris.MapReview
             {
                 operation = load
                     ? SceneManager.LoadSceneAsync(path, LoadSceneMode.Additive)
-                    : SceneManager.UnloadSceneAsync(path);
+                    : SceneManager.UnloadSceneAsync(ownedScene);
             }
             catch (Exception ex)
             {
                 DelayRetry(index, ex);
                 return;
+            }
+            finally
+            {
+#if UNITY_6000_0_OR_NEWER
+                // SceneManager can spend synchronous main-thread time even
+                // when it throws or refuses the asynchronous operation.
+                AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                    load ? AarisMobileStreamingFrameGate.Work.SceneLoad :
+                    AarisMobileStreamingFrameGate.Work.SceneUnload, startedAt);
+#endif
             }
             if (operation == null)
             {
@@ -901,11 +928,6 @@ namespace Aaris.MapReview
             sharedSceneIsLoad = load;
             sharedSceneOperation = operation;
             AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(operation);
-#endif
-#if UNITY_6000_0_OR_NEWER
-            AarisMobileStreamingFrameGate.RecordMeasuredWork(
-                load ? AarisMobileStreamingFrameGate.Work.SceneLoad :
-                AarisMobileStreamingFrameGate.Work.SceneUnload, startedAt);
 #endif
             try { operation.priority = -1; }
             catch (Exception ex)

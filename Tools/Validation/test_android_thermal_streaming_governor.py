@@ -130,7 +130,8 @@ class AndroidThermalStreamingTests(unittest.TestCase):
         self.assertIn("loadIsUrgent = urgent;", WORLD)
         self.assertIn("if (unloadCell >= 0 && (loadCell < 0 || !loadIsUrgent))", WORLD)
         self.assertIn("SceneManager.LoadSceneAsync(path, LoadSceneMode.Additive)", WORLD)
-        self.assertIn("SceneManager.UnloadSceneAsync(path)", WORLD)
+        self.assertIn("SceneManager.UnloadSceneAsync(ownedScene)", WORLD)
+        self.assertIn("ownedScene.handle != states[index].ownedHandle", WORLD)
 
     def test_predicted_car_import_is_the_only_vehicle_path_modified(self):
         self.assertIn("if (closestType < 0 && predictedPrewarmPosition != playerPosition)", CARS)
