@@ -160,7 +160,7 @@ namespace Aaris.MapReview
         }
         internal float ProneGroundHeightOffset(Vector3 worldPosition)
         {
-            if (!proneSupportValid || proneGroundNormal.y < 0.5f) return 0f;
+            if (!visualSupportValid || proneGroundNormal.y < 0.5f) return 0f;
             Vector3 delta = worldPosition - transform.position;
             return -(proneGroundNormal.x * delta.x + proneGroundNormal.z * delta.z) /
                 proneGroundNormal.y;
@@ -253,9 +253,10 @@ namespace Aaris.MapReview
             if (!held && (!IsArmed || equippedGun.Automatic))
             {
                 if (equippedGun != null) equippedGun.BreakAutomaticCadence();
-                if (!touch || !touchShotQueued)
+                if (!touch || !touchShotQueued || !IsArmed)
                 {
                     semiShotQueued = touchShotQueued = false;
+                    touchReleaseFrame = -1;
                     fireBufferUntil = 0f;
                 }
             }
@@ -760,11 +761,15 @@ namespace Aaris.MapReview
         {
             Vector3 origin = transform.position + Vector3.up *
                 (stance == PlayerStance.Prone ? 0.4f : stance == PlayerStance.Crouching ? 0.73f : 1.15f);
-            Vector3 center = origin + transform.forward * (punchReach * 0.58f);
+            Vector3 forward = transform.forward;
+            // Cover the whole swing from contact to maximum reach. Keep the
+            // original lateral limit when the configured reach is longer.
+            float radius = punchReach * 0.5f;
+            Vector3 center = origin + forward * radius;
             // Include other players even if they share the saved player's layer;
             // skip ONLY colliders belonging to this player in the hit loop.
             int mask = Physics.DefaultRaycastLayers;
-            int count = Physics.OverlapSphereNonAlloc(center, 0.48f, nearHits, mask,
+            int count = Physics.OverlapSphereNonAlloc(center, radius, nearHits, mask,
                 QueryTriggerInteraction.Ignore);
             // Full NonAlloc buffers are unordered. A target beyond the first
             // 32 foliage/house colliders must not make a valid punch vanish.
@@ -774,39 +779,56 @@ namespace Aaris.MapReview
             if (count >= nearHits.Length)
             {
                 punchHits = crowdedHits;
-                count = Physics.OverlapSphereNonAlloc(center, 0.48f, crowdedHits,
+                count = Physics.OverlapSphereNonAlloc(center, radius, crowdedHits,
                     mask, QueryTriggerInteraction.Ignore);
                 if (count >= crowdedHits.Length)
                 {
-                    punchHits = Physics.OverlapSphere(center, 0.48f, mask,
+                    punchHits = Physics.OverlapSphere(center, radius, mask,
                         QueryTriggerInteraction.Ignore);
                     count = punchHits.Length;
                 }
             }
             int best = -1;
+            Vector3 point = origin;
             float distance = float.MaxValue;
             for (int i = 0; i < count; i++)
             {
                 var collider = punchHits[i];
                 if (collider == null || collider.transform.IsChildOf(transform)) continue;
-                Vector3 nearest = collider.ClosestPoint(origin);
-                Vector3 candidateOffset = nearest - origin;
-                if (candidateOffset.sqrMagnitude > punchReach * punchReach ||
-                    Vector3.Dot(transform.forward, candidateOffset) < 0.1f) continue;
-                // Non-damageable vegetation or cover must not absorb a punch.
-                // The separate raycast still prevents hitting through cover.
-                float candidateDistance = candidateOffset.sqrMagnitude;
-                if (candidateDistance >= distance) continue;
+                // ClosestPoint does not support non-convex level geometry.
+                // Only test actual receivers, and require a real surface hit.
                 IAarisDamageable receiver = FindPunchReceiver(collider);
-                if (receiver != null && HasPunchLineOfSight(origin, nearest, receiver, mask))
+                if (receiver == null) continue;
+                Vector3 nearest;
+                if (collider is TerrainCollider || collider is MeshCollider mesh && !mesh.convex)
+                {
+                    if (!collider.Raycast(new Ray(origin, forward), out RaycastHit hit, punchReach) &&
+                        !collider.Raycast(new Ray(origin, collider.bounds.center - origin), out hit, punchReach))
+                        continue;
+                    nearest = hit.point;
+                }
+                else nearest = collider.ClosestPoint(origin);
+                Vector3 candidateOffset = nearest - origin;
+                float candidateDistance = candidateOffset.sqrMagnitude;
+                if (candidateDistance >= distance || candidateDistance > punchReach * punchReach) continue;
+                float ahead = Vector3.Dot(forward, candidateOffset);
+                if (candidateDistance < 1e-8f)
+                {
+                    // An interior ClosestPoint equals the origin. Resolve facing
+                    // from the receiver without inventing a distant contact.
+                    if (Vector3.Dot(forward, collider.bounds.center - origin) <= 0f) continue;
+                }
+                else if (ahead <= 0f || ahead * ahead < 0.01f * candidateDistance ||
+                    candidateDistance - ahead * ahead > 0.48f * 0.48f) continue;
+                if (HasPunchLineOfSight(origin, nearest, receiver, mask))
                 {
                     distance = candidateDistance;
                     best = i;
+                    point = nearest;
                 }
             }
             if (best < 0) return;
             Collider victim = punchHits[best];
-            Vector3 point = victim.ClosestPoint(origin);
             // An impact sound is not a swing sound: trigger it only if the
             // punch actually passed overlap, reach and wall-occlusion tests.
             AarisAudioDirector.Punch(point);
@@ -817,7 +839,7 @@ namespace Aaris.MapReview
             IAarisDamageable receiver, int mask)
         {
             Vector3 delta = destination - origin;
-            if (delta.sqrMagnitude <= 0.0025f) return true;
+            if (delta.sqrMagnitude < 1e-8f) return true;
             float length = delta.magnitude;
             // Keep the larger scratch after a crowded contact. The shared query
             // still returns all hits when even the retained buffer saturates.

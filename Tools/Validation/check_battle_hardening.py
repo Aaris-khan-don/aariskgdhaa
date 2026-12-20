@@ -243,9 +243,13 @@ def audit() -> None:
     assert "Collider[] punchHits = nearHits;" in punch
     assert "if (count >= nearHits.Length)" in punch
     assert "punchHits = crowdedHits;" in punch
-    assert "Physics.OverlapSphereNonAlloc(center, 0.48f, crowdedHits," in punch
+    assert "float radius = punchReach * 0.5f;" in punch
+    assert "Vector3 center = origin + forward * radius;" in punch
+    assert "Physics.OverlapSphereNonAlloc(center, radius, nearHits," in punch
+    assert "Physics.OverlapSphereNonAlloc(center, radius, crowdedHits," in punch
+    assert "candidateDistance - ahead * ahead > 0.48f * 0.48f" in punch
     assert "if (count >= crowdedHits.Length)" in punch
-    assert "punchHits = Physics.OverlapSphere(center, 0.48f, mask," in punch
+    assert "punchHits = Physics.OverlapSphere(center, radius, mask," in punch
     assert "count = punchHits.Length;" in punch
     assert "var collider = punchHits[i];" in punch
     assert "Collider victim = punchHits[best];" in punch
