@@ -22,7 +22,8 @@ namespace Aaris.MapReview
         private const float GroundLod = .68f;
         private const float ReliefLod = .50f;
         private static readonly int GrassRangeId = Shader.PropertyToID("_AarisGrassInvRangeSq");
-        private float savedGrassRange, appliedGrassRange;
+        private float savedGrassRange, appliedGrassRange, appliedGrassEnd;
+        private int grassStepFrame = -1;
         private bool ownsGrassRange;
 
         // A fast target that never worked should not recur. A sustained
@@ -432,6 +433,8 @@ namespace Aaris.MapReview
         internal bool ExpandedThisFrame => tiles.Length > 1 && lastExpansionFrame == Time.frameCount;
         internal bool TargetSettling => msaaSettleRemaining > 0f;
         internal int GroundRangeTier { get; private set; }
+        internal bool GroundGrassPending => ownsTemporaryGround && !releasingVegetation &&
+            GroundRangeTier == 0 && ownsGrassRange && appliedGrassEnd < GrassEndFor(WideDetails * MaxScopeMultiplier);
 
         internal AarisMobileWorldBudget(UniversalRenderPipelineAsset asset, Terrain[] terrain,
             bool preview = false, bool adreno610 = false)
@@ -492,16 +495,43 @@ namespace Aaris.MapReview
             SetGrassRange(WideDetails);
         }
 
-        // Scopes retain their own 4 m margin throughout the transition.
-        internal void SetGrassRange(float metres)
+        private float GrassEndFor(float metres) => metres > WideDetails ? metres - 4f : wideGrassEnd;
+
+        // Bound a single step even after a long frame or resume.
+        private static float ScopeGrassStep(float previous, float target, float dt) =>
+            Mathf.Min(target, previous + 100f * Mathf.Clamp(dt, 0f, .05f));
+
+        // A prepared scope can reveal up to 32 m of denser detail. Move
+        // both shaders together without re-opening the native tile queue.
+        // Contractions must fit the new native range in this very frame.
+        internal void AdvanceGrassRange(float metres)
         {
-            float end = metres > WideDetails ? metres - 4f : wideGrassEnd;
+            float end = GrassEndFor(metres);
+            if (ownsGrassRange && end == appliedGrassEnd) return;
+            if (metres > WideDetails && ownsGrassRange && end > appliedGrassEnd &&
+                AarisDistantGrass.Available)
+            {
+                // A cancelled profile release and the camera can both
+                // reapply the same tier during one frame.
+                if (grassStepFrame == Time.frameCount) return;
+                grassStepFrame = Time.frameCount;
+                end = ScopeGrassStep(appliedGrassEnd, end, Time.unscaledDeltaTime);
+            }
+            ApplyGrassEnd(end);
+        }
+
+        internal void SetGrassRange(float metres) =>
+            ApplyGrassEnd(GrassEndFor(metres));
+
+        private void ApplyGrassEnd(float end)
+        {
             float next = 1f / (end * end);
             if (tiles.Length == 0 || (ownsGrassRange && next == appliedGrassRange)) return;
             float current = Shader.GetGlobalFloat(GrassRangeId);
             if (ownsGrassRange && current != appliedGrassRange) return;
             if (!ownsGrassRange) savedGrassRange = current;
             ownsGrassRange = true;
+            appliedGrassEnd = end;
             appliedGrassRange = next;
             if (current != next) Shader.SetGlobalFloat(GrassRangeId, next);
         }
@@ -524,7 +554,12 @@ namespace Aaris.MapReview
         // and the permanent profile must keep their own vegetation settings.
         internal void SetGroundRangeTier(int tier, bool paceGrowth = false)
         {
-            if (vegetationLimited && (!ownsTemporaryGround || (tier == GroundRangeTier && !groundRangePending))) return;
+            if (vegetationLimited && !ownsTemporaryGround) return;
+            if (vegetationLimited && tier == GroundRangeTier && !groundRangePending)
+            {
+                if (tier == 0) AdvanceGrassRange(WideDetails * MaxScopeMultiplier);
+                return;
+            }
             float trees = tier == 2 ? BusyTrees : tier == 1 ? WideTrees : WideTrees * MaxScopeMultiplier;
             float details = tier == 0 ? WideDetails * MaxScopeMultiplier : PressureDetails;
             float billboards = tier == 2 ? 40f : tier == 1 ? 55f : 85f;
@@ -543,7 +578,7 @@ namespace Aaris.MapReview
             if (!groundRangePending)
             {
                 GroundRangeTier = tier;
-                SetGrassRange(details);
+                AdvanceGrassRange(details);
             }
         }
 

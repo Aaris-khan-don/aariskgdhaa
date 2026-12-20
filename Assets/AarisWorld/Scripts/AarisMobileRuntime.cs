@@ -1254,7 +1254,10 @@ namespace Aaris.MapReview
             if (pastGrace && worldPressure.Heavy && Time.timeScale > 0f &&
                 startupDrop != null && startupDrop.HasLanded)
                 temporary.EndFlightPreview();
-            bool manageRange = pastGrace && (worldPressure.LimitDistantWork || temporary.GroundRangeTier > 0);
+            // Tier zero can be ready on all tiles before the shader fade
+            // finishes. Keep advancing it when distance pressure clears.
+            bool manageRange = pastGrace && (worldPressure.LimitDistantWork ||
+                temporary.GroundRangeTier > 0 || temporary.GroundGrassPending);
             bool ground = (worldPressure.LimitDistantWork || AarisChunkHlodGroup.Limited || manageRange) &&
                 Time.timeScale > 0f &&
                 startupDrop != null && startupDrop.HasLanded && scopedViewPlayer != null;
@@ -1313,11 +1316,15 @@ namespace Aaris.MapReview
             bool changed = vegetationRecoveryPending || busy != appliedBusyView || compactGrass != appliedCompactGrass ||
                 highView != appliedHighView || critical != appliedCriticalView || meadow != appliedMeadow;
             float now = Time.unscaledTime;
-            // Poll cheaply in normal view. During zoom, contract the range
-            // on the frame the lens widens so the view never keeps a wide
-            // field and the expanded tree radius together for several frames.
-            if (!changed && scopedVegetationTier == 0 &&
-                (now < nextScopedViewCheck || AarisMobileStreamingFrameGate.CameraTurning)) return;
+            // An aim begun just after an idle poll used to wait up to
+            // 160 ms before even requesting the first tile. The stored
+            // shoulder blend needs no camera query while walking normally.
+            if (!changed && scopedVegetationTier == 0)
+            {
+                if (AarisMobileStreamingFrameGate.CameraTurning) return;
+                if (now < nextScopedViewCheck && (!scopedVegetationRangeAvailable ||
+                    scopedViewPlayer == null || scopedViewPlayer.AimPresentation <= 0f)) return;
+            }
             int desired = 0;
             Camera camera = scopedViewPlayer != null ? scopedViewPlayer.AimCamera : null;
             if (scopedVegetationRangeAvailable && !highView && camera != null && camera.isActiveAndEnabled && !camera.orthographic &&
@@ -1331,7 +1338,13 @@ namespace Aaris.MapReview
             // Poll the wide view slowly, but retry a blocked narrow lens on
             // the next frame. Recompute the tier in case the player unscopes.
             if (desired == 0) nextScopedViewCheck = now + 0.16f;
-            if (!changed && desired == scopedVegetationTier) return;
+            if (!changed && desired == scopedVegetationTier)
+            {
+                if (desired != 0)
+                    worldBudget.AdvanceGrassRange(ScopedVegetationDistance(
+                        AarisMobileWorldBudget.WideDetails, float.PositiveInfinity, desired));
+                return;
+            }
             // Growing the native view is optional work. Shrink immediately
             // when the scope closes, the frustum widens or the phone heats up.
             // Finish a pressure transition before admitting a zoom expansion.
@@ -1429,7 +1442,7 @@ namespace Aaris.MapReview
             }
             // Do not expose the seam between a newly grown and a waiting tile.
             if (!vegetationRecoveryPending || desired == 0)
-                worldBudget.SetGrassRange(ScopedVegetationDistance(
+                worldBudget.AdvanceGrassRange(ScopedVegetationDistance(
                     AarisMobileWorldBudget.WideDetails, float.PositiveInfinity, desired));
         }
 

@@ -138,7 +138,7 @@ static class AarisChunkHlodGroup
     public static void LimitDistantProxies(bool value, Vector3 eye) { Limited = value; }
 }
 sealed class Camera { public Transform transform = new Transform(); public bool isActiveAndEnabled = true, orthographic; public float fieldOfView = 60f, aspect = 1.8f; }
-sealed class AarisThirdPersonPlayer { public Camera AimCamera; public float AimLookScale = 1f; }
+sealed class AarisThirdPersonPlayer { public Camera AimCamera; public float AimLookScale = 1f, AimPresentation; }
 sealed class AarisOfflineDrop
 {
     public enum DropPhase { InPlane, Freefall, Opening, Gliding, Landing, Landed }
@@ -224,10 +224,10 @@ static class MobileDiagnosticsTests
             AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress = false;
             AarisMobileStreamingFrameGate.ContinuationAvailable = true;
         }
-        private void Tick(int frame, bool available = true, float dt = 1f / 30f)
+        private void Tick(int frame, bool available = true, float dt = 1f / 30f, float clockHz = 30f)
         {
             Time.frameCount = frame;
-            Time.unscaledTime = frame / 30f;
+            Time.unscaledTime = frame / clockHz;
             Time.unscaledDeltaTime = dt;
             AarisMobileStreamingFrameGate.Available = available;
             AarisMobileStreamingFrameGate.Claimed = false;
@@ -597,6 +597,105 @@ static class MobileDiagnosticsTests
             Require(f.scopedVegetationTier == 0 && Array.TrueForAll(f.terrains, t => t.treeDistance == 360f),
                 "Canceled zoom expanded after the turn");
             f.worldBudget.Restore();
+        }
+
+        private static float GrassEnd() => 1f / (float)Math.Sqrt(Shader.GrassRange);
+
+        private static void TestScopedGrassRamp()
+        {
+            AarisDistantGrass.Available = true;
+            foreach (int fps in new[] { 15, 20, 30, 60, 90, 120 })
+            {
+                var f = BudgetPhone(12f, 720);
+                var player = f.scopedViewPlayer;
+                float dt = 1f / fps;
+                int frame = 0;
+                f.Tick(++frame, true, dt, fps);
+                // Start immediately after a settled wide-view poll. Two
+                // interaction frames and a pan still own their reservations.
+                f.Tick(++frame, true, dt, fps);
+                player.AimCamera.fieldOfView = 16f;
+                player.AimLookScale = .23f;
+                player.AimPresentation = .7f;
+                f.Tick(++frame, false, dt, fps);
+                AarisMobileStreamingFrameGate.CameraTurning = true;
+                f.Tick(++frame, true, dt, fps);
+                AarisMobileStreamingFrameGate.CameraTurning = false;
+                Require(Array.TrueForAll(f.terrains, t => t.detailObjectDistance == 40f),
+                    "Aiming bypassed the busy frame or camera turn");
+                int clear = frame + 1, first = 0, steps = 0;
+                float maxStep = 0f;
+                for (int i = 0; i < fps + 12; ++i)
+                {
+                    float previous = GrassEnd();
+                    f.Tick(++frame, true, dt, fps);
+                    float end = GrassEnd();
+                    int grown = Array.FindAll(f.terrains, t => t.detailObjectDistance == 68f).Length;
+                    if (grown != 0 && first == 0) first = frame;
+                    Require(grown == 4 || end == 40f, "Raised grass on a waiting tile");
+                    Require(end >= previous && end <= 64f, "Scope ramp overshot or went backwards");
+                    if (end > previous) steps++;
+                    maxStep = Math.Max(maxStep, end - previous);
+                }
+                Console.WriteLine("SCOPE_GRASS hz=" + fps + " extraWait=" + (first - clear) +
+                    " steps=" + steps + " maxStep=" + maxStep);
+                Require(first == clear, "An active lens waited for the idle poll");
+                Require(steps >= 5 && maxStep <= 5.001f && GrassEnd() == 64f,
+                    "Scope replaced the whole grass band in one frame");
+                int writes = Shader.Writes, requests = AarisMobileStreamingFrameGate.Requests;
+                for (int i = 0; i < 6; ++i) f.Tick(++frame, true, dt, fps);
+                Require(writes == Shader.Writes && requests == AarisMobileStreamingFrameGate.Requests,
+                    "Settled scope kept issuing work");
+                player.AimLookScale = 1f;
+                player.AimCamera.fieldOfView = 60f;
+                f.Tick(++frame, false, dt, fps);
+                Require(GrassEnd() == 40f, "Wide lens retained an unsafe fade");
+                // A blocked frame may close the lens in the middle of the
+                // second ramp. There must be no carry-over on the next tick.
+                player.AimLookScale = .23f;
+                player.AimCamera.fieldOfView = 16f;
+                for (int i = 0; i < 4; ++i) f.Tick(++frame, true, dt, fps);
+                Require(GrassEnd() > 40f && GrassEnd() < 64f, "Second ramp never began");
+                player.AimLookScale = 1f;
+                player.AimPresentation = 0f;
+                player.AimCamera.fieldOfView = 60f;
+                f.Tick(++frame, false, dt, fps);
+                f.Tick(++frame, true, dt, fps);
+                Require(GrassEnd() == 40f && Array.TrueForAll(f.terrains, t => t.detailObjectDistance == 40f),
+                    "A cancelled scope expanded on a later frame");
+                f.worldBudget.Restore();
+            }
+
+            // The temporary profile also uses the baked layer after landing.
+            var landed = new WorldFrameFixture(temporary: true);
+            landed.startupDrop = new AarisOfflineDrop { HasLanded = true };
+            landed.scopedViewPlayer = new AarisThirdPersonPlayer { AimCamera = new Camera() };
+            var temporary = landed.temporaryWorldBudget;
+            var tile = landed.terrains[0];
+            temporary.EndFlightPreview();
+            temporary.SetGroundRangeTier(2);
+            Time.unscaledDeltaTime = .8f;
+            Time.frameCount++;
+            temporary.SetGroundRangeTier(1);
+            landed.UpdateGroundView();
+            landed.UpdateGroundView();
+            Require(tile.detailObjectDistance == 68f && Math.Abs(GrassEnd() - 45f) < .001f,
+                "A stalled frame jumped to full density on touchdown");
+            int nativeWrites = tile.detailWrites;
+            int slots = AarisMobileStreamingFrameGate.Requests;
+            Time.unscaledDeltaTime = 1f / 60f;
+            for (int i = 0; i < 20; i++)
+            {
+                Time.frameCount++;
+                landed.UpdateGroundView();
+            }
+            Require(GrassEnd() == 64f, "Landing fade stopped when distance pressure cleared");
+            Require(tile.detailWrites == nativeWrites && AarisMobileStreamingFrameGate.Requests == slots,
+                "Landing fade repeated native work");
+            temporary.SetGroundRangeTier(1);
+            Require(GrassEnd() == 40f, "Temporary wide view retained a zoom fade");
+            temporary.Restore();
+            AarisDistantGrass.Available = false;
         }
 
         private static void TestGrassTransition()
@@ -1513,6 +1612,7 @@ static class MobileDiagnosticsTests
             TestLongSlowGround();
             TestScopeTurnAdmission();
             TestScopeTierChangeDuringTurn();
+            TestScopedGrassRamp();
             TestGrassTransition();
             TestSustainedGroundLoad();
             TestTerrainProfile();
