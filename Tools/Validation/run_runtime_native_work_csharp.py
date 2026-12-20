@@ -99,6 +99,10 @@ def fixture_source():
     ):
         motor.append(signature + '\n{' + braced(player, signature) + '\n}')
     drop = (SRC / 'AarisOfflineDrop.cs').read_text()
+    lift = 'private const float SupportRayLift ='
+    motor.append(drop[drop.index(lift):drop.index(';', drop.index(lift)) + 1])
+    probe = 'private static float SupportProbeLength(float playerY, float support, float rayLength)'
+    motor.append(probe.replace('private', 'internal') + '\n{' + braced(drop, probe) + '\n}')
     look = 'private void ReadLookInput()'
     motor.append(look + '\n{' + braced(drop, look) + '\n}')
     sink = 'internal static float IntegrateSink(ref float speed, float target, float rate, float dt)'

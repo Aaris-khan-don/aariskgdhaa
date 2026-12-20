@@ -1004,6 +1004,14 @@ namespace Aaris.MapReview
             return false;
         }
 
+        private static float SupportProbeLength(float playerY, float support, float rayLength)
+        {
+            // Only surfaces above the sampled terrain or sea can reduce ALT.
+            // Include the lifted origin and a small margin at the lower edge.
+            if (support >= playerY) return 0f;
+            return Mathf.Min(rayLength, SupportRayLift + (playerY - support) + .05f);
+        }
+
         private bool TryGetDistanceToSupport(out float height, float rayLength)
         {
             Vector3 position = transform.position;
@@ -1019,6 +1027,12 @@ namespace Aaris.MapReview
                     support = Mathf.Max(support, p.y + t.SampleHeight(position));
                 }
 
+            rayLength = SupportProbeLength(position.y, support, rayLength);
+            if (rayLength <= 0f)
+            {
+                height = Mathf.Max(0f, position.y - support);
+                return true;
+            }
             Ray groundRay = new Ray(position + Vector3.up * SupportRayLift, Vector3.down);
             int n = AarisPhysicsHitBuffer.Raycast(groundRay, rayLength,
                 Physics.DefaultRaycastLayers, ref groundHits, 256,
@@ -1026,9 +1040,10 @@ namespace Aaris.MapReview
             for (int i = 0; i < n; i++)
             {
                 RaycastHit h = supportHits[i];
-                if (h.collider == null || h.collider.transform.IsChildOf(transform) ||
-                    h.normal.y < 0.5f || h.point.y > position.y + 0.05f) continue;
-                support = Mathf.Max(support, h.point.y);
+                if (h.point.y <= support || h.normal.y < 0.5f || h.point.y > position.y + 0.05f) continue;
+                Collider collider = h.collider;
+                if (collider == null || collider.transform.IsChildOf(transform)) continue;
+                support = h.point.y;
             }
             height = Mathf.Max(0f, position.y - support);
             return true;
