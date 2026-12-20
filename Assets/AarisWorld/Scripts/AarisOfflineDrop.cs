@@ -1344,6 +1344,12 @@ namespace Aaris.MapReview
             exitPromptOpen = false;
             // An aborted flight or a freefall landing may never have opened it.
             if (preparedCanopy != null) { Destroy(preparedCanopy); preparedCanopy = null; }
+            // Disabling the flight HUD clears its stick. Capture only a live
+            // steering contact before that happens, never on an aborted drop.
+            Touch steering = default;
+            Vector2 offset = default;
+            bool carryMove = phase == DropPhase.Landing && hud != null &&
+                hud.TryGetLandingMove(out steering, out offset) && steering.fingerId != lookFinger;
             controlsSuspended = false;
             canopyOpenedAt = -10f;
             // The foot motor resumes its own FOV authority at touchdown.
@@ -1367,6 +1373,7 @@ namespace Aaris.MapReview
                 float impactSpeed = phase == DropPhase.Landing
                     ? Mathf.Max(0f, -downwardSpeed) : 0f;
                 footMotor.ResumeFromAerialDrop(impactSpeed);
+                if (carryMove) footMotor.ContinueAerialMove(steering, offset);
                 // The next sample of a held swipe will be Moved, not Began.
                 // Aborting the drop restores controls without inheriting input.
                 if (phase == DropPhase.Landing && lookFinger >= 0)
@@ -1430,6 +1437,24 @@ namespace Aaris.MapReview
         public Vector2 MoveInput => stick != null ? stick.Value : Vector2.zero;
         internal int MoveFingerId => stick != null ? stick.MoveFingerId : -1;
         internal bool TelemetryDue => Time.unscaledTime >= nextTelemetry;
+
+        internal bool TryGetLandingMove(out Touch steering, out Vector2 offset)
+        {
+            steering = default;
+            offset = default;
+            int id = MoveFingerId;
+            if (id < 0 || EventSystem.current == null ||
+                !(EventSystem.current.currentInputModule is StandaloneInputModule)) return false;
+            int count = Input.touchCount;
+            for (int i = 0; i < count; i++)
+            {
+                Touch sample = AarisHudButton.FrameTouch(i);
+                if (sample.fingerId != id) continue;
+                steering = sample;
+                return stick.TryLandingOffset(sample, out offset);
+            }
+            return false;
+        }
 
         // Direct screen-space ownership check on TouchPhase.Began, independent
         // of EventSystem.Update order. ScreenSpaceOverlay uses a null camera.
@@ -1651,6 +1676,19 @@ namespace Aaris.MapReview
         private int pressFrame;
         public Vector2 Value { get; private set; }
         internal int MoveFingerId => finger;
+
+        internal bool TryLandingOffset(Touch sample, out Vector2 offset)
+        {
+            offset = default;
+            if (finger < 0 || sample.fingerId != finger || area == null ||
+                !AarisHudButton.ContinuesPress(sample.phase, pressFrame, Time.frameCount) ||
+                !RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                    area, sample.position, null, out Vector2 local)) return false;
+            // Transfer raw travel from the rebased origin. Value already
+            // contains the dead zone and would filter a fine push twice.
+            offset = local - stickOrigin;
+            return true;
+        }
 
         public void Build()
         {
