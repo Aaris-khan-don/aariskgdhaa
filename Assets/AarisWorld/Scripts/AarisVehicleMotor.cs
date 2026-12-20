@@ -291,8 +291,11 @@ namespace Aaris.MapReview
             ApplyWheelForces(0f, ParkingBrakeTorque);
             StopRearTyreTraces(false);
             StopExhaust(false);
-            AarisFoliageReactions.NotifyExplosion(transform.position + Vector3.up, 10f);
+            Vector3 blast = transform.position + Vector3.up;
+            AarisFoliageReactions.NotifyVehicleExplosion(blast, 10f);
             EmitWreckBurst();
+            AarisVehicleBlastDamage.Apply(this, attacker, driver, blast,
+                AarisVehicleWorld.ActiveWorld?.ExplosionCover);
         }
 
         private void EmitWreckBurst()

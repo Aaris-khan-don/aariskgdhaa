@@ -25,7 +25,7 @@ SOUNDS = {
     "shell_drop": .17, "bullet_impact": .21,
     "punch_hit": .18, "grenade_pin": .17,
     "grenade_throw": .28, "grenade_bounce": .20,
-    "grenade_boom": 1.05, "grenade_tick": .11, "car_start": .85,
+    "grenade_boom": 1.05, "grenade_tick": .11, "vehicle_boom": 1.35, "car_start": .85,
     "car_engine_loop": 1.6, "lobby_ambience_loop": 12.0, "tire_skid": .70,
     "car_crash": .73, "gloo_deploy": .42,
 }
@@ -133,6 +133,17 @@ def generated(name: str, duration: float) -> bytes:
             v += (low*.25 + high*(.28 if aerial else .17)) * min(1, tail*48) * math.exp(-tail*13)
         elif name == "punch_hit":
             v = math.exp(-t * 21) * (sin(155)*.58 + low*.33 + high*.10)
+        elif name == "vehicle_boom":
+            # Original heavy chassis burst: low pressure pulse, metal crack
+            # and a short irregular debris tail. No sampled commercial audio.
+            pressure = (sin(55)*.52 + sin(88)*.24 + low*.38) * math.exp(-t*4.8)
+            fracture = (high*.58 + sin(630)*.17 + sin(1030)*.10) * math.exp(-t*21)
+            debris = 0.0
+            for onset, freq in ((.14, 730), (.29, 480), (.47, 930)):
+                dt = t-onset
+                if dt >= 0:
+                    debris += (high*.13 + sin(freq)*.14) * math.exp(-dt*26)
+            v = pressure + fracture + debris
         elif name in (
             "smg_shot", "ar_shot", "battle_rifle_shot", "sniper_shot",
             "shotgun_shot", "grenade_boom", "car_crash", "bullet_impact"):

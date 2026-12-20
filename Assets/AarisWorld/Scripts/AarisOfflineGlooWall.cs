@@ -192,6 +192,11 @@ namespace Aaris.MapReview
             if (aiming && motor != null) motor.ForwardLookDelta(delta, pointerId);
         }
 
+        internal void ReleaseDragOwner(int pointerId)
+        {
+            if (motor != null) motor.ReleaseForwardLookOwner(pointerId);
+        }
+
         public void CancelAim()
         {
             releaseAfterLook = false;

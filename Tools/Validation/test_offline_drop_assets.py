@@ -1205,8 +1205,16 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("Input.GetKeyUp(KeyCode.Q)) CommitGrenadeAim();", tactical)
         commit = tactical.split("internal void CommitGrenadeAim()", 1)[1].split(
             "internal bool TryGetGrenadePreview", 1)[0]
-        self.assertLess(commit.index("if (!grenadeAimRequested) return;"), commit.index("ThrowFrag();"))
-        self.assertLess(commit.index("ThrowFrag();"), commit.index("SetGrenadeAim(false);"))
+        self.assertLess(commit.index("if (!grenadeAimRequested || grenadeReleaseAfterCamera) return;"),
+                        commit.index("grenadeReleaseAfterCamera = true;"))
+        self.assertIn("motor.HasPendingLook", commit)
+        self.assertIn("motor.HasBufferedJump", commit)
+        self.assertLess(commit.index("if (grenadeAimRequested) ThrowFrag();"), commit.index("SetGrenadeAim(false);"))
+        self.assertIn("if (grenadeReleaseAfterCamera) CompleteGrenadeRelease();", tactical)
+        aim = tactical.split("public void SetGrenadeAim(bool held)", 1)[1].split(
+            "internal void CommitGrenadeAim()", 1)[0]
+        self.assertIn("grenadeReleaseAfterCamera = false;", aim)
+        self.assertIn("AarisBattleHUD.ReleaseFirePointers();", aim)
         self.assertNotIn("onClick.AddListener(ThrowFrag)", tactical)
         touch = tactical.split("internal sealed class AarisFragTouchPreview", 1)[1]
         self.assertIn("owner.GrenadeAiming", touch)

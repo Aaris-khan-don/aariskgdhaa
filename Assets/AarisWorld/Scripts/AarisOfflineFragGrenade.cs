@@ -356,7 +356,13 @@ namespace Aaris.MapReview
             Destroy(gameObject);
         }
 
-        private bool HasBlastLineOfSight(Vector3 origin, Vector3 destination, Transform target)
+        private bool HasBlastLineOfSight(Vector3 origin, Vector3 destination, Transform target) =>
+            IsBlastExposed(origin, destination, target, transform, blastCover, rays);
+
+        // Shared by projectile and vehicle explosions: streamed-out solid
+        // cover has exactly the same authority as active PhysX geometry.
+        internal static bool IsBlastExposed(Vector3 origin, Vector3 destination, Transform target,
+            Transform sourceRoot, AarisNearbyColliders blastCover, RaycastHit[] rays)
         {
             Vector3 delta = destination - origin;
             if (delta.sqrMagnitude < 0.0001f) return true;
@@ -378,7 +384,7 @@ namespace Aaris.MapReview
             {
                 RaycastHit hit = candidates[i];
                 Collider c = hit.collider;
-                if (c == null || c.transform.IsChildOf(transform) ||
+                if (c == null || (sourceRoot != null && c.transform.IsChildOf(sourceRoot)) ||
                     c.transform.IsChildOf(target) || target.IsChildOf(c.transform))
                     continue;
                 // Any solid obstruction before the victim blocks this explosion ray.

@@ -120,7 +120,7 @@ namespace Aaris.MapReview
         private AarisGlooTouchButton wallTouch;
         private AarisFragTouchPreview fragTouch;
         private AarisGrenadeTrajectory grenadeTrajectory;
-        private bool grenadeAimRequested;
+        private bool grenadeAimRequested, grenadeReleaseAfterCamera;
         private AarisWeaponLootWorld compoundLootWorld;
         private bool compoundSuppliesLoaded;
         public int GuaranteedCompoundCount { get; private set; }
@@ -333,6 +333,7 @@ namespace Aaris.MapReview
                 if (wallTouch != null) wallTouch.CancelHold();
                 else if (gloo.Aiming) gloo.CancelAim();
                 if (fragTouch != null) fragTouch.Clear();
+                else SetGrenadeAim(false);
                 return;
             }
             if (Input.GetKeyDown(KeyCode.Q)) SetGrenadeAim(true);
@@ -405,12 +406,17 @@ namespace Aaris.MapReview
 
         public void SetGrenadeAim(bool held)
         {
-            if (held && (!AcceptsTacticalInput || fragGrenades <= 0 || Time.time < nextThrow)) return;
+            if (held && (grenadeReleaseAfterCamera || !AcceptsTacticalInput ||
+                fragGrenades <= 0 || Time.time < nextThrow)) return;
+            grenadeReleaseAfterCamera = false;
             grenadeAimRequested = held;
             if (held)
             {
                 if (wallTouch != null) wallTouch.CancelHold();
                 else if (gloo != null) gloo.CancelAim();
+                // The previous trigger must not stay latched when the
+                // grenade takes over; Jump remains an independent action.
+                AarisBattleHUD.ReleaseFirePointers();
                 if (inventory != null) inventory.InterruptForTacticalAction();
                 if (grenadeTrajectory != null) grenadeTrajectory.RefreshPreview();
             }
@@ -421,8 +427,22 @@ namespace Aaris.MapReview
         // gloo, focus loss and pointer exit revoke this latch immediately.
         internal void CommitGrenadeAim()
         {
-            if (!grenadeAimRequested) return;
-            ThrowFrag();
+            if (!grenadeAimRequested || grenadeReleaseAfterCamera) return;
+            // Fast swipe/release or jump/release must use the camera and
+            // capsule that this same frame will actually display.
+            if (motor != null && (motor.HasPendingLook || motor.LookFingerId >= 0 ||
+                motor.HasBufferedJump))
+            {
+                grenadeReleaseAfterCamera = true;
+                return;
+            }
+            CompleteGrenadeRelease();
+        }
+
+        private void CompleteGrenadeRelease()
+        {
+            grenadeReleaseAfterCamera = false;
+            if (grenadeAimRequested) ThrowFrag();
             SetGrenadeAim(false);
         }
 
@@ -1761,6 +1781,9 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
+            // Execution order 250 follows the player camera at 20. Keep
+            // the same-frame release independent of the next input frame.
+            if (grenadeReleaseAfterCamera) CompleteGrenadeRelease();
             UpdateHealing();
             RefreshSafeArea();
         }
@@ -1853,11 +1876,13 @@ namespace Aaris.MapReview
             if (wall == null) return;
             if (!CanCommitRelease(data.pointerId, out Touch touch))
             {
+                wall.ReleaseDragOwner(data.pointerId);
                 wall.CancelAim();
                 return;
             }
             if (AarisThirdPersonPlayer.TryFinishLook(touch, lastAimPosition, out Vector2 tail))
                 wall.DragAim(tail, data.pointerId);
+            wall.ReleaseDragOwner(data.pointerId);
             wall.ReleaseFromTouch();
         }
 
@@ -1913,6 +1938,7 @@ namespace Aaris.MapReview
             // A real pointer or active aim is still cancelled immediately.
             if (holding == int.MinValue && (wall == null || !wall.Aiming))
                 return;
+            if (wall != null && holding != int.MinValue) wall.ReleaseDragOwner(holding);
             holding = int.MinValue;
             if (wall != null) wall.CancelAim();
         }

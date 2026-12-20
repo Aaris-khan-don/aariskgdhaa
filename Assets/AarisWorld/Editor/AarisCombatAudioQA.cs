@@ -96,14 +96,76 @@ namespace Aaris.MapReview.Editor
             Array.Clear((bool[])Read(audio, "explosionVoice"), 0, voices.Length);
         }
 
+        private static void VerifyLobbyMusic(AudioListener existing)
+        {
+            var root = new GameObject("Temporary lobby music QA");
+            try
+            {
+                var lobby = root.AddComponent<AarisLobby>();
+                typeof(AarisLobby).GetField("lobbyOpened", Fields).SetValue(lobby, true);
+                AudioClip local = Resources.Load<AudioClip>("SFX/lobby_ambience_loop");
+                Check(local != null && local.samples > 22050, "Original lobby music imported locally");
+                typeof(AarisLobby).GetMethod("InstallLobbyMusic", Fields).Invoke(lobby, new object[] { local });
+                var music = (AudioSource)Read(lobby, "lobbyMusic");
+                Check(music != null && music.clip == local && music.loop && music.spatialBlend == 0f &&
+                    root.GetComponent<AudioListener>() == null, "Lobby reuses live camera listener");
+                existing.enabled = false;
+                typeof(AarisLobby).GetMethod("ResumeLobbyMusic", Fields).Invoke(lobby, null);
+                AudioListener owned = root.GetComponent<AudioListener>();
+                Check(owned != null && owned.isActiveAndEnabled, "Disabled external listener cannot silence lobby");
+                lobby.enabled = false;
+                Check(!owned.enabled && !music.isPlaying, "Lobby disable releases its sound and listener");
+                existing.enabled = true;
+                lobby.enabled = true;
+                Check(!owned.enabled && root.GetComponents<AudioSource>().Length == 1,
+                    "Lobby resume reuses audio source without duplicate listener");
+                existing.enabled = false;
+                lobby.SendMessage("OnApplicationPause", true);
+                lobby.SendMessage("OnApplicationPause", false);
+                Check(owned.isActiveAndEnabled && root.GetComponents<AudioSource>().Length == 1,
+                    "Lobby pause/resume restores sound routing");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                existing.enabled = true;
+            }
+        }
+
         private static void VerifyGrenadeMix(AarisAudioDirector audio, AudioSource[] voices,
             string[] keys, double[] until, Dictionary<string, AudioClip> clips, PlayCue play)
         {
-            foreach (string key in new[] { "grenade_pin", "grenade_throw", "grenade_bounce", "grenade_boom" })
+            foreach (string key in new[] { "grenade_pin", "grenade_throw", "grenade_bounce", "grenade_boom", "grenade_tick", "vehicle_boom" })
                 Check(clips.TryGetValue(key, out AudioClip clip) && clip != null && clip.channels == 1 &&
                     clip.samples > 500, "Imported mono grenade cue " + key);
 
             Vector3 release = new Vector3(1f, 1f, 2f);
+            AarisAudioDirector.GrenadeTick(release);
+            int tick = Index(keys, "grenade_tick", 6);
+            Check(tick >= 6 && voices[tick].clip == clips["grenade_tick"] &&
+                voices[tick].transform.position == release, "Resident world-space fuse tick");
+            Reset(audio, voices, keys, until);
+            AudioClip originalTick = clips["grenade_tick"];
+            clips["grenade_tick"] = null;
+            AarisAudioDirector.GrenadeTick(release);
+            tick = Index(keys, "grenade_tick", 6);
+            Check(tick >= 6 && voices[tick].clip != null, "Fuse remains audible before clip import");
+            clips["grenade_tick"] = originalTick;
+            Reset(audio, voices, keys, until);
+            AarisAudioDirector.VehicleExplosion(release);
+            int wreck = Index(keys, "vehicle_boom", 6);
+            Check(wreck >= 6 && voices[wreck].clip == clips["vehicle_boom"] &&
+                voices[wreck].clip != clips["grenade_boom"] &&
+                ((bool[])Read(audio, "explosionVoice"))[wreck] &&
+                voices[wreck].rolloffMode == AudioRolloffMode.Linear, "Distinct protected vehicle blast");
+            Reset(audio, voices, keys, until);
+            AudioClip vehicleClip = clips["vehicle_boom"];
+            clips["vehicle_boom"] = null;
+            AarisAudioDirector.VehicleExplosion(release);
+            wreck = Index(keys, "vehicle_boom", 6);
+            Check(wreck >= 6 && voices[wreck].clip == clips["grenade_boom"], "Wreck fallback preserves blast");
+            clips["vehicle_boom"] = vehicleClip;
+            Reset(audio, voices, keys, until);
             AudioClip original = clips["grenade_throw"];
             clips["grenade_throw"] = null;
             AarisAudioDirector.GrenadeThrow(release);
@@ -382,6 +444,7 @@ namespace Aaris.MapReview.Editor
                 testClip.SetData(fixtureData, 0);
                 var clips = (Dictionary<string, AudioClip>)Read(audio, "clips");
                 VerifyGrenadeMix(audio, voices, keys, until, clips, play);
+                VerifyLobbyMusic(actor.GetComponent<AudioListener>());
                 clips["ar_shot"] = clips["step_dirt"] = clips["step_road"] =
                     clips["grenade_boom"] = clips["shell_drop"] = testClip;
                 string gameplayRng = JsonUtility.ToJson(UnityEngine.Random.state);

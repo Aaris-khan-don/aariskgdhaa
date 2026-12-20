@@ -351,6 +351,7 @@ namespace Aaris.MapReview.Editor
                     Require(Time.unscaledTime < mobileDeadline, "SWAP_PICTOGRAM_NOT_SHOWN");
                     if (!mobilePickup.gameObject.activeInHierarchy) return false;
                     VerifyFireHandoff();
+                    VerifyCanceledJumpAndGrenadeRelease();
                     Check(inventory.Current == firstHudGun && inventory.HasStowedGun, "Full slots require a deliberate tap to swap");
                     var suggested = (AarisWeaponPickup)Read(mobileLoot, "manualPickup");
                     Check(suggested != null && ((Text)Read(weaponHud, "pickupName")).text == suggested.Spec.displayName &&
@@ -589,20 +590,53 @@ namespace Aaris.MapReview.Editor
             float start = (float)Read(motor, "yaw");
             fire.OnPointerDown(first);
             fire.OnPointerDown(next);
+            first.delta = new Vector2(8f, 0f);
+            first.position += first.delta;
+            fire.OnDrag(first);
+            float afterFirst = (float)Read(motor, "yaw");
             next.delta = new Vector2(12f, 0f);
             next.position += next.delta;
             fire.OnDrag(next);
             fire.OnPointerUp(first);
-            Check(battle.FireHeld && (float)Read(motor, "yaw") == start,
+            Check(battle.FireHeld && afterFirst > start && (float)Read(motor, "yaw") == afterFirst,
                 "Waiting finger holds Fire without steering before takeover");
             next.delta = new Vector2(5f, 0f);
             next.position += next.delta;
             fire.OnPointerUp(next);
-            float expected = AarisThirdPersonPlayer.SwipeDegrees(next.delta, Screen.height).x *
+            float expected = AarisThirdPersonPlayer.SwipeDegrees(first.delta + next.delta, Screen.height).x *
                 ((float)Read(motor, "lookSensitivity") / .12f *
                     (float)Call(motor, "SwipeLookScale", Mathf.Clamp(Time.deltaTime, 0f, .15f)));
             Check(!battle.FireHeld && Mathf.Abs(Mathf.DeltaAngle(start, (float)Read(motor, "yaw")) - expected) < .001f,
-                "Promoted Fire finger applies only the final five pixels on lift");
+                "Same-frame handoff keeps both owner's real travel, not waiting movement",
+                $"expected={expected} actual={Mathf.DeltaAngle(start, (float)Read(motor, "yaw"))}");
+        }
+
+        private static void VerifyCanceledJumpAndGrenadeRelease()
+        {
+            var hud = Object.FindFirstObjectByType<AarisBattleHUD>();
+            var jump = hud.transform.Find("Mobile Battle Canvas/Safe Area/HUD Jump").GetComponent<AarisHudButton>();
+            var touch = new PointerEventData(EventSystem.current) { pointerId = 80 };
+            jump.OnPointerDown(touch);
+            Check((bool)Read(motor, "HasBufferedJump"), "Jump press creates a short launch buffer");
+            jump.OnCancel(new BaseEventData(EventSystem.current));
+            Check(!(bool)Read(motor, "HasBufferedJump"), "Canceled jump revokes unconsumed buffer before movement");
+            touch.pointerId = 81;
+            jump.OnPointerDown(touch);
+            jump.OnPointerUp(touch);
+            Check((bool)Read(motor, "HasBufferedJump"), "Normal short jump tap retains buffer on release");
+
+            int before = (int)Read(tactical, "GrenadeCount");
+            Require(before > 0, "DEFERRED_GRENADE_FIXTURE_EMPTY");
+            tactical.SetGrenadeAim(true);
+            Require(tactical.GrenadeAiming, "DEFERRED_GRENADE_PRESS_REJECTED");
+            Call(tactical, "CommitGrenadeAim");
+            Check((bool)Read(tactical, "grenadeReleaseAfterCamera") &&
+                (int)Read(tactical, "GrenadeCount") == before, "Jump plus grenade release waits for current frame camera");
+            Call(tactical, "CancelTacticalInput");
+            Call(tactical, "CompleteGrenadeRelease");
+            Check(!tactical.GrenadeAiming && !(bool)Read(tactical, "grenadeReleaseAfterCamera") &&
+                (int)Read(tactical, "GrenadeCount") == before, "Input cancellation revokes a pending grenade release");
+            Call(motor, "CancelJumpInput");
         }
 
         private static void VerifyShortFireSwipe()

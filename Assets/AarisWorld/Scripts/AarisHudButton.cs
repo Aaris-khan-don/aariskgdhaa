@@ -29,6 +29,7 @@ namespace Aaris.MapReview
         private int aimPointerId = int.MinValue;
         private Vector2 lastAimPosition;
         private bool aimPositionKnown;
+        private int lastReconcileFrame = -1;
         // Only overlapping Fire contacts need a separate baseline. Keep the
         // common single-finger drag path free of dictionary updates.
         private System.Collections.Generic.Dictionary<int, Vector2> waitingFirePositions;
@@ -207,6 +208,7 @@ namespace Aaris.MapReview
             // Promote a remaining Fire finger without cancelling the shot.
             if (pointerId == aimPointerId)
             {
+                owner?.ReleaseLookOwner(pointerId);
                 aimPointerId = int.MinValue;
                 aimPositionKnown = false;
                 foreach (var contact in heldPointers)
@@ -232,13 +234,14 @@ namespace Aaris.MapReview
             }
         }
 
-        // PointerUp is usually delivered by the EventSystem. A lost touch
-        // snapshot (without focus loss) can otherwise leave Fire/Jump held
-        // forever. Reconcile after EventSystem.Update, never infer ownership
-        // from a new touch's screen position.
-        private void LateUpdate()
+        // Reconcile after EventSystem.Update and BEFORE the motor consumes
+        // a buffered jump. LateUpdate is a fallback when the motor is off.
+        private void LateUpdate() => ReconcilePhysicalPointers();
+
+        internal void ReconcilePhysicalPointers()
         {
-            if (heldPointers.Count == 0) return;
+            if (heldPointers.Count == 0 || lastReconcileFrame == Time.frameCount) return;
+            lastReconcileFrame = Time.frameCount;
             if (!AarisBattleHUD.IsVisible)
             {
                 Release();
@@ -303,6 +306,7 @@ namespace Aaris.MapReview
                 aimPointerId = int.MinValue;
                 return;
             }
+            if (aimPointerId != int.MinValue) owner?.ReleaseLookOwner(aimPointerId);
             heldPointers.Clear();
             waitingFirePositions?.Clear();
             aimPointerId = int.MinValue;

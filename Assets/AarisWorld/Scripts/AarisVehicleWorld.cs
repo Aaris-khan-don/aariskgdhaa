@@ -236,6 +236,7 @@ namespace Aaris.MapReview
         private readonly Collider[] collisionHits = new Collider[40];
         private Transform player;
         private AarisNearbyColliders nearbyColliders;
+        internal AarisNearbyColliders ExplosionCover => nearbyColliders;
         // Reuse the four native terrain components across repeated five-ray
         // vehicle support checks; re-query active terrains only on a rare miss.
         private Terrain[] terrainCache;
@@ -551,6 +552,7 @@ namespace Aaris.MapReview
         private void OnEnable()
         {
             ActiveWorld = this;
+            AarisVehicleBlastDamage.Prewarm();
             Application.lowMemory += OnLowMemory;
         }
 

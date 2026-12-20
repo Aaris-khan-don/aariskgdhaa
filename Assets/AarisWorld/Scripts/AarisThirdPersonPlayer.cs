@@ -75,6 +75,7 @@ namespace Aaris.MapReview
         internal bool HasPendingLook => pendingOrbitYaw != 0f || pendingOrbitPitch != 0f ||
             (fireDragFrame == Time.frameCount && pendingFireDrag.sqrMagnitude > 0f);
         private int fireDragFrame = -1, fireDragPointer = int.MinValue;
+        private bool fireDragOwned;
         private Vector2 pendingFireDrag;
         private bool backingUp;
 #if UNITY_EDITOR
@@ -350,6 +351,14 @@ namespace Aaris.MapReview
             if (held) RequestJump();
         }
 
+        // A lost/cancelled finger is not a deliberate quick tap. Preserve the
+        // normal release buffer, but revoke an unconsumed orphaned jump.
+        internal void CancelJumpInput()
+        {
+            jumpButtonHeld = false;
+            jumpUntil = -10f;
+        }
+
         // Saved scenes may retain the previous slower serialized values.
         // Runtime gameplay uses one reviewed BR profile so motor speed,
         // animation cadence and traversal timing cannot drift by scene age.
@@ -474,6 +483,7 @@ namespace Aaris.MapReview
             pendingOrbitYaw = pendingOrbitPitch = lensVelocity = 0f;
             pendingFireDrag = Vector2.zero;
             fireDragFrame = -1;
+            fireDragOwned = false;
             backingUp = false;
             moveFinger = lookFinger = -1;
             moveInput = Vector2.zero;
@@ -650,15 +660,25 @@ namespace Aaris.MapReview
             if (fireDragFrame != Time.frameCount)
             {
                 fireDragFrame = Time.frameCount;
-                fireDragPointer = pointerId;
+                fireDragOwned = false;
                 pendingFireDrag = Vector2.zero;
             }
-            // The same finger can deliver drag and release travel in one
-            // EventSystem tick. Only reject a competing finger, not its tail.
-            if (fireDragPointer != pointerId) return;
+            // One active owner at a time, not one owner for the entire
+            // frame. A valid release may hand off to a second Fire thumb
+            // or WALL without discarding the first owner's real travel.
+            if (fireDragOwned && fireDragPointer != pointerId) return;
+            fireDragOwned = true;
+            fireDragPointer = pointerId;
             if (lookFinger >= 0) pendingFireDrag += pixels;
             else Look(pixels);
         }
+
+        internal void ReleaseForwardLookOwner(int pointerId)
+        {
+            if (fireDragFrame == Time.frameCount && fireDragOwned &&
+                fireDragPointer == pointerId) fireDragOwned = false;
+        }
+
         private void ReadInput()
         {
             Layout();
@@ -805,6 +825,7 @@ namespace Aaris.MapReview
                 if (battle == null) battle = GetComponent<AarisBattleActions>();
                 if (weaponInventory == null) weaponInventory = GetComponent<AarisWeaponInventory>();
             }
+            AarisBattleHUD.ReconcileBeforeMotor(this);
             ReadInput();
 #if UNITY_EDITOR
             if (editorLocomotionQAEnabled) moveInput = editorLocomotionQAInput;
