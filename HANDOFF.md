@@ -1,3 +1,13 @@
+## 2026-12-20 — Mobile HUD pistol replacement regression
+
+[PR #360](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/360) merged as fefa99530c7122315ce725543ae8ad01d073778a from 989ac8da41291c0c595e2a88c9b27054b0e76b94 on 66a716e748d23e20f04623ce06d667c84a51c2bb. Clean selected checkout fast-forwarded, verified canonical main, tree 90dce4892c74d43e8c76e8de4a5e6de516ed935a and the single Editor file. One PR, one branch and 4 main push workflows passed.
+
+Resolved the prior FLOOR_SWAP_DID_NOT_COMMIT failure. The held component is legitimately reused for matching spec identity. The test now compares the pictured state and selected slot immediately after tapping, including ammo, spread seed, reload state and deadlines. It retains the competing-offer and following-frame spare/pistol checks. No player code changed.
+
+Unity 6000.3.26f1 headless mobile HUD passed 156 cases across three matches and two restarts with a rifle starter and again with a temporary same-model pistol setup (7 rounds and 11 reserve). Verified removal of the temporary setup. Both included medium swipe scaling, right-fire drag and final release travel after fire pointer handoff. Passed 21 HUD Python tests and battle HUD layout/control checks. No Android performance claims.
+
+Open investigation for next pass: the instrumented Editor drop with additional method timers recorded a 39.33 ms landing interval, including 7.76 ms in TacticalAwareness.LateUpdate (nested DrawMarkers 2.10 and DrawSounds 1.21 ms). Compare cold and repeat landings before changing visibility, sound cues or input timing. The larger arrival interval in VehicleWorld remains only partly explained. Avoid replaying #358–360 or merging old overlapping branches wholesale.
+
 ## 2026-12-20 — Rolling vehicle support and player grid queries
 
 [PR #359](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/359) merged as 66a716e748d23e20f04623ce06d667c84a51c2bb from e48807d71259a1a959c2690248e7b5e99a6c93b1 on 2dba4c454a4750b1ef514c26fd3b70fb91b24be1. Clean selected checkout fast-forwarded and canonical main verified against tree 335ab6b845eaa562a5c07e2eabbe0f65f0d47de3 and both tested files. Four PR, one branch and 7 main push workflows passed.
