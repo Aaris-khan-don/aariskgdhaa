@@ -1,3 +1,17 @@
+## 2026-12-20 — Crowded arrivals, vehicle work and Android frame protection
+
+[PR #382](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/382) merged as 4a33ed0b59cb7e394b133ae55a405754fd8d14f8 from d55d7bb162067aa2b0de84a0961d9a57238cfe74 on a96e0d147efa766ab76d7a7a4551275994aa3760. Verified the combined tree cf11295739d292b00e24c00d0ae616155e8c7cb9 including #381. Fast-forwarded the same clean checkout and compared its three runtime scripts with the tested project. HEAD, origin/main and canonical main matched. All 14 applicable PR checks, three branch checks and 17 main checks passed. The separate gunplay job was skipped by its branch filter.
+
+A single Editor frame spent 35.83 ms on two vehicle builds in a pre-fix warmup. Give each build attempt its own frame and resume only within the same poll with the remaining probe and retirement allowances. Recheck the nearest bay and ownership at the new position. Under temporary pressure, parked-cache expiry and spatial index work now respect input, physics and scene reservations. Low-memory eviction remains immediate.
+
+A disposable Play Mode probe moved the vehicle observer through 22 pairs of planned bays per run. Both runs recorded 36 successful creations or reactivations. With the old vehicle script, 16 frames each delivered two cars. With the fix, no frame delivered two and 15 arrivals were on consecutive frames. The randomized plans and fresh versus reused mix differed. This checks the per-frame limit, without assuming a matched timing improvement.
+
+Six simultaneous close arrivals used to bypass the elapsed-time check and ran in roster order. In the controlled 9 ms case the 75 m contact ran before the 5 m contact. The nearest now goes first and the next wake waits for a fresh slice after an expensive step. A second relocation releases stale priority while preserving outstanding probes and the independent combat deadlines.
+
+Passed 155 selected scripts, the standalone chunk runs and 43,050 Android admission checks. Both symbol builds compiled 118 player scripts without errors or warnings. Unity 6000.3.26f1 passed 30.017 seconds with 100 rivals and 1,801 loaded frames, p95 16.736 ms and max 23.359 ms. An eight-second baseline did not meet the combined player fire, hit UI, kill and loot coverage requirement. The full run passed it.
+
+A separate 79.195 ms Editor warmup frame coincided with district loading. The Editor also logged a Search database exception on startup on both versions. Handset timing across a cold district boundary remains unverified. No player build or store upload.
+
 ## 2026-12-20 — Keep canopy steering separate from camera turns
 
 [PR #381](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/381) merged as a96e0d147efa766ab76d7a7a4551275994aa3760 from d331e93b6ed2766a821f53e17152adcd55d7dc67 on 7394fb8e6b78dd674edbd12693f6d2970890d5b9. All four PR, two branch and 6 main workflows passed. Fast-forwarded the clean checkout and verified all three files, canonical main, origin/main and tree f8b047d5f4f1d8527cd0bfe7be8c56581904eaab.
