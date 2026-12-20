@@ -1,3 +1,11 @@
+## 2026-12-20 — Button drags during travel and combat
+
+[PR #383](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/383) merged as f724eae97f67e9348f20e02b417936e2eeacb8d7 from 425b11be84e3458d6dac4bdb0f8255b4a51f208f on 4a33ed0b59cb7e394b133ae55a405754fd8d14f8. All three PR workflows, one branch workflow and 6 main workflows passed. Fast-forwarded the clean checkout and compared the five tested files. HEAD, origin/main and canonical main matched the tested tree 509e6cf3d0491559c4215529f5d9cbeabd2d99d1.
+
+A right-side drag on a held action or accelerator incorrectly reserved a camera turn and blocked optional model work. Both cases failed before the fix. Android PreUpdate now checks existing pointer ownership for battle buttons and driving arrows. Only the actual Fire aim owner uses its stored position. Keep unclaimed touch fallback, separate look, touch edges, shot reservations and sensitivity intact.
+
+Passed 43,058 Android streaming assertions, 606 each Editor and desktop, 853,358 native-work policy checks, 113 Python tests and additional jump, drive and mobile checks. Supplementary controlled C# replays passed 68 button ownership cases and 144 combinations of simultaneous stick, held action and Fire aim with shot timing. Android and development symbol compilations against Unity references passed, Editor retained three unused-field warnings in unchanged files. No package built. Real device frame times around tree turns, landing, travel and combat and perceived swipe feel still need on-device evidence.
+
 ## 2026-12-20 — Crowded arrivals, vehicle work and Android frame protection
 
 [PR #382](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/382) merged as 4a33ed0b59cb7e394b133ae55a405754fd8d14f8 from d55d7bb162067aa2b0de84a0961d9a57238cfe74 on a96e0d147efa766ab76d7a7a4551275994aa3760. Verified the combined tree cf11295739d292b00e24c00d0ae616155e8c7cb9 including #381. Fast-forwarded the same clean checkout and compared its three runtime scripts with the tested project. HEAD, origin/main and canonical main matched. All 14 applicable PR checks, three branch checks and 17 main checks passed. The separate gunplay job was skipped by its branch filter.
