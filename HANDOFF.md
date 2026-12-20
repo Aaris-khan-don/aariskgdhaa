@@ -1,3 +1,11 @@
+## 2026-12-20 — Rolling vehicle support and player grid queries
+
+[PR #359](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/359) merged as 66a716e748d23e20f04623ce06d667c84a51c2bb from e48807d71259a1a959c2690248e7b5e99a6c93b1 on 2dba4c454a4750b1ef514c26fd3b70fb91b24be1. Clean selected checkout fast-forwarded and canonical main verified against tree 335ab6b845eaa562a5c07e2eabbe0f65f0d47de3 and both tested files. Four PR, one branch and 7 main push workflows passed.
+
+Integrated the separate support acquisition idea from #185. In a Unity 6000.3.26f1 preview with real bridge physics, 100 fixed steps of 0.02 s with a stationary observer gave 15 changed car footprints before and after, reducing 15 full player queries to zero while isolating motion from the deadline. Same endpoint and landing to three decimals. Tested deadline and movement separately. Preserve full queries on lost pins and last-car removal. Passed 26 native vehicle checks including shared and separated vehicle floors, 14 airborne checks, 394 Python tests, collider, release, streaming, runtime work and mobile hotpath guards and two Android-symbol compiles. Headless 60 Hz forest drop passed with fire and release, 234 contacts, no excess steps and max landing step 0.3500 m. These are work counts and simulated timings only.
+
+Follow-up mobile HUD run passed short swipes, simultaneous right fire and aim and pointer promotion, then failed FLOOR_SWAP_DID_NOT_COMMIT. Both original and pictured weapons were Compact Pistol. Verify the incoming state instead of requiring a new held object when TryReplaceMatchingState intentionally reuses the same model. Landing callback and on-device timing remain open.
+
 ## 2026-12-20 — Remove the paint-time renderer rescan on vehicle arrival
 
 [PR #358](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/358) merged as 2dba4c454a4750b1ef514c26fd3b70fb91b24be1 from 5f9beb73864ccb0d84108e52fb3206040c0eb2f5 on 4ce156da66dcaab77fa04abdc29a4b20028e598e. Clean fast-forward and canonical main verified with tree 571bcd6858e2eb82ef4d0f9ed272c44f742e0916 and all six tested files. Eight PR, one branch and 12 main workflows passed.
