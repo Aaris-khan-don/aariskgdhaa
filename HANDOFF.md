@@ -1,3 +1,13 @@
+## 2026-12-21 — Bound airborne height and landing queries
+
+[PR #409](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/409) merged as 7c548574a492247f847451bc1672ad1d84aeb7b0 from d64d61fea2e8facb0b914a2f8b4706814cfe77e7 on 5f2b1e77dad1c22a4a90af2b9429987e5d244fd7. Recompiled and retested with #408 before publication. Clean selected checkout fast-forwarded and all three files matched byte for byte. HEAD, origin/main and canonical main matched the tested tree 67bb9c1e288d9c01b0cffe998aade394c709d36e. Two branch, five PR and seven main workflows passed.
+
+Limit the airborne support ray to the highest sampled terrain or sea surface with the existing origin lift and 5 cm margin. Do not lengthen short landing probes. At zero ALT skip the cast. Filter hits by point and normal before resolving colliders, retaining roof and bridge candidates, self exclusion and buffer fallback. Added three production C# helper checks. No swipe sensitivity or firing behavior change.
+
+Temporary C# differential runs exercised the production altitude calculation and ray buffer with controlled geometry. 60,000 mixed cases included zero altitude, negative clearance, seams, null and self hits, slopes and saturation. Ray calls including retries went from 60,238 to 36,042. In another 60,000 cases all above ground with 0–7 hits, both issued 60,000 calls and collider reads went from 323,481 to 47,055. Results matched byte for byte in both sets and matched an independent maximum-floor reference in the second.
+
+Passed 205 Python tests, C# Android release, development and Editor reference compile (three existing Editor warnings), streaming, HUD, diagnostics, tree clearance, leaf motion, mobile foliage and mobile hotpaths. Reran 853,527 runtime checks and 77 focused tests after merge. These are controlled work counts. Device frame timing, native PhysX and real map feel remain to verify during drops, travel, tree turns and Fire drags. No APK or release.
+
 ## 2026-12-21 — Per-tree leaf scheduling while turning and during blasts
 
 [PR #407](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/407) merged as 1f653b157a113ccabbf65992856767f2c9a8c825 from 250ff467db43450da9d0f34181d30439daa2494b on b9fd1973a95ba41c295e45b4f4c4bd50f73dc915. The clean selected checkout fast-forwarded and the changed file matched byte for byte. HEAD, origin/main and canonical main aligned with the tested tree ba56980bacc0522dd258ecef27dd545131f40f37. One branch, both PR and four main workflows passed.
