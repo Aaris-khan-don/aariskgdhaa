@@ -18,6 +18,8 @@ namespace Aaris.MapReview.Editor
         private static Vector3 slopePoint, uphill;
         private static int slopeView, slopeTick, slopeLastFrame;
         private static float worstGroundGap;
+        private static Vector3 previousLeftKnee, previousRightKnee;
+        private static float peakKneeStep, peakGazeAngle, minimumHeadGap;
 
         private static Transform[] slopeBones;
         private static byte[] slopeParts;
@@ -105,6 +107,8 @@ namespace Aaris.MapReview.Editor
                     File.WriteAllText(Path.Combine(Dir, "terrain.csv"),
                         "direction,tick,stance,grounded,mesh,boot,leg,lowestBone,armed,hip,knee,elbow\n");
                     worstGroundGap = float.PositiveInfinity;
+                    minimumHeadGap = float.PositiveInfinity;
+                    peakKneeStep = peakGazeAngle = 0f;
                 }
                 cap.enabled = false;
                 player.transform.SetPositionAndRotation(slopePoint + Vector3.up * .15f,
@@ -177,9 +181,40 @@ namespace Aaris.MapReview.Editor
                     Mathf.Min(Height(HumanBodyBones.LeftLowerArm), Height(HumanBodyBones.RightLowerArm))));
                 sampledFrames++;
                 worstGroundGap = Mathf.Min(min, worstGroundGap);
+                // Track the actual animation between the stills. A valid
+                // boot contact can hide a knee that swung out for one frame.
+                Vector3 Knee(HumanBodyBones joint) => player.transform.InverseTransformPoint(
+                    reviewRig.GetBoneTransform(joint).position);
+                Vector3 left = Knee(HumanBodyBones.LeftLowerLeg);
+                Vector3 right = Knee(HumanBodyBones.RightLowerLeg);
+                if (tick > 10)
+                {
+                    float step = Mathf.Max(Vector3.Distance(left, previousLeftKnee),
+                        Vector3.Distance(right, previousRightKnee));
+                    if (!float.IsFinite(step)) throw new InvalidOperationException("Nonfinite knee motion");
+                    peakKneeStep = Mathf.Max(peakKneeStep, step);
+                }
+                previousLeftKnee = left;
+                previousRightKnee = right;
+                float headGap = Height(HumanBodyBones.Head);
+                if (!float.IsFinite(headGap)) throw new InvalidOperationException("Nonfinite head height");
+                minimumHeadGap = Mathf.Min(minimumHeadGap, headGap);
                 if (portrait)
                 {
                     string shot = "terrain-" + slopeView + "-" + battle.Stance;
+                    Vector3 gaze = player.GetComponent<AarisCharacterVisual>().EditorGazeDirection;
+                    Vector3 aim = player.transform.forward;
+                    if (battle.Stance == Stance.Prone)
+                    {
+                        var ray = new Ray(player.transform.position + Vector3.up, Vector3.down);
+                        if (!slopeTile.GetComponent<TerrainCollider>().Raycast(ray, out var floor, 2f))
+                            throw new InvalidOperationException("Missing terrain beneath player");
+                        aim = Vector3.ProjectOnPlane(aim, floor.normal);
+                    }
+                    float angle = Vector3.Angle(gaze, aim);
+                    if (gaze.sqrMagnitude < .5f || !float.IsFinite(angle))
+                        throw new InvalidOperationException("Missing player eye direction");
+                    peakGazeAngle = Mathf.Max(peakGazeAngle, angle);
                     Log("MAP_POSE " + shot + " min=" + min.ToString("F4") +
                         " bone=" + bone + " feet=" + player.transform.position.ToString("F3"));
                     if (battle.Stance == Stance.Prone && battle.IsArmed)
@@ -201,6 +236,12 @@ namespace Aaris.MapReview.Editor
             Time.captureFramerate = previousRate;
             Object.DestroyImmediate(baked);
             Log("MAP_FRAMES " + sampledFrames + " min=" + worstGroundGap.ToString("F4"));
+            Log($"MAP_ANATOMY kneeStep={peakKneeStep:F4} gazeAngle={peakGazeAngle:F2} headGap={minimumHeadGap:F4}");
+            if ((!movingTrial && peakKneeStep > .30f) || peakGazeAngle > 22f || minimumHeadGap < .135f)
+            {
+                Finish("TERRAIN_POSE_ALIGNMENT_FAILED");
+                return;
+            }
             Finish(sampledFrames == 324 && worstGroundGap >= -.005f ? "SUCCESS_TERRAIN_POSES" :
                 "TERRAIN_PENETRATION_" + worstGroundGap.ToString("F4"));
         }
