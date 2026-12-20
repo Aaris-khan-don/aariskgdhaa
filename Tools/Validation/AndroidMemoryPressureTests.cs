@@ -23,7 +23,7 @@ namespace UnityEngine
 
     public static class Time
     {
-        public static float unscaledTime;
+        public static double realtimeSinceStartupAsDouble;
     }
 
     public static class Debug
@@ -42,7 +42,14 @@ namespace UnityEngine
     public static class AndroidJNI
     {
         public static int AttachResult, AttachCount, DetachCount;
-        public static bool ThrowDetach;
+        public static bool ThrowDetach, AlreadyAttached;
+        public static void InvokeAttached(Action action)
+        {
+            if (AlreadyAttached) { action(); return; }
+            if (AttachCurrentThread() < 0) return;
+            try { action(); }
+            finally { DetachCurrentThread(); }
+        }
 
         public static int AttachCurrentThread()
         {
@@ -65,11 +72,20 @@ namespace UnityEngine
         public static ManualResetEventSlim Gate;
         public static int Queries;
 
-        public AndroidJavaObject(string type) { }
+        public static int clones, released;
+        private readonly string type;
+        public AndroidJavaObject(string type) { this.type = type; }
+        public AndroidJavaObject CloneReference()
+        {
+            if (type != "activity" || Thread.CurrentThread.ManagedThreadId != Debug.MainThread)
+                throw new Exception("unexpected clone");
+            Interlocked.Increment(ref clones);
+            return new AndroidJavaObject("owned");
+        }
 
         public T Call<T>(string method, params object[] args)
         {
-            if (method != "getSystemService") throw new Exception(method);
+            if (type != "owned" || method != "getSystemService") throw new Exception(method);
             return (T)(object)(MissingService ? null : new AndroidJavaObject("manager"));
         }
 
@@ -88,7 +104,11 @@ namespace UnityEngine
             return (T)value;
         }
 
-        public void Dispose() { }
+        public void Dispose()
+        {
+            if (type == "activity") throw new Exception("borrowed activity disposed");
+            if (type == "owned") Interlocked.Increment(ref released);
+        }
     }
 }
 
@@ -98,6 +118,7 @@ namespace UnityEngine.Android
     {
         public static bool Missing, Throw;
         public static int Acquisitions;
+        public static void InvokeOnUnityMainThread(Action action) { action(); }
 
         public static AndroidJavaObject currentActivity
         {
@@ -134,12 +155,13 @@ static class Tests
         Check(pending == null || pending.IsCompleted, "test leaked worker");
         typeof(AarisAndroidMemoryPressure).GetMethod("Reset", Hidden).Invoke(null, null);
 
-        Time.unscaledTime = 0;
+        Time.realtimeSinceStartupAsDouble = 0;
         Debug.Warnings.Clear();
         Debug.MainThread = Thread.CurrentThread.ManagedThreadId;
 
         AndroidJNI.AttachResult = AndroidJNI.AttachCount = AndroidJNI.DetachCount = 0;
-        AndroidJNI.ThrowDetach = false;
+        AndroidJNI.ThrowDetach = AndroidJNI.AlreadyAttached = false;
+        Check(AndroidJavaObject.clones == AndroidJavaObject.released, "bad clone lifetime");
         AndroidApplication.Missing = AndroidApplication.Throw = false;
         AndroidApplication.Acquisitions = 0;
         AndroidJavaObject.MissingService = AndroidJavaObject.ThrowQuery = AndroidJavaObject.Low = false;
@@ -154,13 +176,13 @@ static class Tests
         Check(SpinWait.SpinUntil(() => Pending().IsCompleted, 3000), "worker timeout");
     }
 
-    static bool BeginAndConsume(float at = 1)
+    static bool BeginAndConsume(float at = 1, bool available = true)
     {
         bool pressure;
         Check(!AarisAndroidMemoryPressure.TrySample(out pressure) && !pressure, "first queues");
         Ready();
-        Time.unscaledTime = at;
-        Check(AarisAndroidMemoryPressure.TrySample(out pressure), "consume");
+        Time.realtimeSinceStartupAsDouble = at;
+        Check(AarisAndroidMemoryPressure.TrySample(out pressure) == available, "availability");
         return pressure;
     }
 
@@ -191,7 +213,7 @@ static class Tests
     {
         Reset();
         AndroidJavaObject.Low = true;
-        Check(!BeginAndConsume(6), "stale result cannot reclaim");
+        Check(!BeginAndConsume(6, false), "stale result cannot reclaim");
         Check(!AarisAndroidMemoryPressure.RecentPressure, "stale recent pressure");
     }
 
@@ -199,7 +221,7 @@ static class Tests
     {
         Reset();
         AndroidJavaObject.ThrowQuery = true;
-        Check(!BeginAndConsume(), "failed sample not pressure");
+        Check(!BeginAndConsume(1, false), "failed sample not pressure");
         Check(AarisAndroidMemoryPressure.FailureCount == 1 &&
             AarisAndroidMemoryPressure.LastFailureCode == "query-InvalidOperationException",
             "query failure evidence");
@@ -211,7 +233,7 @@ static class Tests
     {
         Reset();
         AndroidJNI.AttachResult = -1;
-        Check(!BeginAndConsume(), "attach fail not pressure");
+        Check(!BeginAndConsume(1, false), "attach fail not pressure");
         Check(AarisAndroidMemoryPressure.LastFailureCode == "jni-attach" &&
             AndroidJNI.DetachCount == 0, "no false detach");
     }
@@ -220,7 +242,7 @@ static class Tests
     {
         Reset();
         AndroidJavaObject.MissingService = true;
-        Check(!BeginAndConsume(), "missing service no pressure");
+        Check(!BeginAndConsume(1, false), "missing service no pressure");
         Check(AarisAndroidMemoryPressure.LastFailureCode == "memory-service-unavailable",
             "missing service evidence");
     }
@@ -229,7 +251,7 @@ static class Tests
     {
         Reset();
         AndroidJNI.ThrowDetach = true;
-        Check(!BeginAndConsume(), "fault no pressure");
+        Check(!BeginAndConsume(1, false), "fault no pressure");
         Check(AarisAndroidMemoryPressure.LastFailureCode == "worker-InvalidOperationException",
             "task fault surfaced");
     }
@@ -239,22 +261,22 @@ static class Tests
         Reset();
         AndroidApplication.Throw = true;
         bool result;
-        Check(AarisAndroidMemoryPressure.TrySample(out result) && !result, "activity failure handled");
+        Check(!AarisAndroidMemoryPressure.TrySample(out result) && !result, "activity failure handled");
         Check(AarisAndroidMemoryPressure.FailureCount == 1 && Debug.Warnings.Count == 1,
             "activity evidence");
 
-        Time.unscaledTime = 1;
+        Time.realtimeSinceStartupAsDouble = 1;
         for (int i = 0; i < 10000; i++)
             Check(!AarisAndroidMemoryPressure.TrySample(out result), "backoff");
         Check(AndroidApplication.Acquisitions == 1, "no retry storm");
 
-        Time.unscaledTime = 30;
-        Check(AarisAndroidMemoryPressure.TrySample(out result), "retry after30");
+        Time.realtimeSinceStartupAsDouble = 30;
+        Check(!AarisAndroidMemoryPressure.TrySample(out result), "retry after30");
         Check(AarisAndroidMemoryPressure.FailureCount == 2 && Debug.Warnings.Count == 1,
             "warning throttled count retained");
 
-        Time.unscaledTime = 60;
-        Check(AarisAndroidMemoryPressure.TrySample(out result), "retry60");
+        Time.realtimeSinceStartupAsDouble = 60;
+        Check(!AarisAndroidMemoryPressure.TrySample(out result), "retry60");
         Check(AarisAndroidMemoryPressure.FailureCount == 3 && Debug.Warnings.Count == 2,
             "warning eventually repeated");
     }
@@ -269,7 +291,7 @@ static class Tests
         Check(SpinWait.SpinUntil(() => AndroidJavaObject.Queries == 1, 3000), "blocked query started");
         Task original = Pending();
 
-        Time.unscaledTime = 100;
+        Time.realtimeSinceStartupAsDouble = 100;
         for (int i = 0; i < 10000; i++)
             Check(!AarisAndroidMemoryPressure.TrySample(out result), "blocked worker nonblocking");
         Check(ReferenceEquals(original, Pending()) && AndroidApplication.Acquisitions == 1,
@@ -277,10 +299,55 @@ static class Tests
 
         gate.Set();
         Ready();
-        Check(AarisAndroidMemoryPressure.TrySample(out result) && !result, "blocked stale sample");
+        Check(!AarisAndroidMemoryPressure.TrySample(out result) && !result, "blocked stale sample");
+        Check(!AarisAndroidMemoryPressure.TrySample(out result) && Pending() == null,
+            "immediate retry after stale sample");
         gate.Dispose();
         AndroidJavaObject.Gate = null;
         Check(AarisAndroidMemoryPressure.FailureCount == 0, "stale is not API failure");
+    }
+
+    static void PreviousMatchCannotPublish()
+    {
+        Reset();
+        using (var gate = new ManualResetEventSlim(false))
+        {
+            AndroidJavaObject.Gate = gate;
+            AndroidJavaObject.Low = true;
+            bool value;
+            Check(!AarisAndroidMemoryPressure.TrySample(out value), "start prior match");
+            Task old = Pending();
+            typeof(AarisAndroidMemoryPressure).GetMethod("Reset", Hidden).Invoke(null, null);
+            Check(!AarisAndroidMemoryPressure.TrySample(out value) && ReferenceEquals(old, Pending()),
+                "reset started a second worker");
+            gate.Set();
+            Ready();
+            Check(!AarisAndroidMemoryPressure.TrySample(out value) && !value &&
+                !AarisAndroidMemoryPressure.RecentPressure, "prior match published");
+            AndroidJavaObject.Gate = null;
+        }
+    }
+
+    static void InvalidSamplesAndRecency()
+    {
+        Reset();
+        AndroidJNI.AlreadyAttached = true;
+        AndroidJavaObject.Threshold = long.MaxValue;
+        Check(BeginAndConsume() && AndroidJNI.DetachCount == 0, "overflow or shared thread detach");
+        Time.realtimeSinceStartupAsDouble = 5;
+        AndroidJavaObject.Available = 0;
+        bool value;
+        Check(!AarisAndroidMemoryPressure.TrySample(out value), "schedule invalid sample");
+        Ready();
+        Check(!AarisAndroidMemoryPressure.TrySample(out value) &&
+            AarisAndroidMemoryPressure.LastFailureCode == "invalid-available-memory" &&
+            AarisAndroidMemoryPressure.RecentPressure, "invalid sample erased pressure");
+        Time.realtimeSinceStartupAsDouble = 12;
+        Check(!AarisAndroidMemoryPressure.RecentPressure, "paused clock left signal active");
+        Reset();
+        AndroidJavaObject.Available = 0;
+        AndroidJavaObject.Low = true;
+        Check(BeginAndConsume(), "actual low memory flag lost");
     }
 
     public static int Main()
@@ -295,6 +362,9 @@ static class Tests
         ThreadDetachFailure();
         ActivityFailureBackoffAndWarningThrottle();
         BlockedWorkerRemainsSingleAndNonblocking();
+        PreviousMatchCannotPublish();
+        InvalidSamplesAndRecency();
+        Reset();
         Console.WriteLine("MEMORY_PRESSURE_REGRESSION_PASS assertions=" + assertions);
         return 0;
     }

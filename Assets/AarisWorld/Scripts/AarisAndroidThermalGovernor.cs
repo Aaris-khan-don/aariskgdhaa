@@ -37,7 +37,9 @@ namespace Aaris.MapReview
         private int coolSamples, statusPolls, unavailableForecasts;
         private double nextForecastRetry;
         private bool supportsHeadroom;
-        private Task<ThermalReading> pending;
+        // Keep the single-flight fence even if a scene is destroyed with
+        // a slow Binder request outstanding. Only the originating poll publishes.
+        private static Task<ThermalReading> pending;
 
         private struct ThermalReading
         {
@@ -55,7 +57,7 @@ namespace Aaris.MapReview
             SuspendSpeculativePrefetch = false;
         }
 
-        private void Awake()
+        private void OnEnable()
         {
             if (active != null && active != this)
             {
@@ -63,13 +65,22 @@ namespace Aaris.MapReview
                 return;
             }
             active = this;
+            StartCoroutine(Poll());
         }
 
-        private IEnumerator Start()
+        private IEnumerator Poll()
         {
             // No Java class lookup, binder call or extra work on the opening frame.
             var delay = new WaitForSecondsRealtime(SampleIntervalSeconds);
             yield return delay;
+            if (pending != null)
+            {
+                while (!pending.IsCompleted) yield return null;
+                // A previous owner went away before consuming its result.
+                // Observe any fault and discard the old match's telemetry.
+                _ = pending.Exception;
+                pending = null;
+            }
             if (!InitializePowerManager()) yield break;
             while (isActiveAndEnabled)
             {
@@ -118,57 +129,40 @@ namespace Aaris.MapReview
         // has to wait for a Binder reply or invalidate its receiver.
         private bool SampleThermalStatus()
         {
-            AndroidJavaObject receiver = null;
             try
             {
                 bool forecast = supportsHeadroom && statusPolls++ % HeadroomPollPeriod == 0 &&
                     Time.realtimeSinceStartupAsDouble >= nextForecastRetry;
-                receiver = powerManager.CloneReference();
-                pending = Task.Run(() => ReadThermalStatus(receiver, forecast));
+                pending = AarisAndroidWorker.Run(powerManager,
+                    receiver => ReadThermalStatus(receiver, forecast), new ThermalReading { status = -1 });
                 return true;
             }
             catch (Exception ex)
             {
-                receiver?.Dispose();
                 DisableUnsupported(ex);
                 return false;
             }
         }
 
-        private static ThermalReading ReadThermalStatus(AndroidJavaObject receiver, bool forecast)
+        private static ThermalReading ReadThermalStatus(AndroidJavaObject powerManager, bool forecast)
         {
-            if (AndroidJNI.AttachCurrentThread() < 0)
-            {
-                receiver.Dispose();
-                throw new InvalidOperationException("thermal-jni-attach");
-            }
+            var reading = new ThermalReading {
+                status = powerManager.Call<int>("getCurrentThermalStatus")
+            };
+            if (!forecast) return reading;
             try
             {
-                using (AndroidJavaObject powerManager = receiver)
-                {
-                    var reading = new ThermalReading {
-                        status = powerManager.Call<int>("getCurrentThermalStatus")
-                    };
-                    if (!forecast) return reading;
-                    try
-                    {
-                        float headroom = powerManager.Call<float>("getThermalHeadroom", 15);
-                        reading.headroom = float.IsNaN(headroom) || float.IsInfinity(headroom) ||
-                            headroom < 0f ? -1f : headroom;
-                    }
-                    catch (AndroidJavaException)
-                    {
-                        // Status remains useful on OEMs missing headroom.
-                        reading.missingForecastApi = true;
-                        reading.headroom = -1f;
-                    }
-                    return reading;
-                }
+                float headroom = powerManager.Call<float>("getThermalHeadroom", 15);
+                reading.headroom = float.IsNaN(headroom) || float.IsInfinity(headroom) ||
+                    headroom < 0f ? -1f : headroom;
             }
-            finally
+            catch (AndroidJavaException)
             {
-                AndroidJNI.DetachCurrentThread();
+                // Status remains useful on OEMs missing headroom.
+                reading.missingForecastApi = true;
+                reading.headroom = -1f;
             }
+            return reading;
         }
 
         private bool PublishCompletedSample(double started)
@@ -178,20 +172,36 @@ namespace Aaris.MapReview
                 // A completed task can still hold a pre-pause reading. It
                 // must not release a hot phone's existing prefetch limit.
                 ThermalReading reading = pending.GetAwaiter().GetResult();
+                if (reading.missingForecastApi)
+                {
+                    supportsHeadroom = false;
+                    ForecastThermalHeadroom = -1f;
+                }
                 if (Time.realtimeSinceStartupAsDouble - started >= SampleIntervalSeconds)
                 {
                     coolSamples = 0;
                     return true;
                 }
-                if (reading.headroom.HasValue)
+                if (reading.headroom.HasValue && !reading.missingForecastApi)
                 {
-                    ForecastThermalHeadroom = reading.headroom.Value;
-                    // Android may return NaN temporarily, including when
-                    // another consumer recently requested a forecast. Keep
-                    // the status poll active and bound unavailable retries.
-                    if (reading.missingForecastApi) supportsHeadroom = false;
-                    else if (ForecastThermalHeadroom >= 0f) unavailableForecasts = 0;
-                    else if (++unavailableForecasts >= 3) nextForecastRetry = started + 60d;
+                    // One unavailable forecast must not clear a recent warning.
+                    // Fall back to status alone if unavailability persists.
+                    float value = reading.headroom.Value;
+                    if (value >= 0f)
+                    {
+                        ForecastThermalHeadroom = value;
+                        unavailableForecasts = 0;
+                    }
+                    else
+                    {
+                        if (++unavailableForecasts > 1 || ForecastThermalHeadroom < 0.95f)
+                            ForecastThermalHeadroom = -1f;
+                        if (unavailableForecasts >= 3)
+                        {
+                            nextForecastRetry = started + 60d;
+                            unavailableForecasts = 0;
+                        }
+                    }
                 }
                 ObserveStatus(reading.status);
                 return true;
@@ -206,7 +216,12 @@ namespace Aaris.MapReview
 
         private void ObserveStatus(int status)
         {
-            if (status < 0 || status > 6) return;
+            if (status < 0 || status > 6)
+            {
+                coolSamples = 0;
+                if (ForecastThermalHeadroom >= 1f) SuspendSpeculativePrefetch = true;
+                return;
+            }
             ThermalStatus = status;
             if (status >= SevereStatus || ForecastThermalHeadroom >= 1f)
             {
@@ -239,8 +254,18 @@ namespace Aaris.MapReview
             SuspendSpeculativePrefetch = false;
         }
 
-        private void OnDestroy()
+        private void OnDisable()
         {
+            StopAllCoroutines();
+            Release();
+        }
+
+        private void OnDestroy() => Release();
+
+        private void Release()
+        {
+            coolSamples = statusPolls = unavailableForecasts = 0;
+            nextForecastRetry = 0d;
             if (powerManager != null)
             {
                 powerManager.Dispose();

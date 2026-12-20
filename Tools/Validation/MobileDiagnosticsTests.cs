@@ -2159,8 +2159,7 @@ static class MobileDiagnosticsTests
             Require(entries == 1, "Relief oscillated in the same run");
             for (int i = 0; i < 800; ++i) p.Observe(target + tick, target, false, tick);
             Require(!p.Heavy && !p.PaceRecovery, "Steady lower divisor failed to recover");
-            // Two sustained stretches with one change between them per window
-            // do not show the repeated short/long alternation.
+            // One fast frame per 120 frames is not persistent alternation.
             for (int i = 0; i < 1200; ++i)
             {
                 p.Observe(target + (i % 120 == 0 ? 0f : tick), target, false, tick);

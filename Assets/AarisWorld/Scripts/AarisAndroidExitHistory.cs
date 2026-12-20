@@ -38,20 +38,19 @@ namespace Aaris.MapReview
             catch (Exception) { return Task.FromResult(Snapshot.Unknown("activity-unavailable")); }
             if (activity == null)
                 return Task.FromResult(Snapshot.Unknown("activity-unavailable"));
-            return Task.Run(() => QueryOnAttachedWorker(activity));
+            try
+            {
+                return AarisAndroidWorker.Run(activity, QueryOnAttachedWorker,
+                    Snapshot.Unknown("jni-attach-failed"));
+            }
+            catch (Exception) { return Task.FromResult(Snapshot.Unknown("worker-unavailable")); }
         }
 
         private static Snapshot QueryOnAttachedWorker(AndroidJavaObject activity)
         {
             Snapshot result = Snapshot.Unknown("unavailable");
-            bool attached = false;
             try
             {
-                // Unity returns a negative code if the worker could not
-                // attach; never issue Java calls on an unattached thread.
-                if (AndroidJNI.AttachCurrentThread() < 0)
-                    return Snapshot.Unknown("jni-attach-failed");
-                attached = true;
                 using (var sdk = new AndroidJavaClass("android.os.Build$VERSION"))
                 {
                     if (sdk.GetStatic<int>("SDK_INT") < 30)
@@ -94,10 +93,6 @@ namespace Aaris.MapReview
             }
             catch (AndroidJavaException) { result = Snapshot.Unknown("jni-error"); }
             catch (Exception) { result = Snapshot.Unknown("query-error"); }
-            finally
-            {
-                if (attached) AndroidJNI.DetachCurrentThread();
-            }
             return result;
         }
 #endif

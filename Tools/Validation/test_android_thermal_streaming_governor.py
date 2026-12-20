@@ -48,7 +48,8 @@ class AndroidThermalStreamingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="aaris-thermal-", dir="/tmp") as tmp:
             executable = str(Path(tmp) / "thermal.exe")
             subprocess.run([mcs, "-langversion:latest", "-define:UNITY_ANDROID",
-                            "-out:" + executable, str(SRC / "AarisAndroidThermalGovernor.cs"),
+                            "-out:" + executable, str(SRC / "AarisAndroidWorker.cs"),
+                            str(SRC / "AarisAndroidThermalGovernor.cs"),
                             str(ROOT / "Tools/Validation/AndroidThermalWorkerTests.cs")],
                            check=True, timeout=60)
             subprocess.run([mono, executable], check=True, timeout=30)
@@ -90,7 +91,10 @@ class AndroidThermalStreamingTests(unittest.TestCase):
     def test_thermal_pressure_has_hysteresis_and_recovers(self):
         self.assertIn("private const int SevereStatus = 3;", THERMAL)
         self.assertIn("private const int CoolRecoverySamples = 3;", THERMAL)
-        self.assertIn("if (status < 0 || status > 6) return;", THERMAL)
+        self.assertIn("if (status < 0 || status > 6)", THERMAL)
+        self.assertIn("if (ForecastThermalHeadroom >= 1f) SuspendSpeculativePrefetch = true;", THERMAL)
+        self.assertIn("private void OnEnable()", THERMAL)
+        self.assertIn("private void OnDisable()", THERMAL)
         self.assertIn("if (status >= SevereStatus || ForecastThermalHeadroom >= 1f)", THERMAL)
         self.assertIn("if (status >= 2 || ForecastThermalHeadroom >= 0.95f)", THERMAL)
         self.assertIn("++coolSamples >= CoolRecoverySamples", THERMAL)
