@@ -125,6 +125,7 @@ namespace Aaris.MapReview.Editor
             Physics.SyncTransforms();
             Call(grenade, "Detonate");
             Check(Read(grenade, "blastCover") == null, "Detonation releases cached cover reference");
+            Check(Read(grenade, "ignoredThrower") == null, "Detonation releases ignored thrower collider");
             Object.DestroyImmediate(grenade.gameObject);
         }
 
@@ -154,7 +155,18 @@ namespace Aaris.MapReview.Editor
                 var coverObject = Child(root.transform, "Existing cover index", Origin);
                 var cover = Index(coverObject, wall, thrower.transform);
 
-                Explode(Grenade(root.transform, blast, thrower, cover));
+                var firstCapsule = thrower.AddComponent<CharacterController>();
+                var secondThrower = Child(root.transform, "Second thrower", Origin + Vector3.back * 12f);
+                var secondCapsule = secondThrower.AddComponent<CharacterController>();
+                var reused = Grenade(root.transform, blast, thrower, cover);
+                var grenadeCollider = reused.GetComponent<Collider>();
+                Check(Physics.GetIgnoreCollision(grenadeCollider, firstCapsule),
+                    "Original launch ignores only its owner capsule");
+                Call(reused, "Launch", reused.GetComponent<Rigidbody>(), Vector3.zero, secondThrower);
+                Check(!Physics.GetIgnoreCollision(grenadeCollider, firstCapsule) &&
+                    Physics.GetIgnoreCollision(grenadeCollider, secondCapsule),
+                    "Reused grenade restores old owner collision and ignores new owner");
+                Explode(reused);
                 Check(health.CurrentHealth == 200f && notifications == 0,
                     "Active physical divider blocks real blast damage");
                 wall.enabled = false;

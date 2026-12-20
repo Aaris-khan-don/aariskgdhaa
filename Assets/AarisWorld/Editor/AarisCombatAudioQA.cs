@@ -101,16 +101,17 @@ namespace Aaris.MapReview.Editor
             var root = new GameObject("Temporary lobby music QA");
             try
             {
-                var lobby = root.AddComponent<AarisLobby>();
-                typeof(AarisLobby).GetField("lobbyOpened", Fields).SetValue(lobby, true);
+                Type lobbyType = typeof(AarisThirdPersonPlayer).Assembly.GetType("Aaris.MapReview.AarisLobby", true);
+                var lobby = (Behaviour)root.AddComponent(lobbyType);
+                lobbyType.GetField("lobbyOpened", Fields).SetValue(lobby, true);
                 AudioClip local = Resources.Load<AudioClip>("SFX/lobby_ambience_loop");
                 Check(local != null && local.samples > 22050, "Original lobby music imported locally");
-                typeof(AarisLobby).GetMethod("InstallLobbyMusic", Fields).Invoke(lobby, new object[] { local });
+                lobbyType.GetMethod("InstallLobbyMusic", Fields).Invoke(lobby, new object[] { local });
                 var music = (AudioSource)Read(lobby, "lobbyMusic");
                 Check(music != null && music.clip == local && music.loop && music.spatialBlend == 0f &&
                     root.GetComponent<AudioListener>() == null, "Lobby reuses live camera listener");
                 existing.enabled = false;
-                typeof(AarisLobby).GetMethod("ResumeLobbyMusic", Fields).Invoke(lobby, null);
+                lobbyType.GetMethod("ResumeLobbyMusic", Fields).Invoke(lobby, null);
                 AudioListener owned = root.GetComponent<AudioListener>();
                 Check(owned != null && owned.isActiveAndEnabled, "Disabled external listener cannot silence lobby");
                 lobby.enabled = false;

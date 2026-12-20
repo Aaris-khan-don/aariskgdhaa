@@ -1882,6 +1882,15 @@ namespace Aaris.MapReview
             }
             if (AarisThirdPersonPlayer.TryFinishLook(touch, lastAimPosition, out Vector2 tail))
                 wall.DragAim(tail, data.pointerId);
+            else if (data.pointerId < 0 ||
+                (EventSystem.current != null && !(EventSystem.current.currentInputModule is StandaloneInputModule)))
+            {
+                // Mouse/synthetic modules have no native Touch. Consume the
+                // same coherent final displacement as the Fire button.
+                Vector2 remaining = data.position - lastAimPosition;
+                if (remaining.sqrMagnitude > 0f && Vector2.Dot(remaining, data.delta) > 0f)
+                    wall.DragAim(remaining, data.pointerId);
+            }
             wall.ReleaseDragOwner(data.pointerId);
             wall.ReleaseFromTouch();
         }

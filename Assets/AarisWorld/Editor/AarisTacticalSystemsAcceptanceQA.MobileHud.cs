@@ -521,6 +521,16 @@ namespace Aaris.MapReview.Editor
                 !Continues(TouchPhase.Ended, 18) && !Continues(TouchPhase.Canceled, 18),
                 "A reused finger ID cannot inherit another button's hold");
 
+            bool CancelRelease(bool found, TouchPhase phase, bool mobile, int count) =>
+                (bool)Call(typeof(AarisHudButton), "CancelNativeRelease", found, phase, mobile, count);
+            Check(!CancelRelease(true, TouchPhase.Ended, true, 1) &&
+                CancelRelease(true, TouchPhase.Canceled, true, 1) &&
+                CancelRelease(true, TouchPhase.Began, true, 1) &&
+                CancelRelease(false, TouchPhase.Began, true, 0) &&
+                CancelRelease(false, TouchPhase.Began, false, 1) &&
+                !CancelRelease(false, TouchPhase.Began, false, 0),
+                "Native lost, cancelled or recycled release cannot act as a quick tap");
+
             var area = new GameObject("QA Drop Stick", typeof(RectTransform));
             try
             {

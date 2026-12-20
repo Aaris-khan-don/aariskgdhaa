@@ -156,31 +156,10 @@ namespace Aaris.MapReview
 
         public void OnPointerUp(PointerEventData eventData)
         {
-            if (eventData == null) return;
-            // StandaloneInputModule dispatches release before dragging on
-            // the last sample. Count only new, coherent travel by this owner.
-            if (dragAim && owner != null && aimPositionKnown &&
-                eventData.pointerId == aimPointerId && heldPointers.ContainsKey(aimPointerId))
-                FinishFireDrag(eventData);
-            bool cancelled = false;
-            if (eventData.pointerId >= 0 && EventSystem.current != null &&
-                EventSystem.current.currentInputModule is StandaloneInputModule)
-            {
-                for (int i = 0; i < Input.touchCount; i++)
-                {
-                    Touch touch = Input.GetTouch(i);
-                    if (touch.fingerId != eventData.pointerId) continue;
-                    cancelled = touch.phase == TouchPhase.Canceled;
-                    break;
-                }
-            }
-            ReleasePointer(eventData.pointerId, cancelled);
-        }
-
-        private void FinishFireDrag(PointerEventData eventData)
-        {
-            // Legacy uGUI sends PointerUp for both Ended and Canceled.
-            // Only this module maps pointer IDs directly to native fingers.
+            if (eventData == null || !heldPointers.ContainsKey(eventData.pointerId)) return;
+            bool cancelled = false, nativeSample = false;
+            Touch sample = default;
+            // Only legacy uGUI maps positive IDs directly to native fingers.
             if (eventData.pointerId >= 0 && EventSystem.current != null &&
                 EventSystem.current.currentInputModule is StandaloneInputModule)
             {
@@ -189,18 +168,37 @@ namespace Aaris.MapReview
                 {
                     Touch touch = Input.GetTouch(i);
                     if (touch.fingerId != eventData.pointerId) continue;
-                    if (AarisThirdPersonPlayer.TryFinishLook(touch, lastAimPosition, out Vector2 delta))
-                        owner.ForwardLookDelta(delta, eventData.pointerId);
-                    return;
+                    sample = touch;
+                    nativeSample = true;
+                    break;
                 }
-                if (count > 0) return;
+                cancelled = CancelNativeRelease(nativeSample, sample.phase, Application.isMobilePlatform, count);
             }
-
-            // Mouse, synthetic pointers and other modules have no native phase.
-            Vector2 remaining = eventData.position - lastAimPosition;
-            if (remaining.sqrMagnitude > 0f && Vector2.Dot(remaining, eventData.delta) > 0f)
-                owner.ForwardLookDelta(remaining, eventData.pointerId);
+            // StandaloneInputModule dispatches release before dragging on
+            // the last sample. A cancelled or orphaned release never adds
+            // aim travel, nor can it leave a buffered attack or jump.
+            if (!cancelled && dragAim && owner != null && aimPositionKnown &&
+                eventData.pointerId == aimPointerId)
+            {
+                if (nativeSample)
+                {
+                    if (AarisThirdPersonPlayer.TryFinishLook(sample, lastAimPosition, out Vector2 delta))
+                        owner.ForwardLookDelta(delta, eventData.pointerId);
+                }
+                else
+                {
+                    Vector2 remaining = eventData.position - lastAimPosition;
+                    if (remaining.sqrMagnitude > 0f && Vector2.Dot(remaining, eventData.delta) > 0f)
+                        owner.ForwardLookDelta(remaining, eventData.pointerId);
+                }
+            }
+            ReleasePointer(eventData.pointerId, cancelled);
         }
+
+        // Positive-ID synthetic Editor tests have no physical touch array.
+        // On a real phone only an actual Ended sample proves a valid lift.
+        internal static bool CancelNativeRelease(bool found, TouchPhase phase, bool mobile, int touchCount) =>
+            found ? phase != TouchPhase.Ended : mobile || touchCount > 0;
 
         private void ReleasePointer(int pointerId, bool cancelled = false)
         {

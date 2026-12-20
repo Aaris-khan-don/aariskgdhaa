@@ -101,6 +101,14 @@ class OrphanedPointerRecovery(unittest.TestCase):
                 total += travel
         self.assertEqual(total, 13)
 
+    def test_missing_native_touch_release_cancels_before_drag_or_buffer(self):
+        release = BUTTON.split("public void OnPointerUp(", 1)[1].split("private void ReleasePointer(", 1)[0]
+        self.assertLess(release.index("cancelled = CancelNativeRelease("),
+                        release.index("if (!cancelled && dragAim"))
+        self.assertIn("found ? phase != TouchPhase.Ended : mobile || touchCount > 0;", release)
+        self.assertIn("ReleasePointer(eventData.pointerId, cancelled);", release)
+        self.assertIn("Application.isMobilePlatform", release)
+
     def test_motor_reconciles_cancelled_jump_before_consuming_input(self):
         motor = (SCRIPTS / "AarisThirdPersonPlayer.cs").read_text()
         hud = (SCRIPTS / "AarisBattleHUD.cs").read_text()

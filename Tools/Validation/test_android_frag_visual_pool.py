@@ -102,5 +102,14 @@ class AndroidFragVisualPool(unittest.TestCase):
                         notify.index("if (AddExplosion(position, radius) >= 0)"))
 
 
+    def test_reused_grenade_releases_old_ignored_owner(self):
+        launch = FRAG.split("private void Launch(", 1)[1].split("private void ClearIgnoredThrower(", 1)[0]
+        clear = FRAG.split("private void ClearIgnoredThrower(", 1)[1].split("private void Update()", 1)[0]
+        self.assertLess(launch.index("ClearIgnoredThrower();"), launch.index("owner = thrower;"))
+        self.assertIn("ignoredThrower = playerCapsule;", launch)
+        self.assertIn("Physics.IgnoreCollision(grenadeBodyCollider, ignoredThrower, false);", clear)
+        self.assertIn("ignoredThrower = null;", clear)
+        self.assertIn("ClearIgnoredThrower();\n            owner = null;", FRAG)
+
 if __name__ == "__main__":
     unittest.main()
