@@ -741,13 +741,27 @@ namespace Aaris.MapReview.Editor
                 int grenades = (int)Read(tactical, "fragGrenades");
                 var touch = (MonoBehaviour)Read(tactical, "fragTouch");
                 var pointer = GrenadePointer(touch, 41);
+                // This batch fixture sends uGUI events without an Android
+                // contact. Even a valid raycast cannot spend an orphaned hold.
+                ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+                Require(tactical.GrenadeAiming, "GRENADE_ORPHAN_PRESS_NOT_ACCEPTED");
+                Set(touch, "pressFrame", Time.frameCount - 1);
+                ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+                Check(tactical.GrenadeAiming && (int)Read(touch, "pressFrame") == Time.frameCount,
+                    "A recycled grenade finger starts a fresh hold");
+                ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerUpHandler);
+                Check(!tactical.GrenadeAiming && (int)Read(tactical, "fragGrenades") == grenades,
+                    "A missing touch cannot spend a grenade even over the button");
+                // Exercise the complete valid uGUI press, release and launch
+                // with the left pointer that this Editor can actually provide.
+                pointer = GrenadePointer(touch, PointerInputModule.kMouseLeftId);
                 ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerDownHandler);
                 ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerUpHandler);
                 AarisOfflineFragGrenade grenade = null;
                 foreach (var candidate in Object.FindObjectsByType<AarisOfflineFragGrenade>(FindObjectsSortMode.None))
                     if ((GameObject)Read(candidate, "owner") == motor.gameObject) { grenade = candidate; break; }
                 Check(grenade != null && (int)Read(tactical, "fragGrenades") == grenades - 1,
-                    "A valid touch release spends exactly one grenade and creates the real projectile");
+                    "A valid pointer release spends exactly one grenade and creates the real projectile");
                 var body = grenade.GetComponent<Rigidbody>();
                 Check(body != null && Vector3.Distance(body.position, (Vector3)launch[1]) < .1f &&
                     Vector3.Distance(body.linearVelocity, (Vector3)launch[2]) < .1f,

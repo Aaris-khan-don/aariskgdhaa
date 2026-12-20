@@ -409,7 +409,8 @@ namespace Aaris.MapReview
             grenadeAimRequested = held;
             if (held)
             {
-                if (gloo != null) gloo.CancelAim();
+                if (wallTouch != null) wallTouch.CancelHold();
+                else if (gloo != null) gloo.CancelAim();
                 if (inventory != null) inventory.InterruptForTacticalAction();
                 if (grenadeTrajectory != null) grenadeTrajectory.RefreshPreview();
             }
@@ -448,7 +449,8 @@ namespace Aaris.MapReview
             CancelHealingForAction();
             SetGrenadeAim(false);
             if (fragTouch != null) fragTouch.Clear();
-            if (gloo != null) gloo.CancelAim();
+            if (wallTouch != null) wallTouch.CancelHold();
+            else if (gloo != null) gloo.CancelAim();
         }
 
         internal void PrepareGlooAim()
@@ -1806,17 +1808,26 @@ namespace Aaris.MapReview
     {
         private AarisOfflineGlooWall wall;
         private int holding = int.MinValue;
+        private int pressFrame;
         private Vector2 lastAimPosition;
 
         public void Bind(AarisOfflineGlooWall value) => wall = value;
         public void OnPointerDown(PointerEventData data)
         {
-            if (wall == null || data == null ||
-                data.button != PointerEventData.InputButton.Left ||
-                holding != int.MinValue) return;
-            holding = data.pointerId;
-            lastAimPosition = data.position;
+            if (!isActiveAndEnabled || wall == null || data == null ||
+                data.button != PointerEventData.InputButton.Left) return;
+            if (holding != int.MinValue)
+            {
+                // Android may recycle the previous contact without sending Up.
+                // A different finger or a repeated callback cannot take over.
+                if (holding != data.pointerId || holding < 0 || pressFrame == Time.frameCount) return;
+                CancelHold();
+            }
             wall.BeginAim();
+            if (!wall.Aiming) return;
+            holding = data.pointerId;
+            pressFrame = Time.frameCount;
+            lastAimPosition = data.position;
         }
 
         public void OnInitializePotentialDrag(PointerEventData data)
@@ -1828,8 +1839,9 @@ namespace Aaris.MapReview
         public void OnDrag(PointerEventData data)
         {
             if (data == null || data.pointerId != holding || wall == null) return;
+            Vector2 travel = data.position - lastAimPosition;
             lastAimPosition = data.position;
-            wall.DragAim(data.delta);
+            if (travel.sqrMagnitude > 0f) wall.DragAim(travel);
         }
 
         public void OnPointerUp(PointerEventData data)
@@ -1837,16 +1849,36 @@ namespace Aaris.MapReview
             if (data == null || holding != data.pointerId) return;
             holding = int.MinValue;
             if (wall == null) return;
-            for (int i = 0; i < Input.touchCount; i++)
+            if (!CanCommitRelease(data.pointerId, out Touch touch))
+            {
+                wall.CancelAim();
+                return;
+            }
+            if (AarisThirdPersonPlayer.TryFinishLook(touch, lastAimPosition, out Vector2 tail))
+                wall.DragAim(tail);
+            wall.ReleaseFromTouch();
+        }
+
+        // StandaloneInputModule also sends Up when a touch is cancelled or
+        // replaced. An inventory action requires an actual Ended sample.
+        // Mouse and other modules have their own pointer IDs and release rules.
+        internal static bool CanCommitRelease(int pointerId, out Touch sample)
+        {
+            sample = default;
+            if (pointerId < 0) return true;
+            EventSystem events = EventSystem.current;
+            if (events == null || events.currentInputModule == null) return false;
+            if (!(events.currentInputModule is StandaloneInputModule)) return true;
+            int count = Input.touchCount;
+            for (int i = 0; i < count; ++i)
             {
                 Touch touch = Input.GetTouch(i);
-                if (touch.fingerId != data.pointerId) continue;
-                if (touch.phase == TouchPhase.Canceled) { wall.CancelAim(); return; }
-                if (AarisThirdPersonPlayer.TryFinishLook(touch, lastAimPosition, out Vector2 tail))
-                    wall.DragAim(tail);
-                break;
+                if (touch.fingerId != pointerId) continue;
+                if (touch.phase == TouchPhase.Canceled) return false;
+                sample = touch;
+                return touch.phase == TouchPhase.Ended;
             }
-            wall.ReleaseFromTouch();
+            return false;
         }
 
         // Android can lose PointerUp/Cancel while the app remains focused
@@ -1863,23 +1895,11 @@ namespace Aaris.MapReview
                 return;
             }
             if (!(EventSystem.current.currentInputModule is StandaloneInputModule))
-                return;
-            if (!IsPointerPhysicallyHeld(holding)) CancelHold();
-        }
-
-        internal static bool IsPointerPhysicallyHeld(int pointerId)
-        {
-            if (pointerId == PointerInputModule.kMouseLeftId)
-                return Input.GetMouseButton(0);
-            for (int i = 0; i < Input.touchCount; i++)
             {
-                Touch touch = Input.GetTouch(i);
-                if (touch.fingerId == pointerId &&
-                    touch.phase != TouchPhase.Ended &&
-                    touch.phase != TouchPhase.Canceled)
-                    return true;
+                if (Input.touchCount == 0 && !Input.GetMouseButton(0)) CancelHold();
+                return;
             }
-            return false;
+            if (!AarisHudButton.IsPointerPhysicallyHeld(holding, pressFrame)) CancelHold();
         }
 
         public void OnCancel(BaseEventData data) => CancelHold();
@@ -1906,6 +1926,7 @@ namespace Aaris.MapReview
     {
         private const int NoPointer = int.MinValue;
         private int pointer = NoPointer;
+        private int pressFrame;
         private Button button;
         private AarisOfflineTacticalHUD owner;
         internal void BindOwner(AarisOfflineTacticalHUD value) => owner = value;
@@ -1916,13 +1937,17 @@ namespace Aaris.MapReview
 
         public void OnPointerDown(PointerEventData data)
         {
-            if (pointer == NoPointer && data != null &&
-                data.button == PointerEventData.InputButton.Left &&
-                button != null && button.isActiveAndEnabled && button.IsInteractable())
+            if (!isActiveAndEnabled || data == null || data.button != PointerEventData.InputButton.Left ||
+                button == null || !button.isActiveAndEnabled || !button.IsInteractable() || owner == null) return;
+            if (pointer != NoPointer)
             {
-                if (owner != null) owner.SetGrenadeAim(true);
-                if (owner != null && owner.GrenadeAiming) pointer = data.pointerId;
+                if (pointer != data.pointerId || pointer < 0 || pressFrame == Time.frameCount) return;
+                Clear();
             }
+            owner.SetGrenadeAim(true);
+            if (!owner.GrenadeAiming) return;
+            pointer = data.pointerId;
+            pressFrame = Time.frameCount;
         }
 
         public void OnPointerUp(PointerEventData data)
@@ -1932,6 +1957,7 @@ namespace Aaris.MapReview
             // with no current raycast, even if the last point is on the button.
             bool commit = Held && owner != null && owner.GrenadeAiming &&
                 data.pointerCurrentRaycast.isValid &&
+                AarisGlooTouchButton.CanCommitRelease(pointer, out _) &&
                 RectTransformUtility.RectangleContainsScreenPoint(
                     (RectTransform)transform, data.position, data.pressEventCamera);
             pointer = NoPointer;
@@ -1949,8 +1975,9 @@ namespace Aaris.MapReview
             if (pointer == NoPointer) return;
             var events = EventSystem.current;
             if (!Held || events == null || events.currentInputModule == null ||
-                (events.currentInputModule is StandaloneInputModule &&
-                 !AarisGlooTouchButton.IsPointerPhysicallyHeld(pointer)))
+                (events.currentInputModule is StandaloneInputModule
+                    ? !AarisHudButton.IsPointerPhysicallyHeld(pointer, pressFrame)
+                    : Input.touchCount == 0 && !Input.GetMouseButton(0)))
                 Clear();
         }
 

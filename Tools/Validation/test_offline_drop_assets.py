@@ -1227,7 +1227,7 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         button = tactical.split("public sealed class AarisGlooTouchButton", 1)[1]
         lost = button.split("private void LateUpdate()", 1)[1].split(
             "public void OnCancel", 1)[0]
-        self.assertIn("IsPointerPhysicallyHeld(holding)", lost)
+        self.assertIn("AarisHudButton.IsPointerPhysicallyHeld(holding, pressFrame)", lost)
         self.assertIn("CancelHold();", lost)
         self.assertNotIn("ReleaseAndDeploy", lost)
         self.assertIn("TouchPhase.Ended", button)

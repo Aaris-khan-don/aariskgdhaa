@@ -596,8 +596,24 @@ namespace Aaris.MapReview.Editor
             Check(wall.Aiming && (float)Read(motor, "yaw") == yaw, "Another finger cannot steer or release cover");
             pointer.pointerId = 17;
             button.OnDrag(pointer);
+            Check((float)Read(motor, "yaw") == yaw, "A repeated delta at rest cannot turn cover");
+            pointer.position += pointer.delta;
+            pointer.delta = Vector2.zero;
+            button.OnDrag(pointer);
             Check(!pointer.useDragThreshold && (float)Read(motor, "yaw") != yaw,
-                "Holding finger can steer the preview through the motor");
+                "A coalesced move with a zero reported delta still steers the preview");
+            Set(button, "pressFrame", Time.frameCount - 1);
+            pointer.position = new Vector2(400f, 80f);
+            button.OnPointerDown(pointer);
+            Check((Vector2)Read(button, "lastAimPosition") == pointer.position && wall.Aiming &&
+                (int)Read(button, "pressFrame") == Time.frameCount && wall.Count == count,
+                "A recycled touch starts a fresh preview without spending the abandoned wall");
+            button.OnPointerUp(pointer);
+            Check(!wall.Aiming && wall.Count == count && !(bool)Read(wall, "releaseAfterLook"),
+                "An orphaned touch release cannot spend or queue a wall");
+            pointer.pointerId = UnityEngine.EventSystems.PointerInputModule.kMouseLeftId;
+            pointer.delta = new Vector2(18f, 4f);
+            button.OnPointerDown(pointer);
             button.OnCancel(pointer);
             button.OnPointerUp(pointer);
             Check(!wall.Aiming && wall.Count == count, "Cancel followed by release spends nothing");

@@ -1,0 +1,249 @@
+// Copy into Assets/AarisWorld/Editor in a disposable hydrated project.
+// Run with -batchmode -force-glcore -executeMethod AarisDistantGrassQA.Run
+// and a fresh directory in AARIS_RENDER_PROBE_OUT.
+#if UNITY_EDITOR
+using System;
+using System.IO;
+using System.Reflection;
+using Aaris.MapReview;
+using Aaris.MapReview.Editor;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Object = UnityEngine.Object;
+
+public static class AarisDistantGrassQA
+{
+    private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+    private const int Width = 512, Height = 288;
+    private static readonly int[] Stops = { 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80 };
+
+    public static void Run()
+    {
+        if (!Application.isBatchMode || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+            throw new InvalidOperationException("Use a graphical batch Editor");
+        EditorSceneManager.OpenScene(AarisMatchLoading.WorldScenePath);
+        EditorApplication.delayCall += Inspect;
+    }
+
+    private static void Check(bool passed, string reason)
+    {
+        if (!passed) throw new InvalidDataException(reason);
+    }
+
+    private static void Call(AarisDistantGrass target, string method) =>
+        typeof(AarisDistantGrass).GetMethod(method, Hidden).Invoke(target, null);
+
+    private static AarisDistantGrass.Tile[] Layers(AarisDistantGrass target) =>
+        (AarisDistantGrass.Tile[])typeof(AarisDistantGrass).GetField("tiles", Hidden).GetValue(target);
+
+    // Exercise the real per-camera callback separately from render/readback.
+    // Sample changing views and patch boundaries on every painted island tile.
+    private static void CheckMovement(AarisDistantGrass layer)
+    {
+        var eye = new GameObject("Grass travel").AddComponent<Camera>();
+        eye.enabled = false;
+        eye.fieldOfView = 58f;
+        eye.aspect = 16f / 9f;
+        var submit = (Action<ScriptableRenderContext, Camera>)typeof(AarisDistantGrass)
+            .GetMethod("Submit", Hidden).CreateDelegate(typeof(Action<ScriptableRenderContext, Camera>), layer);
+        Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 1600f);
+        Call(layer, "OnEnable");
+        int samples = 0;
+        long allocated = 0;
+        try
+        {
+            foreach (var tile in Layers(layer))
+            {
+                int best = 0;
+                for (int i = 1; i < tile.offsets.Length - 1; i++)
+                    if (tile.offsets[i+1] - tile.offsets[i] > tile.offsets[best+1] - tile.offsets[best])
+                        best = i;
+                Vector3 centre = tile.terrain.transform.position + new Vector3(
+                    best % tile.columns + .5f, 0, best / tile.columns + .5f) * tile.patchSize;
+                for (int step = -8; step < 64; step++)
+                {
+                    Vector3 p = centre + new Vector3((step - 32) * 1.5f, 0, (step - 32) * .5f);
+                    p.y += tile.terrain.SampleHeight(p) + 1.7f;
+                    eye.transform.SetPositionAndRotation(p, Quaternion.Euler(8f, step * 47f, 0f));
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    submit(default, eye);
+                    long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                    if (step >= 0) { allocated += bytes; ++samples; }
+                }
+            }
+            var matrices = (Matrix4x4[])typeof(AarisDistantGrass).GetField("resident", Hidden).GetValue(layer);
+            Check(Array.Exists(matrices, m => m.m33 == 1f), "No painted roots resident");
+            Debug.Log($"AARIS_GRASS_TRAVEL samples={samples} managedBytes={allocated}");
+            Check(allocated == 0, "Warmed camera callback allocated managed memory");
+        }
+        finally
+        {
+            Call(layer, "OnDisable");
+            Call(layer, "OnDestroy");
+            Object.DestroyImmediate(eye.gameObject);
+        }
+    }
+
+    private static void Inspect()
+    {
+        int exit = 1;
+        var previous = RenderTexture.active;
+        float saved = Shader.GetGlobalFloat("_AarisGrassInvRangeSq");
+        bool savedAsync = ShaderUtil.allowAsyncCompilation;
+        RenderTexture target = null;
+        Texture2D image = null;
+        TerrainData data = null;
+        AarisDistantGrass layer = null;
+        try
+        {
+            string dir = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_OUT");
+            Check(!string.IsNullOrEmpty(dir) && !Directory.Exists(dir), "Use a fresh output directory");
+            Directory.CreateDirectory(dir);
+            ShaderUtil.allowAsyncCompilation = false;
+            var world = AarisDistantGrassBake.Prepare(EditorSceneManager.GetActiveScene());
+            Check(world && Layers(world).Length == 4, "Missing island tile");
+            int roots = 0, bytes = 0;
+            foreach (var t in Layers(world))
+            {
+                Check(t.offsets.Length == t.columns * t.columns + 1 && t.offsets[0] == 0 &&
+                    t.offsets[t.offsets.Length - 1] == t.roots.Length, "Invalid vegetation index");
+                for (int i = 1; i < t.offsets.Length; ++i)
+                {
+                    int length = t.offsets[i] - t.offsets[i - 1];
+                    Check(length >= 0 && length % 6 == 0 && length <= 64 * 6, "Patch overflow");
+                }
+                roots += t.roots.Length / 6;
+                bytes += t.roots.Length + t.offsets.Length * sizeof(int);
+            }
+            Debug.Log($"AARIS_GRASS_WORLD roots={roots} payload={bytes}");
+            CheckMovement(world);
+            var source = Terrain.activeTerrains[0];
+            var grass = Array.Find(source.terrainData.detailPrototypes, p => p.prototype &&
+                p.prototype.name == "Grass_B" && p.useInstancing);
+            Check(grass != null, "Missing production meadow mesh");
+            var template = source.materialTemplate;
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            RenderSettings.fog = false;
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(.48f, .52f, .56f);
+            var sun = new GameObject("Daylight").AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.intensity = 1.5f;
+            sun.transform.rotation = Quaternion.Euler(48f, 28f, 0f);
+            sun.shadows = LightShadows.None;
+            RenderSettings.sun = sun;
+            data = new TerrainData { heightmapResolution = 33, size = new Vector3(125, 10, 125) };
+            data.SetDetailScatterMode(DetailScatterMode.InstanceCountMode);
+            data.SetDetailResolution(64, 8);
+            data.detailPrototypes = new[] { grass };
+            var counts = new int[64,64];
+            for (int z = 31; z <= 32; ++z)
+                for (int x = 28; x < 36; ++x) counts[z,x] = 4;
+            data.SetDetailLayer(0,0,0,counts);
+            var go = Terrain.CreateTerrainGameObject(data);
+            go.transform.position = new Vector3(-125f, 0f, -125f);
+            var tile = go.GetComponent<Terrain>();
+            tile.materialTemplate = template;
+            tile.drawHeightmap = false;
+            tile.detailObjectDensity = .85f;
+            tile.detailObjectDistance = 40f;
+            tile.Flush();
+            layer = AarisDistantGrassBake.Prepare(scene);
+            Check(layer && Layers(layer).Length == 1, "Missing test terrain");
+            int count = Layers(layer)[0].roots.Length / 6;
+            Check(count > 0 && count <= 16, "Unpainted cells acquired grass");
+            var eye = new GameObject("Probe camera").AddComponent<Camera>();
+            eye.enabled = false;
+            eye.allowHDR = eye.allowMSAA = false;
+            eye.aspect = Width / (float)Height;
+            eye.nearClipPlane = .1f;
+            eye.farClipPlane = 180f;
+            eye.clearFlags = CameraClearFlags.SolidColor;
+            eye.backgroundColor = Color.blue;
+            target = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32,
+                RenderTextureReadWrite.Default, 1);
+            image = new Texture2D(Width, Height, TextureFormat.RGB24, false);
+            eye.targetTexture = target;
+            Vector3 focus = go.transform.position + new Vector3(62.5f, .5f, 62.5f);
+            Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / (40f * 40f));
+            Shader.SetGlobalVector("_AarisLandscapeWindClock", new Vector4(.07f, .08f, 1f, 1f));
+
+            int Sample(string label, int metres, float yaw, bool wide)
+            {
+                eye.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                eye.transform.position = focus - eye.transform.forward * metres;
+                eye.fieldOfView = wide ? 58f : 2f * Mathf.Atan(5.7f / metres) * Mathf.Rad2Deg;
+                eye.Render();
+                eye.Render();
+                RenderTexture.active = target;
+                image.ReadPixels(new Rect(0,0,Width,Height),0,0,false);
+                int pixels = 0;
+                foreach (var c in image.GetPixels32())
+                {
+                    if (c.r > 240 && c.b > 240 && c.g < 16) throw new InvalidDataException("Error shader");
+                    if (c.r > 34 || c.g > 34 || c.b < 215) pixels++;
+                }
+                if (metres == 15 || metres == 30 || metres == 40 || metres == 50 || metres == 60)
+                    File.WriteAllBytes(Path.Combine(dir,$"{label}-{metres}.jpg"), image.EncodeToJPG(90));
+                return pixels;
+            }
+
+            int[] Sweep(string label, bool wide)
+            {
+                int[] pixels = Array.ConvertAll(Stops, d => Sample(label, d, 0f, wide));
+                Debug.Log($"AARIS_GRASS_{label} metres={string.Join(",", Stops)} pixels={string.Join(",", pixels)}");
+                return pixels;
+            }
+            int[] before = Sweep("native", false);
+            Call(layer, "OnEnable");
+            int[] after = Sweep("mobile", false);
+            int[] widePixels = Sweep("wide", true);
+            Check(before[1] > 100 && Math.Abs(before[1] - after[1]) < before[1] * .05f,
+                "Near grass changed");
+            for (int i = 0; i < Stops.Length; ++i)
+            {
+                if (Stops[i] >= 45) Check(before[i] == 0, "Unexpected reference geometry");
+                if (Stops[i] <= 60) Check(after[i] > 0, "Hole at " + Stops[i]);
+                if (Stops[i] >= 75) Check(after[i] == 0, "Outer limit exceeded");
+            }
+            Check(widePixels[8] > 0, "No visible grass at 50 m in the wide view");
+            Check(after[8] > after[10] && after[10] > after[11], "Missing outer fade");
+            foreach (int direction in new[] { 180, 90, 270, 0 })
+                Check(Sample("turn" + direction, 50, direction, false) > 0, "Turn lost the patch");
+            // A magnified view reserves the native blades for longer.
+            tile.detailObjectDistance = 68f;
+            Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 4096f);
+            int[] scope = Sweep("scope", false);
+            Call(layer, "OnDisable");
+            int[] scopeNative = Sweep("scopeNative", false);
+            Check(Math.Abs(scopeNative[4] - scope[4]) < scopeNative[4] * .05f,
+                "Secondary layer overlapped full-size scoped grass");
+            Check(scope[8] > 0 && scope[10] > 0 && scope[11] > 0 && scope[13] == 0,
+                "Scoped view lost its handoff or exceeded the draw limit");
+            tile.detailObjectDistance = 40f;
+            Call(layer, "OnEnable");
+            Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 0f);
+            Check(Sample("released", 50, 0, false) == 0, "Full-range view retained proxies");
+            Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 1600f);
+            Call(layer, "OnDisable");
+            Check(Sample("disabled", 50, 0, false) == 0, "Camera callback leaked");
+            Debug.Log("AARIS_DISTANT_GRASS_PASS");
+            exit = 0;
+        }
+        catch (Exception e) { Debug.LogException(e); }
+        finally
+        {
+            if (layer) { Call(layer, "OnDisable"); Call(layer, "OnDestroy"); }
+            Shader.SetGlobalFloat("_AarisGrassInvRangeSq", saved);
+            ShaderUtil.allowAsyncCompilation = savedAsync;
+            RenderTexture.active = previous;
+            if (image) Object.DestroyImmediate(image);
+            if (target) RenderTexture.ReleaseTemporary(target);
+            if (data) Object.DestroyImmediate(data);
+            EditorApplication.Exit(exit);
+        }
+    }
+}
+#endif
