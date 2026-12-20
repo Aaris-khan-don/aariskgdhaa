@@ -1,3 +1,15 @@
+## 2026-12-20 — Smooth foliage detail after aiming and landing
+
+[PR #393](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/393) merged as 3f0f1a1571f19de6379d85fccbfabdb7bd4c2788 from accfc91dfd78fbd26aca4c54ffcf0259e1b2ddc8 on e3ff5d933e29dd42eda05435a153f6a21215e30d. Both checkouts fast-forwarded to the tested tree 203c8679289628640379a6218e8bf6a8b4be0656. All four files matched. Git was clean and the branch workflow, five PR workflows and seven main workflows passed.
+
+Active aim now skips the idle poll. Camera turns and work reservations still defer tile growth. Native grass and its distant layer expand together once terrain is ready. The shared fade advances by at most 100 m/s and 5 m per frame. Contractions remain immediate. A temporary landing fade completes even after pressure clears.
+
+At 60 Hz the old Android logic waited six extra frames after reservations cleared and switched from 40 to 64 m in one frame. The same replay now admitted the first tile immediately and used 15 steps. Replays passed at 15, 20, 30, 60, 90 and 120 Hz, including cancellation and recovery. Merged-source mobile diagnostics passed 254,685 assertions and Android streaming admission passed 43,110 checks. Android player C# compilation passed.
+
+Unity 6000.3.26f1 software GLCore captured fixed views at 35 m. The peak adjacent-frame sum of absolute RGB changes fell by 62.1% for grass, 72.9% for dry grass, 69.9% for bush and 47.6% for fern compared with an instant switch. The travel probe measured zero managed allocations across 256 poses. Separate headless forest drops at 30 and 60 Hz reported zero camera jumps and successful fire and release.
+
+Phone GPU timing, warmup spikes, thermal load, recording and visual continuity during real zoom still need device verification. No APK built.
+
 ## 2026-12-20 — Keep painted grass and shrubs visible beyond the native detail range
 
 [PR #392](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/392) merged as e3ff5d933e29dd42eda05435a153f6a21215e30d from 5d78854a3d65dfb838fd50efa89a5485b3bfb344 on 1787454246ea0b00d03fb3ab67af4806c4a960e7. The selected Codespace advanced by fast-forward to the tested tree 2f3ea3eeab955c3e6bba67fdfb18ef1263ff4c12. All nine files matched and Git was clean. One branch workflow, six PR workflows and nine main workflows passed.
