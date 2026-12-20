@@ -1,3 +1,13 @@
+## 2026-12-20 — Raised-surface landing preparation
+
+[PR #373](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/373) merged as 2ba8c4c50db2c0f1770c6387b0c517ea6ccbb00f from 547ec9415d0a0bb7a9400412c309d3de5df1313b on 39e9cf9f7842d9103509c59d0bffb70a402e310a. Updated the isolated copy after #372 landed, reran validation, then fast-forwarded the existing checkout. Verified clean main, origin/main, canonical remote, tested tree 77a0a69c51f45b1d62fead114d49ea98974bfe1c and both changed files. All three PR, two branch push and six main push checks passed.
+
+The contact ray started 0.75 m above the feet but extended only 1.25 m, leaving just 2 cm of Android advance reservation above the 0.48 m touchdown band on raised roofs. Its range now includes both the origin lift and the existing speed-dependent preparation threshold (1.81 m below the feet at 9.5 m/s). No additional queries or changes to the contact threshold.
+
+Unity 6000.3.26f1 native airborne collider QA passed 20 checks, including inside/outside a raised roof detection window at 3, 9.5 and 18 m/s. The first full-scene check timed out at boarding in the isolated test copy. MonoScript classes were unresolved despite correct source GUIDs. Reimporting runtime scripts and the catalog in that disposable copy and reopening the Editor restored the bindings. No scene, metadata or import tooling changes published. The updated base passed Play Mode landing and tree sweeps (30 Hz hip fire and 60 Hz iron sights, 114/234 obstacle frames, no camera steps beyond the route limit) and HUD testing (171 checks in three matches). Android and development symbol builds against Editor references passed, along with 48 drop tests, 4 shoreline tests, jump contact, mobile hot paths and the streaming admission harness (38,187 Android assertions).
+
+No APK or phone performance measurement. Remaining evidence needed is real frame timing for first arrival versus a repeated route, including roofs. Do not treat fixed-step camera checks as device FPS.
+
 ## 2026-12-20 — Ground rendering and scope recovery at 15–20 FPS
 
 [PR #372](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/372) merged as 39e9cf9f7842d9103509c59d0bffb70a402e310a from 3d9ecff91605967507fdf0cba5513e96e0a8d427. Verified clean main checkout and remote at 39e9cf9f7842d9103509c59d0bffb70a402e310a.
