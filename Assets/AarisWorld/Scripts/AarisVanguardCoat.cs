@@ -29,6 +29,23 @@ namespace Aaris.MapReview
         }
         const int SamplesPerPanel = 9;
         readonly SeamSample[] hemSamples = new SeamSample[4 * SamplesPerPanel];
+        struct StepSupport
+        {
+            public Vector3 point, normal;
+            public AarisContactTile tile;
+            public int frame;
+        }
+        StepSupport leftStep, rightStep;
+
+        // The foot solver runs before the coat. Keep each side separate on
+        // steps and discard missed contacts instead of reusing an old floor.
+        internal void SetStepSupport(bool left, Vector3 point, Vector3 normal, AarisContactTile tile)
+        {
+            var step = new StepSupport { point=point, normal=normal, tile=tile, frame=Time.frameCount };
+            if (left) leftStep=step;
+            else rightStep=step;
+        }
+
         readonly float[] panelLengths=new float[4];
         readonly List<Mesh> ownedMeshes=new List<Mesh>(3);
         readonly List<SkinnedMeshRenderer> hiddenSources=new List<SkinnedMeshRenderer>(5);
@@ -963,8 +980,13 @@ namespace Aaris.MapReview
                 // persist after standing up or moving off a slope.
                 Transform tip=tailTips[i];
                 tip.localPosition=Vector3.down*(panelLengths[i]*.53f);
-                if(supported)
+                StepSupport step=left ? leftStep : rightStep;
+                bool squatSupport=!supported && crouchBlend>.02f &&
+                    step.frame==Time.frameCount && step.normal.y>.4f;
+                if(supported || squatSupport)
                 {
+                    Vector3 floorPoint=supported ? point : step.point;
+                    Vector3 floorNormal=supported ? normal : step.normal;
                     Matrix4x4 rootMatrix=tailRoots[i].localToWorldMatrix;
                     Matrix4x4 tipMatrix=tip.localToWorldMatrix;
                     float lift=0f;
@@ -974,11 +996,15 @@ namespace Aaris.MapReview
                         SeamSample seam=hemSamples[j];
                         Vector3 p=Vector3.Lerp(rootMatrix.MultiplyPoint3x4(seam.root),
                             tipMatrix.MultiplyPoint3x4(seam.tip),seam.tipWeight);
-                        float gap=Vector3.Dot(p-point,normal);
+                        float gap=Vector3.Dot(p-floorPoint,floorNormal);
                         if(gap + lift*seam.tipWeight < .10f)
-                            lift=Mathf.Max(lift,(.012f+actions.ProneSurfaceRise(p)-gap)/seam.tipWeight);
+                        {
+                            float rise=supported ? actions.ProneSurfaceRise(p) :
+                                step.tile.Rise(p,floorPoint,floorNormal);
+                            lift=Mathf.Max(lift,(.012f+rise-gap)/seam.tipWeight);
+                        }
                     }
-                    if(lift>0f) tip.position+=normal*Mathf.Min(.125f,lift);
+                    if(lift>0f) tip.position+=floorNormal*Mathf.Min(.125f,lift);
                 }
             }
         }

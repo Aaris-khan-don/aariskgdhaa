@@ -23,7 +23,8 @@ namespace Aaris.MapReview.Editor
 
         private static Transform[] slopeBones;
         private static byte[] slopeParts;
-        private static bool movingTrial;
+        private static bool movingTrial, walkIn, stopAndGo;
+        private static Vector3 walkStart;
         private static int sampledFrames, photoPhases;
         private static AarisOfflineDrop.DropPhase? waitingForPhoto;
         private static float posePhaseBegan;
@@ -70,6 +71,7 @@ namespace Aaris.MapReview.Editor
                     slopeTile = tile;
                     slopePoint = hit.point;
                     uphill = Vector3.ProjectOnPlane(-hit.normal, Vector3.up).normalized;
+                    if (uphill.sqrMagnitude < .5f) uphill = Vector3.forward;
                     Log("TERRAIN site=" + slopePoint.ToString("F3") + " slope=" + slope);
                     return;
                 }
@@ -89,7 +91,8 @@ namespace Aaris.MapReview.Editor
                 {
                     SelectSlope();
                     previousRate = Time.captureFramerate;
-                    Time.captureFramerate = 30;
+                    stopAndGo = Environment.GetEnvironmentVariable("AARIS_POSE_STOP_AND_GO") == "1";
+                    Time.captureFramerate = stopAndGo ? 15 : 30;
                     baked = new Mesh();
                     outfit = player.GetComponentInChildren<AarisVanguardCoat>()?.GetComponent<SkinnedMeshRenderer>();
                     if (outfit == null) throw new InvalidOperationException("No dressed mesh");
@@ -102,7 +105,8 @@ namespace Aaris.MapReview.Editor
                         if (bone.Contains("Foot") || bone.Contains("Toe")) slopeParts[i] = 1;
                         else if (bone.Contains("Leg")) slopeParts[i] = 2;
                     }
-                    movingTrial = Environment.GetEnvironmentVariable("AARIS_POSE_TRAVEL") == "1";
+                    walkIn = stopAndGo || Environment.GetEnvironmentVariable("AARIS_POSE_WALK_IN") == "1";
+                    movingTrial = walkIn || Environment.GetEnvironmentVariable("AARIS_POSE_TRAVEL") == "1";
                     reviewRig = player.GetComponentInChildren<Animator>();
                     File.WriteAllText(Path.Combine(Dir, "terrain.csv"),
                         "direction,tick,stance,grounded,mesh,boot,leg,lowestBone,armed,hip,knee,elbow\n");
@@ -120,6 +124,19 @@ namespace Aaris.MapReview.Editor
                 Physics.SyncTransforms();
                 cap.Move(Vector3.down * .4f);
             }
+            // Walk into the button press using the actual motor. Starting
+            // movement after the squat misses the loaded step at entry.
+            if (walkIn && tick == 3)
+            {
+                walkStart = player.transform.position;
+                player.SetEditorLocomotionQAInput(Vector2.up);
+            }
+            // Release forward immediately after the tap. Wait until settled,
+            // then start walking or crawling again before the next tap.
+            if (stopAndGo && (tick == 13 || tick == 37))
+                player.SetEditorLocomotionQAInput(Vector2.zero);
+            if (stopAndGo && (tick == 32 || tick == 61))
+                player.SetEditorLocomotionQAInput(Vector2.up);
             if (tick == 8)
             {
                 var inventory = player.GetComponent<AarisWeaponInventory>();
@@ -129,15 +146,25 @@ namespace Aaris.MapReview.Editor
                     throw new InvalidOperationException("Cannot equip test rifle");
                 if (inventory.HasGun != armed && !inventory.ToggleFists())
                     throw new InvalidOperationException("Cannot change weapon state");
-                Log("MAP_SUITE travel=" + movingTrial + " armed=" + inventory.HasGun +
+                Log("MAP_SUITE hz=" + Time.captureFramerate + " travel=" + movingTrial + " armed=" + inventory.HasGun +
                     " gun=" + inventory.Current.Spec.id);
             }
             if (tick == 12 || tick == 36 || tick == 66)
             {
+                if (walkIn)
+                {
+                    Vector3 travel = Vector3.ProjectOnPlane(player.transform.position - walkStart, Vector3.up);
+                    float speed = Vector3.ProjectOnPlane(cap.velocity, Vector3.up).magnitude;
+                    Log($"WALK_IN view={slopeView} tick={tick} travel={travel.magnitude:F3} speed={speed:F3}");
+                    if (!cap.isGrounded || !float.IsFinite(speed) || speed < .1f ||
+                        !float.IsFinite(travel.sqrMagnitude) || travel.sqrMagnitude < .01f)
+                        throw new InvalidOperationException("Missing movement before stance change");
+                    walkStart = player.transform.position;
+                }
                 var requested = tick == 12 ? Stance.Crouching : tick == 36 ? Stance.Prone : Stance.Standing;
                 if (!battle.TrySetStance(requested)) throw new InvalidOperationException("Rejected " + requested);
             }
-            if (movingTrial && (tick == 18 || tick == 48 || tick == 68))
+            if (movingTrial && (tick == 68 || (!walkIn && (tick == 18 || tick == 48))))
                 player.SetEditorLocomotionQAInput(tick == 68 ? Vector2.zero : Vector2.up);
             bool portrait = tick == 32 || tick == 60;
             if (portrait)
@@ -192,7 +219,8 @@ namespace Aaris.MapReview.Editor
                     float step = Mathf.Max(Vector3.Distance(left, previousLeftKnee),
                         Vector3.Distance(right, previousRightKnee));
                     if (!float.IsFinite(step)) throw new InvalidOperationException("Nonfinite knee motion");
-                    peakKneeStep = Mathf.Max(peakKneeStep, step);
+                    // Compare displacement over the same 1/30 s interval at both test rates.
+                    peakKneeStep = Mathf.Max(peakKneeStep, step * Time.captureFramerate / 30f);
                 }
                 previousLeftKnee = left;
                 previousRightKnee = right;
@@ -229,6 +257,19 @@ namespace Aaris.MapReview.Editor
                     }
                     if (!MetricsOnly) TerrainPhoto(player, shot, battle.Stance == Stance.Prone ? .35f : .74f);
                 }
+                if (walkIn && tick == 90 && (!cap.isGrounded || battle.IsStanceTransitioning ||
+                    battle.Stance != Stance.Standing))
+                    throw new InvalidOperationException("Did not regain standing after crawl");
+                if (walkIn && !MetricsOnly)
+                {
+                    // The unmodified follow view shows what a player sees.
+                    // The side view exposes boot and knee contact mid-blend.
+                    if (portrait) TerrainPhoto(player, $"follow-{slopeView}-{tick}", -1f);
+                    if (tick == 11 || tick == 16 || tick == 41 || tick == 46 ||
+                        tick == 51 || tick == 73 || tick == 90)
+                        TerrainPhoto(player, $"step-{slopeView}-{tick}",
+                            tick <= 41 || tick == 90 ? .84f : .52f);
+                }
             }
             if (tick < 90) return;
             slopeTick = 0;
@@ -237,12 +278,14 @@ namespace Aaris.MapReview.Editor
             Object.DestroyImmediate(baked);
             Log("MAP_FRAMES " + sampledFrames + " min=" + worstGroundGap.ToString("F4"));
             Log($"MAP_ANATOMY kneeStep={peakKneeStep:F4} gazeAngle={peakGazeAngle:F2} headGap={minimumHeadGap:F4}");
-            if ((!movingTrial && peakKneeStep > .30f) || peakGazeAngle > 22f || minimumHeadGap < .135f)
+            if (((!movingTrial || walkIn) && peakKneeStep > .30f) ||
+                peakGazeAngle > 22f || minimumHeadGap < .135f)
             {
                 Finish("TERRAIN_POSE_ALIGNMENT_FAILED");
                 return;
             }
-            Finish(sampledFrames == 324 && worstGroundGap >= -.005f ? "SUCCESS_TERRAIN_POSES" :
+            float minimumGap = walkIn ? 0f : -.005f;
+            Finish(sampledFrames == 324 && worstGroundGap >= minimumGap ? "SUCCESS_TERRAIN_POSES" :
                 "TERRAIN_PENETRATION_" + worstGroundGap.ToString("F4"));
         }
 
