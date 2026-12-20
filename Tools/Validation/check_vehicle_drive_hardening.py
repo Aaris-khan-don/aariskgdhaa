@@ -203,11 +203,14 @@ def test():
     assert "ServiceBrakeTorque = 3200f" in motor
     assert "if (speed < -.55f) brake = ServiceBrakeTorque * throttle;" in motor
     assert "if (speed > .55f) brake = ServiceBrakeTorque * -throttle;" in motor
-    assert "driver == null ? ParkingBrakeTorque : 155f" in motor
+    assert "driver == null || IsWrecked ? ParkingBrakeTorque : 155f" in motor
     parking_reuse = motor.split("internal void ReactivateParkedVehicle(", 1)[1].split(
         "private void EnsureExhaustEmitter()", 1)[0]
     assert "ApplyWheelForces(0f, ParkingBrakeTorque);" in parking_reuse
-    assert motor.replace(parking_reuse, "").count("ApplyWheelForces(0f, ParkingBrakeTorque);") == 2
+    wreck = motor.split("public void ApplyDamage(", 1)[1].split("private void EmitWreckBurst(", 1)[0]
+    assert "ApplyWheelForces(0f, ParkingBrakeTorque);" in wreck
+    assert "if (!IsWrecked) return;" in wreck
+    assert motor.replace(parking_reuse, "").replace(wreck, "").count("ApplyWheelForces(0f, ParkingBrakeTorque);") == 2
     wheel_forces = motor.split("private void ApplyWheelForces(", 1)[1].split(
         "private void FixedUpdate()", 1)[0]
     assert wheel_forces.index("if (!driveChanged && !brakeChanged) return;") < (
