@@ -1,3 +1,11 @@
+## 2026-12-20 — Uniform vehicle fit and fire-drag verification
+
+[PR #368](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/368) merged as 8b07dfefe1fc1f92e967b5f4b32fd21a27472f1a from 9fd2797ddf095586cd022903572f0c28f514b21b on f557dc93db13728b73e4c34e86a86292c44e527d. Fast-forwarded the existing clean main checkout. Verified origin/main, the exact tested tree b736b396234465fdf696ac8e24cb519808d3cf7d and all five changed files. All eight PR checks and the branch push check passed. All eleven main push workflows passed.
+
+Adapted only the uniform chassis fit idea from #113. Reuse the last measured extents about the child pivot for uniform scale. Keep the GT nonuniform scan, wheel measurements and fallback. Unity 6000.3.26f1 rolling evidence passed for all four models before and after with unchanged wheel radii and shell differences below 0.00000048 m. The baseline shell wrapper returned nonzero but the Editor exited zero and its JSON was independently verified. The candidate wrapper passed. Geometry harness passed 343 checks, vehicle suite 226 tests, both mobile hot path and vehicle system guards passed. Both Android symbol compiles passed. Added Xvfb and xauth on the selected host for Editor QA.
+
+Fixed-step Play Mode after landing passed eight-second fire sweeps with iron sights at 60 Hz and hip fire at 30 Hz. Terrain side contact samples were 234 and 114 respectively, with zero camera steps beyond the route bound. HUD QA passed 171 cases across three matches including right fire drag, repeated drag and medium sensitivity. No APK or on-device frame time measurements. Further investigation should distinguish cold streaming and rendering time from fixed-step camera movement. Check the redundant named body scan before GT lamp placement separately.
+
 ## 2026-12-20 — Mobile grass range, tree detail and tactical controls
 
 [PR #365](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/365) merged as 110bb6a80c9798d968ef90e338e39e77ee797687 from 90dda5aea280fa86db98fa4dd285dbf951b79d11 on 8951483e5df033887dd21420db0a2d1809ab44fa. The fetched main tree 191afb26df2088c42aedce3d22c1434141e1fc02 exactly matches the reviewed change. Seven PR workflows passed, two were skipped by their conditions, and all twelve main push workflows passed.
