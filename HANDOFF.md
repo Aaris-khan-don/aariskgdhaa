@@ -1,3 +1,17 @@
+## 2026-12-20 — Repeated Android frame skips and vehicle streaming
+
+[PR #379](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/379) merged as 9f21e4b41650a0da23e5de9958f29bea20e1ba90 from e95045bce7d773f47edf94476ce4d0b450814c94 on 866a8ba2a7c62ab7d494a7834dd4389cb9c0216d. All 10 PR workflows, the branch check and 13 main workflows passed. Fast-forwarded the existing clean checkout and verified HEAD, origin/main, canonical main and the tested tree b7409d9fb028dbe34c40bcaa14d47e523e1cc25f.
+
+A lost refresh at 45 FPS on a 90 Hz display stretched 22.2 ms to 33.3 ms and escaped the strict 1.5x test. Use the display clock to recognize repeated misses even in odd windows. After three qualifying windows pace optional streaming and allow reversible ground detail relief. Under temporary pressure on higher-memory phones, split eligible vehicle fitting beyond 12 m from physics work. Preserve immediate access, blocked locations, memory and cache guards.
+
+In 48 synthetic cases at 90–165 Hz, first spacing moved from 8.000–8.194 s to 3.000–3.073 s. All recovered on stable input. Seven clocks including fractional rates passed vehicle admission and turn checks. All 125 selected validation scripts passed, including 253,784 diagnostics assertions and 42,427 Android admission checks. Android and development symbol checks compiled 118 player scripts without errors or warnings. Unity 6000.3.26f1 passed native diagnostics, 30 physics residency checks and Play Mode vehicle contacts.
+
+The updated GLCore sweep in [the pacing notes](https://github.com/sundamunda299-rok/Unity-Game-Aris/blob/9f21e4b41650a0da23e5de9958f29bea20e1ba90/Docs/ANDROID_MATCH_PACING.md#missed-refreshes-at-faster-targets) compared the existing profiles on five cameras. At one tree, normal fragment counts differed by 1.9x with heading. Busy settings reduced geometry by 28–30% and fragment counts by 4–5%. The headless 100-rival compact HUD test passed. Across 1,801 measured combat frames over 30.017 s, p95 was 16.736 ms and max 18.671 ms. A separate 82.897 ms warmup frame followed accelerated spawning and the fixture relocating the player and five rivals. It included bot wake, scene loading and proxy activity. It does not isolate a cause in ordinary gameplay.
+
+A final fixed-step island rerun checked both mobile camera routes with the merged sources. The 30 Hz hip-fire and 60 Hz iron-sight tests bounded touchdown motion at 0.7000 and 0.3500 m respectively, with 114 and 234 tree contacts and no flagged jumps. An earlier Editor search index exception appeared on both sides of the original camera comparison. The final reruns passed.
+
+No player build or store submission. Android timing remains open. Compare cold and repeated drops, forest turns and vehicle arrivals on the same phone, logging frame intervals, CPU/GPU timing where available and temperature.
+
 ## 2026-12-20 — Immediate swipe without a touchdown camera snap
 
 [PR #376](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/376) merged as 866a8ba2a7c62ab7d494a7834dd4389cb9c0216d from c6a3ab9cc93f4850b6e8d3e469f1e97bc2e12df9 on 2ba8c4c50db2c0f1770c6387b0c517ea6ccbb00f. Four PR, one branch push and seven main workflows passed. Fast-forwarded the existing clean checkout. Verified HEAD, origin/main, canonical main, both files and the tested tree 8a9b6f412ccb70449175c46d6976bdd3daf99c8c.
