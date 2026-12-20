@@ -1,3 +1,13 @@
+## 2026-12-20 — Held fire, crouch reversals and Gloo Wall placement
+
+[PR #385](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/385) merged as e9b9aa95779d4d9cfa3595e4034b2419583289b8 from 35f5da37b25af3cd5678e43fa886c39d38c9dc04 on 56a2644026d006d4e1470c0901f293370ac17b67. All 11 main workflows passed. The clean checkout fast-forwarded to the merge. All nine changed files matched the tested copy and the merge tree matched 22ab00339da161419f08e7e1d4b03ce87018f6a0.
+
+Starting a wall preview used to release both Fire pointers. Keep an armed trigger and its cooldown through preview and deployment. Give free look and Fire drag priority over the wall finger, check placement against the final camera and retain wall-first confirmation. Crouch and stand take 200 ms at full travel, with shorter reversals. Share touch samples within each frame and avoid duplicate placement work during a burst.
+
+In 64 controlled Unity Play Mode starts with a moving view, held triggers survived 0/64 before and 64/64 after. Placement passes fell from 128 to 64 and raycast calls from 896 to 448. A separate moving SMG replay with crouch, stand and eight aim directions fired 3 rounds before preview, 7 during and 7 after a single deployment. No shots in 16 frames after release. Passed 251 combat checks, 35 action edge cases, 3,749 stance assertions, 28 validation scripts and Android reference compilation.
+
+A 50-second headless 100-bot run on each revision averaged 16.67 ms per frame on both. Neither reproduced a large hitch. Device GPU timing, touch latency and feel still need Android testing. No APK built.
+
 ## 2026-12-20 — Scoped foliage admission during camera pans
 
 [PR #384](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/384) merged as 56a2644026d006d4e1470c0901f293370ac17b67 from 3985ce77a1d534dc0f4a5d276acfc6ee302d3e16 on f724eae97f67e9348f20e02b417936e2eeacb8d7. Passed 5 PR, 1 branch and 7 main workflows. Fast-forwarded the clean checkout and compared both files. HEAD, origin/main and canonical main matched the tested tree 55fc40e1546b9c3abe69887213450d9f2573d7c6.
