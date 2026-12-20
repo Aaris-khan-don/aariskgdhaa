@@ -201,6 +201,58 @@ class Cases(unittest.TestCase):
             ga.worker(HIGH)
             self.assertEqual(ask.call_count, 1)
 
+    def test_detached_lifecycle_with_simulated_model(self):
+        # Real worker processes and Git. The child fixture never invokes agy.
+        source = self.root/"fixture"
+        source.mkdir()
+        def git(*args):
+            return sp.check_output(["git", "-C", source, *args])
+        git("init", "-b", "main")
+        (source/"Foo.cs").write_text("public class Foo {}\n")
+        git("add", "Foo.cs")
+        git("-c", "user.name=fixture", "-c", "user.email=test@invalid", "commit", "-m", "seed")
+        (source/"Foo.cs").write_text("local change\n")
+        runner = self.root/"fixture.py"
+        runner.write_text(f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, {str(Path(ga.__file__).resolve().parent)!r})
+import ga
+ga.__file__ = __file__
+home = Path(__file__).resolve().parent
+ga.BASE = home/"private"
+ga.SOURCE = str(home/"fixture")
+ga.install = lambda: None
+ga.signed_in = lambda: True
+ga.cli = lambda *args: {MODELS!r}
+ga.ask = lambda *args: [{dict(BUG, line=1)!r}]
+pause = ga.pause
+ga.pause = lambda seconds: pause(min(seconds, 0.1))
+ga.main(sys.argv[1:])
+""")
+        def run(*args):
+            return sp.check_output([sys.executable, "-I", runner, *args], timeout=15).decode()
+        try:
+            run("models")
+            self.assertIn(HIGH, run("use", "1"))
+            for _ in range(30):
+                status = json.loads(run("status"))
+                if status["last"].get("passes_done") == 3:
+                    break
+                ga.time.sleep(0.1)
+            self.assertEqual(status["selected"], HIGH)
+            self.assertTrue(status["running"])
+            self.assertEqual(status["last"]["passes_done"], 3)
+            self.assertIn("GA_ALREADY_RUNNING", run("best"))
+            self.assertIn("Foo.cs L1", run("report"))
+            self.assertIn("GA_STOPPED", run("stop"))
+            self.assertFalse(json.loads(run("status"))["running"])
+            self.assertIn(HIGH, run("resume"))
+            self.assertEqual(json.loads(run("status"))["last"]["passes_done"], 3)
+            self.assertEqual((source/"Foo.cs").read_text(), "local change\n")
+        finally:
+            run("stop")
+
     def test_single_worker(self):
         fd = ga.lock("worker.lock")
         try:

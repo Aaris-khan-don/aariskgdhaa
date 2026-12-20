@@ -56,7 +56,7 @@ def init():
 def save(name, obj):
     path = BASE/name
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False, encoding="utf-8") as f:
-        f.write(obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False))
+        f.write(json.dumps(obj, ensure_ascii=False) if path.suffix == ".json" else obj)
         f.flush()
         os.fsync(f.fileno())
     os.replace(f.name, path)
