@@ -1,3 +1,11 @@
+## 2026-12-20 — GA recovery and Android sign-in
+
+[PR #397](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/397) merged as 09f9858337dea60b016cc00dc6d954acbfb30c06 from 24b89ede52a9f5b879d4107b587c2476823d1c69. Termux pins runtime 5c8d820f7e0894b7cd3f8c1268a6121c4fc81328. Canonical main, origin/main and the selected clean checkout matched tree 873af73ec47f85a822133ffc58d1db14e3154d48. Both branch checks, both PR checks and three main workflows passed. The verified phone download path returned the expected launcher and release manifest.
+
+Read AGENTS.md and the GA section of Docs/TERMUX_ACCOUNT_SWITCH.md. The read-only audit has produced a private report. The new watchdog adopted a continuing review without interrupting it. Verify live status before reporting current coverage. Respect a stop, sign-out, model choice and login expiry. Never publish private findings or request an authorization code in chat. The previous note's request to repeat the initial sign-in is superseded.
+
+The 18 GA tests passed locally and on the selected host. Installer, terminal and controller regression tests passed locally. A simulated phone verified the old-to-new upgrade, uppercase shortcut, browser and clipboard requests, and hidden input. Actual Android browser and clipboard behavior remains untested. Existing GA users can run `CD --terminal && GA status` once in Termux for the phone update. Future recovery on CD is limited to a registered matching selection and requires a running Codespace. No game content changed.
+
 ## 2026-12-20 — GA launch on the existing hosting fork
 
 [PR #396](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/396) merged as 2687711f9289f97cbb3180e4590af001f5112c35 from becb2b5ead89e72590e1436a38c0908f3e91736c. The selected checkout fast-forwarded cleanly to the same revision as canonical main and origin/main, tree f515d67a0c1d7d4431a0491c81d8b902bbdbe7c1. Verified release channel and launcher bytes for Termux runtime 6f17d154c4682cf2e924f605b3d2d96912e1927e. All 15 GA tests passed on this host and locally. Both PR and both branch workflows passed.
