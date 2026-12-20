@@ -1,3 +1,11 @@
+## 2026-12-20 — Keep canopy steering separate from camera turns
+
+[PR #381](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/381) merged as a96e0d147efa766ab76d7a7a4551275994aa3760 from d331e93b6ed2766a821f53e17152adcd55d7dc67 on 7394fb8e6b78dd674edbd12693f6d2970890d5b9. All four PR, two branch and 6 main workflows passed. Fast-forwarded the clean checkout and verified all three files, canonical main, origin/main and tree f8b047d5f4f1d8527cd0bfe7be8c56581904eaab.
+
+Resolved the two-thumb follow-up from #380. The early Android frame loop now reads the drop stick’s existing pointer while flight owns controls. Crossing into the look region with that stick alone no longer reserves a turn. Genuine simultaneous look and the unowned fallback after release stay intact. No changes to sensitivity, canopy physics or visual detail.
+
+The regression failed before the change and passed afterward. Controlled checks passed for 42,478 Android streaming assertions, 606 each Editor and desktop, 853,358 native-work policy assertions, mobile hotpaths and 101 targeted Python tests. A separate 432-case replay combined both pointer orders, three reported deltas, four horizontal and diagonal directions, both screen regions, three distances and three owners. Unity reference compilation passed for Android and development, plus Editor with the same three unused-field warnings. Device timing, including tree turns, sustained travel, landing and combat, and subjective touch feel are still unmeasured. No package was built or released.
+
 ## 2026-12-20 — Android turn detection before optional loading
 
 [PR #380](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/380) merged as 7394fb8e6b78dd674edbd12693f6d2970890d5b9 from 8267192cc692c3070fe17a91825f96a33f83194f on 9f21e4b41650a0da23e5de9958f29bea20e1ba90. Five PR, two branch and eight main workflows passed, including HUD and weapon checks. Fast-forwarded the clean checkout and verified the six files, canonical main, origin/main and tree 8419684fa13dcc76b63a880640a7792dd4c04d5c.
