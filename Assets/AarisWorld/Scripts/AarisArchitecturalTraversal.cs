@@ -94,16 +94,17 @@ namespace Aaris.MapReview
         internal float UpperRoomRise(out bool insideStairs)
         {
             insideStairs = false;
-            if (routes == null) return 0f;
+            if (!TryGetGroundEntryLootPoints(out Vector3 entry, out _, out _)) return 0f;
             for (int i = 0; i < routes.Length; i++)
             {
                 Route route = routes[i];
                 bool interior = route.kind == "interior_L_stairs" || route.kind == "interior_U_stairs";
                 if ((!interior && route.kind != "exterior_stairs") || !ValidRoute(route)) continue;
-                Vector3 top = transform.TransformPoint(route.points[route.points.Length - 1]);
-                if (!TryGetGroundEntryLootPoints(out Vector3 entry, out _, out _)) return 0f;
-                float rise = top.y - entry.y;
-                if (rise < 2.5f || rise > 4f) return 0f;
+                Vector3 first = transform.TransformPoint(route.points[0]);
+                Vector3 last = transform.TransformPoint(route.points[route.points.Length - 1]);
+                if (!Finite(first) || !Finite(last)) continue;
+                float rise = Mathf.Max(first.y, last.y) - entry.y;
+                if (!Finite(rise) || rise < 2.5f || rise > 4f) continue;
                 insideStairs = interior;
                 return rise;
             }
@@ -125,11 +126,13 @@ namespace Aaris.MapReview
                 int end = route.points.Length - 1;
                 if (end < 2) continue;
                 Vector3 top = Point(end);
-                if (top.y - Point(0).y < 1.8f || Mathf.Abs(top.y - Point(end - 1).y) > .15f) continue;
+                Vector3 start = Point(0), approach = Point(end - 1);
+                if (!Finite(top) || !Finite(start) || !Finite(approach) ||
+                    top.y - start.y < 1.8f || Mathf.Abs(top.y - approach.y) > .15f) continue;
                 landing = top;
                 Vector3 Point(int j) => worldPoints != null ? worldPoints[i][j] :
                     transform.TransformPoint(route.points[j]);
-                return Finite(landing);
+                return true;
             }
             return false;
         }
@@ -244,11 +247,12 @@ namespace Aaris.MapReview
                 VaultLink link = vaultLinks[i]; if (!ValidVault(link)) return;
                 Vector3 inside = matrix.MultiplyPoint3x4(link.insideFeet), outside = matrix.MultiplyPoint3x4(link.outsideFeet);
                 Vector3 centre = matrix.MultiplyPoint3x4(link.openingCenter);
-                Vector3 normal = matrix.MultiplyVector(link.openingRotation * Vector3.forward).normalized;
+                Vector3 normal = matrix.MultiplyVector(link.openingRotation.normalized * Vector3.forward).normalized;
                 float width = link.openingSize.x * scale, height = link.openingSize.y * scale;
                 Vector3 difference = inside - outside; difference.y = 0;
                 float sill = centre.y - height * .5f - (inside.y - .08f);
-                if (!Finite(inside) || !Finite(outside) || !Finite(centre) || Mathf.Abs(normal.y) > .001f ||
+                if (!Finite(inside) || !Finite(outside) || !Finite(centre) || !Finite(normal) ||
+                    normal.sqrMagnitude < .99f || !Finite(width) || Mathf.Abs(normal.y) > .001f ||
                     width < 1.2f || height < 2f || height > 3f || Mathf.Abs(inside.y - outside.y) > .251f ||
                     difference.sqrMagnitude < 1.9f * 1.9f || difference.sqrMagnitude > 2.5f * 2.5f ||
                     sill < .25f || sill > MaximumAuthoredWindowSill + .015f) return;
@@ -273,7 +277,8 @@ namespace Aaris.MapReview
             ref float best, out int link, out bool fromInside, int excludedLink = -1, bool excludedInside = false)
         {
             link = -1; fromInside = false;
-            if (preparedVaults == null || !isActiveAndEnabled) return false;
+            if (preparedVaults == null || !isActiveAndEnabled || !Finite(feet) || !Finite(heading) ||
+                !Finite(now) || now < 0f || float.IsNaN(best)) return false;
             heading.y = 0f;
             for (int i = 0; i < preparedVaults.Length; i++)
             {
@@ -300,7 +305,8 @@ namespace Aaris.MapReview
         internal bool TryReserveVault(int link, int owner, float now, float seconds)
         {
             if (preparedVaults == null || link < 0 || link >= preparedVaults.Length || owner < 0 || owner >= 100 ||
-                !Finite(now) || !Finite(seconds) || seconds <= 0 || seconds > 1.5f) return false;
+                !Finite(now) || now < 0f || !Finite(seconds) || seconds <= 0 || seconds > 1.5f ||
+                now + seconds <= now) return false;
             if (vaultReservedUntil[link] > now && vaultOwners[link] != owner) return false;
             vaultOwners[link] = owner; vaultReservedUntil[link] = now + seconds; return true;
         }
@@ -313,11 +319,16 @@ namespace Aaris.MapReview
 
         internal bool VaultStartAligned(int link, bool fromInside, Vector3 feet)
         {
-            if (!TryGetPreparedVault(link, fromInside, out Vector3 start, out _, out _)) return false;
+            if (!Finite(feet) ||
+                !TryGetPreparedVault(link, fromInside, out Vector3 start, out Vector3 finish, out _)) return false;
             Vector3 difference = feet - start;
             if (Mathf.Abs(difference.y) > .14f) return false;
             difference.y = 0;
-            return difference.sqrMagnitude <= .16f * .16f;
+            // Reject an offset that would spend a limited admission slot
+            // before inevitably failing the arc distance check.
+            Vector3 travel = finish - feet;
+            travel.y = 0f;
+            return difference.sqrMagnitude <= .16f * .16f && travel.sqrMagnitude <= 2.65f * 2.65f;
         }
 
         internal int PointCount(int route) => IsPrepared && route >= 0 && route < worldPoints.Length
@@ -351,7 +362,7 @@ namespace Aaris.MapReview
         {
             route = firstPoint = -1;
             direction = 0;
-            if (!IsPrepared || !isActiveAndEnabled) return false;
+            if (!IsPrepared || !isActiveAndEnabled || !Finite(feet) || float.IsNaN(bestScore)) return false;
             for (int r = 0; r < worldPoints.Length; r++)
             {
                 Vector3[] points = worldPoints[r];
@@ -367,7 +378,8 @@ namespace Aaris.MapReview
                     // outdoor rivals through a wall to a distant stair foot.
                     float range = stairs[r] ? 3.5f : 6f;
                     if (distanceSquared > range * range) continue;
-                    if (stairs[r] && end == 0 && !preferUpperFloor) continue;
+                    if (stairs[r] && !preferUpperFloor &&
+                        end == (points[0].y <= points[points.Length - 1].y ? 0 : 1)) continue;
                     float score = distanceSquared;
                     if (stairs[r] && preferUpperFloor) score *= .18f;
                     if (score >= bestScore) continue;
@@ -390,9 +402,10 @@ namespace Aaris.MapReview
         private static bool ValidVault(VaultLink value)
         {
             Quaternion q = value.openingRotation;
+            float norm = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
             return Finite(value.insideFeet) && Finite(value.outsideFeet) && Finite(value.openingCenter) && Finite(value.openingSize) &&
                 value.openingSize.x > 0 && value.openingSize.y > 0 && value.openingSize.z > 0 &&
-                Finite(q.x) && Finite(q.y) && Finite(q.z) && Finite(q.w) && q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > .00001f;
+                Finite(norm) && norm > .00001f;
         }
 
         private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);

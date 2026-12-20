@@ -27,6 +27,7 @@ namespace Aaris.MapReview.Editor
         private delegate void PinQuery(Vector3 feet, Vector3 travel);
         private delegate bool SupportQuery(Vector3 feet, float maximumRise, float maximumDrop, out float height);
         private delegate bool RoomQuery(out Vector3 center, out float width, out float depth, out float partition);
+        private delegate float UpperQuery(out bool insideStairs);
         private static StringBuilder report;
         private static int failures;
 
@@ -110,6 +111,19 @@ namespace Aaris.MapReview.Editor
                 Check(!floor(out Vector3 unused, out float w, out float d, out float p) &&
                     unused == Vector3.zero && w == 0f && d == 0f && p == 0f,
                     "Invalid room leaked a partial footprint");
+                room.transform.localScale = Vector3.one;
+                var routes = room.AddComponent<AarisArchitecturalTraversal>();
+                routes.SetRoutes(new[] {
+                    new AarisArchitecturalTraversal.Route { kind = "front_entry", clearWidth = 1f,
+                        points = new[] { Vector3.back, Vector3.zero, Vector3.forward } },
+                    new AarisArchitecturalTraversal.Route { kind = "exterior_stairs", clearWidth = 1f,
+                        points = new[] { Vector3.zero, Vector3.up * 6f } },
+                    new AarisArchitecturalTraversal.Route { kind = "interior_L_stairs", clearWidth = 1f,
+                        points = new[] { Vector3.up * 3f, Vector3.forward } }
+                });
+                var upper = Bind<UpperQuery>(routes, "UpperRoomRise");
+                Check(upper(out bool interior) == 3f && interior,
+                    "Later descending stairs still identify the reachable upper room");
             }
             finally { Object.DestroyImmediate(room); }
         }
