@@ -2816,7 +2816,10 @@ namespace Aaris.MapReview
         {
             // Do not defer a car already within reach or repeatedly build
             // a car for a known blocked bay. A warm parked motor always wins.
-            return paceVehicleTransitions && distanceSq > 12f * 12f &&
+            // A larger phone can acquire the same one-job frame budget
+            // mid-match. Separate fitting from PhysX on those frames too.
+            return (paceVehicleTransitions || AarisMobileStreamingFrameGate.PaceOptionalWork) &&
+                distanceSq > 12f * 12f &&
                 record.failedSpawnProbes == 0 && record.type.useEmbeddedAuthoredWheels &&
                 now >= parkedCacheAllowedAt && now >= retryBodyPreparationAt &&
                 !AarisAndroidMemoryPressure.RecentPressure &&
@@ -3589,7 +3592,7 @@ namespace Aaris.MapReview
                     record.nextProbe = now + .15f;
                     // The ordinary 300 ms poll used to swallow this retry.
                     // Avoid repeatedly missing the same free frame under load.
-                    if (paceVehicleTransitions)
+                    if (paceVehicleTransitions || AarisMobileStreamingFrameGate.PaceOptionalWork)
                     {
                         nextPoll = record.nextProbe;
                         waitingForPlacement = record;

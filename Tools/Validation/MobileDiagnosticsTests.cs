@@ -1892,6 +1892,57 @@ static class MobileDiagnosticsTests
         }
     }
 
+    private static void TestFastDisplayMisses()
+    {
+        // The requested 60 FPS uses two or three refreshes per frame here.
+        // Losing one tick is at most 1.5 frames and can still beat 30 FPS.
+        int cases = 0;
+        foreach (int panel in new[] { 90, 120, 144, 165 })
+        {
+            float tick = 1f / panel;
+            float target = tick * ((panel + 59) / 60);
+            foreach (int period in new[] { 2, 4, 6 })
+            for (int offset = 0; offset < period; offset++)
+            {
+                var p = new Pressure();
+                int entries = 0;
+                float time = 0;
+                for (int frame = offset; time < 24f; ++frame)
+                {
+                    float dt = target + (frame % period == 0 ? tick : 0f);
+                    bool before = p.Heavy;
+                    p.Observe(dt, target, false, tick);
+                    if (p.Heavy && !before) entries++;
+                    time += dt;
+                    Require(!p.Sustained && !p.LimitDistantWork && !p.Severe && !p.Critical,
+                        "Fast jitter entered the sustained low-FPS profile");
+                    if (time < 3f) Require(!p.Heavy, "Fast jitter skipped dwell time");
+                    if (time > 3.25f)
+                        Require(p.Heavy && p.PaceRecovery, "Unprotected high-refresh jitter " +
+                            panel + " Hz every " + period + " frames, offset " + offset);
+                }
+                Require(entries == 1, "Fast relief cycled");
+                for (int i = 0; i < 12 * 60; ++i) p.Observe(target, target, false, tick);
+                Require(!p.Heavy && !p.PaceRecovery && !p.SpaceBackgroundWork, "Fast relief stuck");
+                cases++;
+            }
+            // A stable lower divisor, sub-tick drift, sparse misses and a short
+            // cluster must not trigger the three-window quality adjustment.
+            foreach (int mode in new[] { 0, 1, 2, 3 })
+            {
+                var p = new Pressure();
+                for (int i = 0; i < 1200; ++i)
+                {
+                    float extra = mode == 0 ? tick : mode == 1 ? (i % 2) * .45f * tick :
+                        mode == 2 ? (i % 30 == 0 ? tick : 0f) : (i < 50 && i % 2 == 0 ? tick : 0f);
+                    p.Observe(target + extra, target, false, tick);
+                    Require(!p.Heavy && !p.PaceRecovery, "Spurious fast relief at " + panel + " mode=" + mode);
+                }
+            }
+        }
+        Console.WriteLine("FAST_DISPLAY_JITTER_PASS cases=" + cases);
+    }
+
     private static void TestAlternatingRefreshMisses()
     {
         // Every busy frame loses one display tick. Vary the length of
@@ -2528,6 +2579,7 @@ static class MobileDiagnosticsTests
         WorldFrameFixture.TestPresentedPhase();
         TimingFixture.Test();
         TestWorldPressure();
+        TestFastDisplayMisses();
         TestAlternatingRefreshMisses();
         TestWarmMatch();
         TestPeriodicHitches();

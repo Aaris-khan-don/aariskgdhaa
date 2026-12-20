@@ -136,7 +136,7 @@ public static class AarisIslandRenderProbe
             RenderTextureReadWrite.sRGB, 1);
         tiles = Terrain.activeTerrains;
         if (tiles.Length != 4) throw new InvalidOperationException("Expected four terrains");
-        if (compareGround)
+        if (compareGround || compareCadence)
         {
             previousAsync = ShaderUtil.allowAsyncCompilation;
             ShaderUtil.allowAsyncCompilation = false;
@@ -233,7 +233,11 @@ public static class AarisIslandRenderProbe
                 float fade = compact ? 32f : 40f;
                 Shader.SetGlobalFloat("_AarisGrassInvRangeSq", mode == "unlisted" ? 0f : 1f / (fade * fade));
             }
-            if (compareCadence) QualitySettings.lodBias = Mathf.Min(previousLodBias, busy ? .50f : .68f);
+            if (compareCadence)
+            {
+                QualitySettings.lodBias = Mathf.Min(previousLodBias, busy ? .50f : .68f);
+                Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / (40f * 40f));
+            }
             foreach (var tile in tiles)
             {
                 tile.drawTreesAndFoliage = true;
@@ -254,10 +258,11 @@ public static class AarisIslandRenderProbe
                     // Constrained wide ground camera before, during and after
                     // reversible relief. Keep shadows off for all three draws
                     // and all distant building groups eligible throughout.
+                    tile.treeLODBiasMultiplier = Mathf.Min(previousLodBias, .68f) / QualitySettings.lodBias;
                     tile.treeDistance = busy ? 240f : 360f;
                     tile.treeBillboardDistance = busy ? 55f : 85f;
                     tile.treeMaximumFullLODCount = 50;
-                    tile.detailObjectDistance = busy ? 16f : 48f;
+                    tile.detailObjectDistance = busy ? 40f : 48f;
                     tile.heightmapPixelError = busy ? 12f : 10f;
                     tile.basemapDistance = busy ? 72f : 85f;
                     continue;
@@ -329,7 +334,7 @@ public static class AarisIslandRenderProbe
 #else
             else throw new PlatformNotSupportedException("Forest counters require Linux GLCore");
 #endif
-            if (compareGround)
+            if (compareGround || compareCadence)
                 Debug.Log($"ISLAND_MEADOW pose={pose} mode={mode} tufts={meadow.SubmittedTufts} batches={meadow.SubmittedBatches}");
             sample++;
             var previous = RenderTexture.active;

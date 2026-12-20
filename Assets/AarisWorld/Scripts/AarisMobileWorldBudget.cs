@@ -234,14 +234,15 @@ namespace Aaris.MapReview
                 burstElapsed += System.Math.Min(dt, 4f / 30f);
                 frames++;
                 if (dt <= pacedBudget * 1.15f) onTime++;
-                if (dt > pacedBudget * 1.5f) longPresents++;
                 if (dt > budget * 1.15f) misses++;
-                // One missed refresh at 30 FPS is 44.4 ms at 90 Hz or
-                // 41.7 ms at 120 Hz. Allow timing noise around that step.
-                // This vote only spaces background work. Keep the old
-                // threshold if the display rate is unavailable.
-                if (dt >= AarisMobileStreamingFrameGate.LateInterval(pacedBudget, displayPeriod) &&
-                    dt < LongHitchSeconds) missedPresent = true;
+                // At 45 FPS on 90 Hz, 22.2 -> 33.3 ms loses a refresh.
+                // A strict >1.5x test misses this and the smaller steps on
+                // faster panels. Count the same tick as the streaming gate
+                // only for fast targets spanning multiple display refreshes.
+                bool late = dt >= AarisMobileStreamingFrameGate.LateInterval(pacedBudget, displayPeriod);
+                if (dt > pacedBudget * 1.5f || (late && pacedBudget < budget &&
+                    displayPeriod > 0f && displayPeriod <= pacedBudget * .5f)) longPresents++;
+                if (late && dt < LongHitchSeconds) missedPresent = true;
                 if (dt > budget * 1.35f) slowFrames++;
                 // Count a long load as one ordinary frame for the clustered
                 // test. Keep the outlier-resistant counters independent.
@@ -266,7 +267,9 @@ namespace Aaris.MapReview
                 stallRemainder = consecutiveStalls >= 2 && observed < 2f ? observed - 1f : 0f;
                 // A 60 Hz frame alternating between 16 and 33 ms can stutter
                 // even above 30 FPS. Ignore a steady 30 on a faster display.
-                if (onTime * 2 >= frames) misses = System.Math.Max(misses, longPresents);
+                // In an odd window either half of an alternating pair may
+                // arrive first. A steady lower divisor still has no on-time frames.
+                if (onTime >= frames / 2) misses = System.Math.Max(misses, longPresents);
                 // Frequent small misses and occasional long stalls feel different.
                 // At 30 Hz, one 100 ms frame each second still leaves over 95%
                 // of frames on time. Keep one bit per completed window. Require
@@ -371,10 +374,10 @@ namespace Aaris.MapReview
                 if (resize) Severe = true;
                 if (limitDistance) LimitDistantWork = true;
                 if (compact) CompactGround = true;
-                // A slow second alternating with a smooth one still needs
-                // input protection and a single optional integration slot.
-                // It does not need a smaller render target.
-                if (LimitDistantWork || intermittent || PeriodicStalls) PaceRecovery = true;
+                // Space optional work as soon as three consecutive windows
+                // qualify, without waiting for the five-window alternating
+                // pattern or the eight-window sparse-miss detector.
+                if (LimitDistantWork || recurringWindows >= 3 || intermittent || PeriodicStalls) PaceRecovery = true;
                 if (critical) Critical = true;
                 if (delayRemaining == 0 && (Critical || CompactGround) && healthyWindows >= 4)
                 {
