@@ -8,6 +8,7 @@ using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
@@ -401,6 +402,7 @@ namespace Aaris.MapReview.Editor
             VerifyOpticTravel(motor, camera, inventory, gun, box);
             VerifyRoundAndVehicleFeedback(root, actor, camera, inventory, gun, hud);
             VerifyWall(root, motor, camera);
+            VerifyFireAndCover(root, motor, actions, gun);
             motor.ApplyWeaponRecoil(2f, .2f);
             Time.timeScale = 0f;
             Vector3 pausedCameraPosition = camera.transform.position;
@@ -694,6 +696,123 @@ namespace Aaris.MapReview.Editor
                 Mathf.Abs(Vector3.Dot(turnedCover.transform.position - motor.transform.position, right) - shoulder) < .01f,
                 "Swipe release deploys once on the final camera ray before the same frame renders");
             turnedCover.transform.SetParent(root.transform, true);
+        }
+
+        private static void VerifyFireAndCover(GameObject root, AarisThirdPersonPlayer motor,
+            AarisBattleActions actions, AarisEquippedGun gun)
+        {
+            var wall = motor.GetComponent<AarisOfflineGlooWall>();
+            var tactical = motor.gameObject.AddComponent<AarisOfflineTacticalHUD>();
+            Call(tactical, "Start");
+            var wallButton = (AarisGlooTouchButton)Read(tactical, "wallTouch");
+            var hud = Child(root, "Battle controls").AddComponent<AarisBattleHUD>();
+            Call(hud, "Build", motor, actions);
+            AarisHudButton Button(string name) => hud.transform.Find(
+                "Mobile Battle Canvas/Safe Area/HUD " + name).GetComponent<AarisHudButton>();
+            var fire = Button("Fire");
+            var left = Button("Left Fire");
+            var crouch = Button("Crouch");
+            PointerEventData Finger(int id) => new PointerEventData(EventSystem.current) { pointerId = id };
+            var trigger = Finger(31);
+            var stance = Finger(32);
+            // The classic input module requires a real native Ended sample
+            // for positive wall IDs. Use its mouse ID for a valid synthetic up.
+            var cover = Finger(PointerInputModule.kMouseLeftId);
+            wall.AddWalls(2);
+            Set(wall, "nextDeployment", -1f);
+            Set(motor, "yaw", 90f);
+            Set(motor, "pitch", 12f);
+            Set(motor, "fireDragFrame", -1);
+            Call(motor, "PlaceCamera", true);
+            gun.Configure(AarisWeaponCatalog.Get("SMG"), 729u);
+            actions.Equip(gun);
+            int ammo = gun.Magazine, stock = wall.Count;
+            fire.OnPointerDown(trigger);
+            crouch.OnPointerDown(stance);
+            crouch.OnPointerUp(stance);
+            Call(actions, "AdvanceStanceTransition", .05f);
+            Check(actions.FireHeld && actions.Stance == AarisBattleActions.PlayerStance.Crouching &&
+                motor.GetComponent<CharacterController>().height < 1.8f, "Fire continues through crouch");
+            crouch.OnPointerDown(stance);
+            crouch.OnPointerUp(stance);
+            Call(actions, "AdvanceStanceTransition", .1f);
+            bool stood = !actions.IsStanceTransitioning &&
+                actions.MovementStance == AarisBattleActions.PlayerStance.Standing;
+
+            wallButton.OnPointerDown(cover);
+            bool shared = actions.FireHeld && wall.Aiming;
+            // The wall finger arrives first. It must not steal a real Fire drag.
+            cover.position += Vector2.left * 8f;
+            wallButton.OnDrag(cover);
+            bool exact = true;
+            foreach (Vector2 direction in new[] { Vector2.right, Vector2.up, Vector2.left, Vector2.down,
+                Vector2.one, -Vector2.one, new Vector2(-1f, 1f), new Vector2(1f, -1f) })
+            {
+                float yaw = (float)Read(motor, "yaw"), pitch = (float)Read(motor, "pitch");
+                Vector2 pixels = direction * 7f;
+                trigger.position += pixels;
+                fire.OnDrag(trigger);
+                fire.OnDrag(trigger);
+                Vector2 turn = AarisThirdPersonPlayer.SwipeDegrees(pixels, Screen.height);
+                exact &= Mathf.Abs((float)Read(motor, "yaw") - yaw - turn.x) < .001f &&
+                    Mathf.Abs((float)Read(motor, "pitch") - pitch + turn.y) < .001f;
+            }
+            Call(motor, "ReadInput");
+            Call(motor, "LateUpdate");
+            Call(wall, "LateUpdate");
+            Check(shared && actions.FireHeld && gun.Magazine == ammo - 1 &&
+                wall.PlacementValid && wall.Count == stock, "A held trigger fires once during a valid preview");
+            Check(exact && Mathf.Abs((float)Read(motor, "yaw") - 90f) < .001f,
+                "Eight fire directions win over wall drag with no replay or drift");
+            Check(stood, "Short crouch reversal returns to standing within 100 ms during fire");
+
+            // Release can be dispatched before the last fire movement.
+            Vector3 oldPoint = wall.PlacementPoint;
+            wallButton.OnPointerUp(cover);
+            Check(wall.Aiming && wall.Count == stock, "Shared release waits for the final fire camera");
+            trigger.position += Vector2.right * (.25f * Mathf.Max(360, Screen.height));
+            fire.OnDrag(trigger);
+            Call(motor, "LateUpdate");
+            Call(wall, "LateUpdate");
+            wallButton.OnPointerUp(cover);
+            Check(actions.FireHeld && !wall.Aiming && wall.Count == stock - 1 &&
+                (oldPoint - wall.PlacementPoint).sqrMagnitude > .09f && gun.Magazine == ammo - 1,
+                "A single wall follows the last swipe without restarting the gun cooldown");
+            fire.OnPointerUp(trigger);
+            Check(!actions.FireHeld, "Lifting Fire after placement ends the burst");
+
+            Set(wall, "nextDeployment", -1f);
+            Set(motor, "fireDragFrame", -1);
+            left.OnPointerDown(trigger);
+            wallButton.OnPointerDown(cover);
+            float before = (float)Read(motor, "yaw");
+            cover.position += Vector2.right * 9f;
+            wallButton.OnDrag(cover);
+            Call(motor, "ReadInput");
+            float turned = (float)Read(motor, "yaw");
+            Call(motor, "ReadInput");
+            Check(turned > before && (float)Read(motor, "yaw") == turned && actions.FireHeld,
+                "A resting trigger lets the wall finger steer once");
+            var second = Finger(33);
+            fire.OnPointerDown(second);
+            Check(wall.Aiming && !(bool)Read(wall, "releaseAfterLook") && actions.FireHeld,
+                "Handing off to the other trigger does not confirm a held wall");
+            fire.OnPointerUp(second);
+            wallButton.OnCancel(cover);
+            wallButton.OnPointerUp(cover);
+            Check(actions.FireHeld && !wall.Aiming && wall.Count == stock - 1,
+                "Canceling cover neither spends a wall nor releases left Fire");
+            left.OnCancel(trigger);
+            Check(!actions.FireHeld, "A canceled Fire touch cannot leave a stuck trigger");
+
+            fire.OnPointerDown(trigger);
+            wallButton.OnPointerDown(cover);
+            wallButton.OnPointerUp(cover);
+            Call(hud, "OnApplicationFocus", false);
+            Call(tactical, "OnApplicationFocus", false);
+            Call(wall, "LateUpdate");
+            Check(!actions.FireHeld && !wall.Aiming && wall.Count == stock - 1,
+                "Focus loss cancels both held fire and a deferred placement");
         }
 
         private static void VerifyConfirmedDamageNumbers(AarisCombatFeedbackHUD hud,

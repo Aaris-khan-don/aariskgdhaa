@@ -28,7 +28,7 @@ namespace UnityEngine
         public override int GetHashCode() => m11.GetHashCode();
     }
     public enum TouchPhase { Began, Moved, Stationary, Ended, Canceled }
-    public struct Touch { public TouchPhase phase; public Vector2 position, deltaPosition; }
+    public struct Touch { public int fingerId; public TouchPhase phase; public Vector2 position, deltaPosition; }
     public struct Vector2
     {
         public float x,y;
@@ -253,6 +253,13 @@ internal sealed class GaitFixture
 
 internal sealed class PlayerStepFixture
 {
+    internal static class Time { internal static int frameCount; }
+    internal static class Input
+    {
+        internal static int reads;
+        internal static Touch[] contacts;
+        internal static Touch GetTouch(int i) { reads++; return contacts[i]; }
+    }
     internal Vector3 horizontalVelocity;
     private const float horizontalBraking = 19f, horizontalAcceleration = 13f, airborneSteering = .78f;
     /* PLAYER_STEP_METHODS */
@@ -587,6 +594,27 @@ internal static class RuntimeNativeWorkTests
 
     private static void TouchControls()
     {
+        // The HUD may stop at its own finger, the motor reads the full
+        // snapshot twice and a tactical release can arrive in between.
+        foreach (int count in new[] { 4, 1, 0, 3, 10, 12, 2 })
+        {
+            int frame = ++PlayerStepFixture.Time.frameCount;
+            var contacts = new Touch[count];
+            for (int i = 0; i < count; i++)
+                contacts[i] = new Touch { fingerId = (frame + i) % count,
+                    phase = (TouchPhase)((frame + i) % 5), position = new Vector2(i, frame) };
+            PlayerStepFixture.Input.contacts = contacts;
+            PlayerStepFixture.Input.reads = 0;
+            for (int pass = 0; pass < 4; pass++)
+                for (int index = 0; index < count; index++)
+                {
+                    int i = pass % 2 == 0 ? count - 1 - index : index;
+                    Touch sampled = PlayerStepFixture.FrameTouch(i);
+                    Check(sampled.fingerId == contacts[i].fingerId && sampled.phase == contacts[i].phase &&
+                        sampled.position.y == frame, "Stale or reordered native touch");
+                }
+            if (count <= 10) Check(PlayerStepFixture.Input.reads == count, "Repeated native touch read");
+        }
         foreach (float sign in new[] { 1f, -1f })
         {
             var axis = new Vector2(.6f * sign, -.8f);

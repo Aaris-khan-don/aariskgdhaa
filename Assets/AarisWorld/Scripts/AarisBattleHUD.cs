@@ -240,9 +240,9 @@ namespace Aaris.MapReview
             switch (action)
             {
                 case Action.Fire:
-                    // A second thumb can confirm a held WALL preview. Its
-                    // later pointer-up sees an ended aim, even on failure.
-                    if (player.TryGetComponent<AarisOfflineGlooWall>(out var wall) && wall.Aiming)
+                    // WALL first: Fire confirms. During a burst, another
+                    // trigger is a handoff, never permission to spend cover.
+                    if (!actions.FireHeld && player.TryGetComponent<AarisOfflineGlooWall>(out var wall) && wall.Aiming)
                     {
                         wall.ReleaseFromTouch();
                         break;

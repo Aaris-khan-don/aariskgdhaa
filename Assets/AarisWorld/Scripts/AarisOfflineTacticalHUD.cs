@@ -124,6 +124,8 @@ namespace Aaris.MapReview
         private AarisBattleActions tacticalCombat;
         internal bool HasCommittedTacticalTouch => tacticalCombat != null &&
             tacticalCombat.HasCommittedTacticalTouch;
+        internal bool HoldingGunFire => tacticalCombat != null &&
+            tacticalCombat.FireHeld && tacticalCombat.IsArmed;
         private AarisWeaponLootWorld compoundLootWorld;
         private bool compoundSuppliesLoaded;
         public int GuaranteedCompoundCount { get; private set; }
@@ -482,8 +484,11 @@ namespace Aaris.MapReview
             SetGrenadeAim(false);
             if (fragTouch != null) fragTouch.Clear();
             CancelHealingForAction();
-            // Drop stale Fire ownership, not the independently held Jump.
-            TransferCombatToTactical();
+            // A live gun trigger keeps its own pointer, sight, cooldown and
+            // reload state. Never synthesize a new press when cover goes up.
+            // Released taps and melee still use the usual takeover rules.
+            if (tacticalCombat == null) tacticalCombat = GetComponent<AarisBattleActions>();
+            if (!HoldingGunFire) TransferCombatToTactical();
         }
 
         private void TransferCombatToTactical()
@@ -1923,7 +1928,7 @@ namespace Aaris.MapReview
             int count = Input.touchCount;
             for (int i = 0; i < count; ++i)
             {
-                Touch touch = Input.GetTouch(i);
+                Touch touch = AarisHudButton.FrameTouch(i);
                 if (touch.fingerId != pointerId) continue;
                 if (touch.phase == TouchPhase.Canceled) return false;
                 sample = touch;
