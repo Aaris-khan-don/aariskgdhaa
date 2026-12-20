@@ -63,6 +63,7 @@ namespace Aaris.MapReview
 
         private readonly Slot[] slots = new Slot[Capacity];
         private readonly TreeHistory[] histories = new TreeHistory[HistoryCapacity];
+        private int lastHistoryIndex;
         private readonly AarisLeafSourceIndex.Source[] candidates =
             new AarisLeafSourceIndex.Source[CandidateCapacity];
         private readonly float[] weights = new float[CandidateCapacity];
@@ -502,6 +503,12 @@ namespace Aaris.MapReview
 
         private int History(int treeId, double now)
         {
+            // Nearby anchors often share a tree. A second lookup at this same
+            // instant cannot add reserve. Check the live slot even after a reset.
+            ref readonly TreeHistory recent = ref histories[lastHistoryIndex];
+            if (recent.occupied && recent.treeId == treeId && recent.refilledAt == now)
+                return lastHistoryIndex;
+
             int oldest = 0;
             for (int i = 0; i < HistoryCapacity; i++)
             {
@@ -510,6 +517,7 @@ namespace Aaris.MapReview
                 {
                     entry.reserve = Mathf.Min(8f, entry.reserve + (float)(now - entry.refilledAt) * 0.32f);
                     entry.refilledAt = entry.touchedAt = now;
+                    lastHistoryIndex = i;
                     return i;
                 }
                 if (!entry.occupied || entry.touchedAt < histories[oldest].touchedAt) oldest = i;
@@ -519,6 +527,7 @@ namespace Aaris.MapReview
                 occupied = true, treeId = treeId, reserve = 8f,
                 touchedAt = now, refilledAt = now, naturalAfter = now, gustArmed = true
             };
+            lastHistoryIndex = oldest;
             return oldest;
         }
 
@@ -672,7 +681,8 @@ namespace Aaris.MapReview
                 Vector3 delta = source.root - position;
                 float proximity = Mathf.Clamp01(1f - delta.magnitude / radius);
                 int h = History(source.treeId, now);
-                weights[i] = InRange(in source, eye) && !AnchorBusy(source.id) && histories[h].reserve >= 1f
+                weights[i] = proximity > 0f && histories[h].reserve >= 1f &&
+                    InRange(in source, eye) && !AnchorBusy(source.id)
                     ? proximity * proximity * histories[h].reserve : 0f;
                 total += weights[i];
             }
