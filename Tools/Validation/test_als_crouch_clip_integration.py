@@ -18,7 +18,8 @@ class ALSCrouchIntegration(unittest.TestCase):
         assert "MovingWeight(" in blend and "InterpTo(" in blend
         assert "StanceBlendSeconds = 0.25f" in blend
         assert "NominalForwardMetresPerSecond = 0.72f" in blend
-        assert "Mathf.Clamp01(deltaTime * speed)" in blend
+        assert "Mathf.Clamp01(speed / referenceHz)" in blend
+        assert "Mathf.Pow(remaining, deltaTime * referenceHz)" in blend
         assert "Resources.Load<AnimationClip>(AlsCrouchIdlePath)" in visual
         assert "Resources.Load<AnimationClip>(AlsCrouchForwardPath)" in visual
         assert "alsCrouchLoaded = alsCrouchIdle != null && alsCrouchForward != null" in visual
@@ -62,6 +63,11 @@ class ALSCrouchIntegration(unittest.TestCase):
         for _ in range(15):
             moving += (0.0 - moving) * min(1.0, (1.0 / 60.0) * 10.0)
         assert moving < 0.062, moving
+        for fps in (10, 20, 30, 60, 90, 120):
+            weight = 0.0
+            for _ in range(fps // 10):
+                weight += (1.0 - weight) * (1.0 - (1.0 - 10.0 / 60.0) ** (60.0 / fps))
+            self.assertAlmostEqual(weight, 1.0 - (5.0 / 6.0) ** 6)
 
 
 if __name__ == "__main__":

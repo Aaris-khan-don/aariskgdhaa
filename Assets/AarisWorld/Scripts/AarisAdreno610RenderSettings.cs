@@ -23,6 +23,7 @@ namespace Aaris.MapReview
 
         internal AarisAdreno610RenderSettings(UniversalRenderPipelineAsset pipeline)
         {
+            if (pipeline == null) { this = default; return; }
             this.pipeline = pipeline;
             mainLight = FindMainLight();
             originalLightShadows = mainLight != null ? mainLight.shadows : LightShadows.None;
@@ -45,6 +46,10 @@ namespace Aaris.MapReview
 
         internal void Restore()
         {
+            // The scene light can outlive the pipeline asset.
+            if (mainLight != null && originalLightShadows == LightShadows.Soft &&
+                mainLight.shadows == LightShadows.Hard)
+                mainLight.shadows = originalLightShadows;
             if (pipeline == null) return;
             // A pipeline asset can survive match reloads. Keep any later
             // settings written by another controller.
@@ -57,9 +62,6 @@ namespace Aaris.MapReview
             if (pipeline.mainLightShadowmapResolution == Mathf.Min(originalShadowmapResolution, MaximumShadowmapResolution))
                 pipeline.mainLightShadowmapResolution = originalShadowmapResolution;
             if (!pipeline.supportsHDR) pipeline.supportsHDR = originalHdr;
-            if (mainLight != null && originalLightShadows == LightShadows.Soft &&
-                mainLight.shadows == LightShadows.Hard)
-                mainLight.shadows = originalLightShadows;
         }
 
         private static Light FindMainLight()

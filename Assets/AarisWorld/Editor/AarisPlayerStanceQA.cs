@@ -34,6 +34,10 @@ namespace Aaris.MapReview.Editor
                 foreach (int fps in new[] { 10, 30, 60, 120 }) CheckTransitions(fps);
                 CheckMovingCeiling();
                 CheckSlopes();
+                CheckProneSupport();
+                CheckSharedMesh(false);
+                CheckSharedMesh(true);
+                CheckCrouchBlend();
                 Write("passed");
                 Debug.Log($"AARIS_PLAYER_STANCE_QA_PASS assertions={assertions} steadyBytes={allocatedBytes}");
                 EditorApplication.Exit(0);
@@ -272,6 +276,96 @@ namespace Aaris.MapReview.Editor
                     f.Settle();
                 }
                 finally { Object.DestroyImmediate(roof); }
+            }
+        }
+
+        private static void CheckCrouchBlend()
+        {
+            var method = typeof(AarisBattleActions).Assembly.GetType("Aaris.MapReview.AarisAlsCrouchBlend")
+                .GetMethod("MovingWeight", BindingFlags.Static | BindingFlags.NonPublic);
+            var blend = (Func<float, float, float, float>)Delegate.CreateDelegate(
+                typeof(Func<float, float, float, float>), method);
+            foreach (int fps in new[] { 10, 30, 60, 120 })
+            {
+                float weight = 0f;
+                for (int i = 0; i < fps / 10; i++) weight = blend(weight, 1f, 1f / fps);
+                Require(Mathf.Abs(weight - (1f - Mathf.Pow(5f / 6f, 6f))) < 0.00001f,
+                    "Crouch blend changed with the frame rate");
+                Require(blend(weight, 0f, 0.1f) > 0f, "Slow frame snapped to idle");
+            }
+            Require(blend(0.5f, 1f, float.NaN) == 0.5f && blend(0.5f, float.NaN, 1f) == 0.5f &&
+                blend(float.NaN, 0f, 1f) == 0f, "Non-finite crouch blend survived");
+        }
+
+        private static void CheckProneSupport()
+        {
+            using (var f = new Fixture(0f, 1))
+            {
+                GameObject step = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                try
+                {
+                    // Two separate bridge sections with a small lip at the seam.
+                    f.floor.transform.position = new Vector3(0f, -0.5f, -5.66f);
+                    step.transform.position = new Vector3(0f, -0.38f, 6.34f);
+                    step.transform.localScale = f.floor.transform.localScale;
+                    Object.DestroyImmediate(step.GetComponent<BoxCollider>());
+                    step.AddComponent<MeshCollider>().sharedMesh = step.GetComponent<MeshFilter>().sharedMesh;
+                    f.Ground();
+                    Require(f.actions.TrySetStance(AarisBattleActions.PlayerStance.Prone),
+                        "Walkable bridge seam prevents prone entry");
+                    f.Settle();
+                    Vector3 here = f.actor.transform.position;
+                    Require(f.actions.CanAdvanceProne(here + Vector3.forward * 0.04f, Vector3.forward),
+                        "Walkable bridge seam blocks crawl");
+                    Require(f.actions.CanFaceProne(Quaternion.Euler(0f, 20f, 0f) * Vector3.forward),
+                        "Walkable bridge seam blocks turning");
+                    FieldInfo cached = typeof(AarisBattleActions).GetField("proneSupportPosition", Private);
+                    var initial = (Vector3)cached.GetValue(f.actions);
+                    Require(!f.actions.CanAdvanceProne(here + Vector3.right * 8f, Vector3.right),
+                        "Accepted an unsupported step");
+                    Require((Vector3)cached.GetValue(f.actions) == initial &&
+                        (bool)typeof(AarisBattleActions).GetField("visualSupportValid", Private).GetValue(f.actions),
+                        "Rejected step changed the live support plane");
+                    // A low ceiling can be above the clearance envelope but
+                    // below a ray fired from standing knee height.
+                    step.transform.position = new Vector3(0f, here.y + 0.62f, 0f);
+                    step.transform.localScale = new Vector3(3f, 0.04f, 3f);
+                    Physics.SyncTransforms();
+                    typeof(AarisBattleActions).GetField("nextProneSupportSample", Private).SetValue(f.actions, -1f);
+                    Require(f.actions.CanFaceProne(Vector3.forward), "Low clear roof blocked turning");
+                    var plane = (Vector3)typeof(AarisBattleActions).GetField("proneGroundPoint", Private)
+                        .GetValue(f.actions);
+                    Require(Mathf.Abs(plane.y) < 0.002f, "Roof was mistaken for floor");
+                }
+                finally { Object.DestroyImmediate(step); }
+            }
+        }
+
+        private static void CheckSharedMesh(bool slab)
+        {
+            using (var f = new Fixture(0f, 1))
+            {
+                var combined = new Mesh();
+                try
+                {
+                    Mesh cube = f.floor.GetComponent<MeshFilter>().sharedMesh;
+                    Matrix4x4 shape = Matrix4x4.TRS(slab ? new Vector3(0f, 0.69f, 0.43f) :
+                        new Vector3(0f, 0.55f, 0.39f), Quaternion.identity,
+                        slab ? new Vector3(1f, 0.38f, 0.30f) : new Vector3(1f, 1.1f, 0.04f));
+                    combined.CombineMeshes(new[] {
+                        new CombineInstance { mesh = cube, transform = f.floor.transform.localToWorldMatrix },
+                        new CombineInstance { mesh = cube, transform = shape }
+                    });
+                    f.floor.transform.position = Vector3.zero;
+                    f.floor.transform.localScale = Vector3.one;
+                    f.floor.GetComponent<MeshCollider>().sharedMesh = combined;
+                    f.Ground();
+                    Require(f.capsule.isGrounded, "Shared mesh has no real floor contact");
+                    Require(!f.actions.TrySetStance(AarisBattleActions.PlayerStance.Prone),
+                        slab ? "Prone entered a slab sharing the floor mesh" :
+                        "Prone passed through a wall sharing the floor mesh");
+                }
+                finally { Object.DestroyImmediate(combined); }
             }
         }
 
