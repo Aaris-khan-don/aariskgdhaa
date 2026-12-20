@@ -74,7 +74,8 @@ namespace Aaris.MapReview.Editor
                 check(physics.Raycast(new Vector3(100f, 25f, 0f), Vector3.down,
                         out RaycastHit floorHit, 10f) && floorHit.collider == bridgeA,
                     "elevated-floor-belongs-to-preview-physics-world");
-                Collider[] obstacles = { bridgeA, bridgeB, remoteFloor, authoredOff };
+                BoxCollider lateFloor = Floor("Late streamed bridge", 400f, false, scene);
+                Collider[] obstacles = { bridgeA, bridgeB, remoteFloor, authoredOff, lateFloor };
                 var indexObject = FixtureObject("Temporary collider index", scene);
                 var index = indexObject.AddComponent<AarisNearbyColliders>();
                 InitializeIndex(index, player.transform, obstacles);
@@ -235,6 +236,35 @@ namespace Aaris.MapReview.Editor
                     "disabled-motor-pool-resume-acquires-floor-without-OnEnable");
                 physics.Simulate(.02f);
                 check(body.position.y > 20f, "reacquired-car-does-not-fall-through-floor");
+                // A terrain-only parking spot has no streamed box or mesh.
+                // Repeated player polls should not rescan its unchanged cells.
+                body.position = new Vector3(400f, 20.72f, 0f);
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
+                body.Sleep();
+                Refresh.Invoke(index, new object[] { false });
+                int before = Property(index, "VehicleSupportGridPasses");
+                for (int i = 0; i < 10; i++) Refresh.Invoke(index, new object[] { false });
+                int passes = Property(index, "VehicleSupportGridPasses") - before;
+                report.AppendLine("EMPTY_SUPPORT_RESCANS=" + passes);
+                check(passes == 0, "stationary-empty-footprint-skips-repeat-grid-search");
+
+                // A later grid insertion must become resident even without motion.
+                lateFloor.enabled = true;
+                typeof(AarisNearbyColliders).GetMethod("IndexCollider", Private)
+                    .Invoke(index, new object[] { 4 });
+                lateFloor.enabled = false;
+                Get<bool[]>(index, "disabledByStreaming")[4] = true;
+                Refresh.Invoke(index, new object[] { false });
+                check(lateFloor.enabled && Property(index, "VehiclePinnedColliderCount") == 1,
+                    "new-grid-entry-invalidates-empty-vehicle-footprint");
+                lateFloor.enabled = false;
+                Refresh.Invoke(index, new object[] { false });
+                check(!lateFloor.enabled, "vehicle-refresh-respects-native-disable");
+                lateFloor.enabled = true;
+                Refresh.Invoke(index, new object[] { false });
+                check(Property(index, "VehiclePinnedColliderCount") == 1,
+                    "native-enable-without-grid-change-restores-vehicle-pin");
                 Object.DestroyImmediate(carObject);
                 FixedCollider.Invoke(index, null);
                 check(Residents == initialResidents,

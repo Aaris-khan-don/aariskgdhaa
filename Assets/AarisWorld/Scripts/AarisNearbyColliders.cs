@@ -68,8 +68,15 @@ namespace Aaris.MapReview
         // remain alive to 160m while the player has already left a bridge's
         // 61m release range. Pin only small live-vehicle support/obstacle
         // footprints, not a second full player-sized physics radius.
-        private readonly List<Bounds> vehiclePhysicsPins = new List<Bounds>(44);
+        private const int VehiclePinCapacity = 44;
+        private readonly List<Bounds> vehiclePhysicsPins = new List<Bounds>(VehiclePinCapacity);
+        // Cache only exact footprints with no indexed solid. Native enable
+        // state can change without a grid edit, so never cache a solid hit.
+        private readonly Bounds?[] emptyVehiclePins = new Bounds?[VehiclePinCapacity];
         internal int VehicleSupportPinCount => vehiclePhysicsPins.Count;
+#if UNITY_EDITOR
+        internal int VehicleSupportGridPasses { get; private set; }
+#endif
         internal int VehicleSupportRefreshCount { get; private set; }
         // Only entries added outside player and architectural coverage.
         private readonly List<int> vehicleOnly = new List<int>(32);
@@ -197,6 +204,7 @@ namespace Aaris.MapReview
                 worldToBox[i] = box.transform.worldToLocalMatrix;
             }
             else { worldBounds[i] = c.bounds; return; }
+            if (indexReady) Array.Clear(emptyVehiclePins, 0, emptyVehiclePins.Length);
             streamed[i] = true;
             Matrix4x4 m = c.transform.localToWorldMatrix;
             Vector3 e = local.extents;
@@ -439,6 +447,12 @@ namespace Aaris.MapReview
             for (int p = 0; p < vehiclePhysicsPins.Count; p++)
             {
                 Bounds pin = vehiclePhysicsPins[p];
+                if (p < emptyVehiclePins.Length && emptyVehiclePins[p].HasValue &&
+                    emptyVehiclePins[p].Value.Equals(pin)) continue;
+                bool intersects = false;
+#if UNITY_EDITOR
+                VehicleSupportGridPasses++;
+#endif
                 Vector3 min = pin.min, max = pin.max;
                 if (!Finite(min) || !Finite(max)) continue;
                 int firstX = Cell(min.x), lastX = Cell(max.x);
@@ -452,7 +466,7 @@ namespace Aaris.MapReview
                     // can take this bounded fallback. Normal car footprints
                     // visit one to four existing grid cells.
                     for (int i = 0; i < obstacles.Length; i++)
-                        IncludeVehicleSupportCollider(i, pin, destination);
+                        IncludeVehicleSupportCollider(i, pin, destination, ref intersects);
                     continue;
                 }
                 for (long x = firstX; x <= lastX; x++)
@@ -461,20 +475,22 @@ namespace Aaris.MapReview
                         if (!cells.TryGetValue(Key((int)x, (int)z),
                             out List<int> entries)) continue;
                         foreach (int i in entries)
-                            IncludeVehicleSupportCollider(i, pin, destination);
+                            IncludeVehicleSupportCollider(i, pin, destination, ref intersects);
                     }
                 foreach (int i in oversizedIndices)
-                    IncludeVehicleSupportCollider(i, pin, destination);
+                    IncludeVehicleSupportCollider(i, pin, destination, ref intersects);
+                if (!intersects && p < emptyVehiclePins.Length) emptyVehiclePins[p] = pin;
             }
         }
 
-        private void IncludeVehicleSupportCollider(int i, Bounds pin, List<int> destination)
+        private void IncludeVehicleSupportCollider(int i, Bounds pin, List<int> destination, ref bool intersects)
         {
             // A collider rejected by the player's radius may already have
             // visited==query. Use wanted for deduplication, so the car can
             // still keep that exact floor/obstacle in the shared active set.
-            if (!streamed[i] || wanted[i] == query ||
-                !worldBounds[i].Intersects(pin)) return;
+            if (!streamed[i] || !worldBounds[i].Intersects(pin)) return;
+            intersects = true;
+            if (wanted[i] == query) return;
             Collider collider = obstacles[i];
             if (collider == null) return;
             bool enabled = collider.enabled;
