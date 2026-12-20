@@ -234,6 +234,26 @@ The current frame target and the faster trial share one display reading. The cac
 
 A temporary unavailable Android thermal forecast can recover at the next scheduled forecast, normally about 15 seconds later. After three consecutive unavailable values the worker waits at least a minute between forecast attempts. It continues polling thermal status. An exception from the forecast API disables that call for the governor's lifetime.
 
+### Missed refreshes at faster targets
+
+At 45 FPS on a 90 Hz screen a single missed refresh stretches 22.2 ms to 33.3 ms. A strict test for intervals longer than 1.5 times the target misses that exact step. Faster targets spanning more than one refresh now use the streaming gate's display-aware threshold too. The detector accepts an alternating pair in either order, allowing one extra late frame in an odd window. A steady lower divisor has no on-time samples and does not get that vote.
+
+Three consecutive one-second windows with at least three misses affecting at least 10% of frames in each window now activate both reversible detail relief and spacing of optional work. This signal alone leaves the render target size and FPS request unchanged. Under this temporary budget even a high-memory phone can fit a distant vehicle body in a separate frame from physics setup. The split applies only to eligible vehicles beyond 12 m. Nearby interaction, blocked locations, cached vehicles and memory limits keep their existing checks.
+
+Run `python3 Tools/Validation/run_mobile_diagnostics_csharp.py` and `python3 Tools/Validation/run_streaming_admission_csharp.py`. The timing replay loses one tick every second, fourth or sixth frame at 90, 120, 144 and 165 Hz, using every starting offset for 24 seconds. Against `866a8ba2`, optional work first slowed after 8.000–8.194 s and none of the 48 patterns activated detail relief. The updated policy activated both after 3.000–3.073 s in all 48 cases and recovered on stable input. Those times measure the policy response in a controlled replay.
+
+The current `AARIS_RENDER_PROBE_CADENCE=1` sweep uses the 48 m and 40 m detail radii, compensated tree LOD and the baked grass fade. Use the probe command below with the current sources. These are submitted primitives from the same five cameras on Unity 6000.3.26f1, Linux software GLCore, 640 × 360, with shadows off and a warm-up draw for each view and setting.
+
+| View | Normal | Busy | Restored |
+| --- | ---: | ---: | ---: |
+| Starting camera | 1,616,147 | 1,586,435 | 1,616,147 |
+| Slope | 1,227,191 | 1,204,895 | 1,227,191 |
+| Elevated view | 4,437,481 | 2,129,199 | 4,433,385 |
+| Forest at −60° | 3,684,451 | 2,586,341 | 3,684,451 |
+| Forest at +60° | 2,922,099 | 2,104,337 | 2,922,099 |
+
+At the same tree, turning from +60° to −60° increased normal fragment shader invocations from 11.71 to 22.21 million. The busy setting reduced submitted primitives by 28.0% and 29.8% at those two headings, while fragment invocations fell by only 5.3% and 3.9%. This compares the two existing profiles. The change makes the lighter profile available sooner during recurring misses. Measuring the effect on frame delivery still requires a handset trace.
+
 ### Alternating smooth and slow seconds
 
 At a 30 FPS target on a 60 Hz display, losing one refresh changes a 33.3 ms interval to 50 ms. Alternating those two rates every second exposed a gap in the consecutive-window detector. In a controlled replay against `ffa74ba6`, six of 20 starting offsets never activated relief. With the additional five-window history all 20 did. The detector looks for affected first and last windows and at least one affected window between them. Each must meet the existing overload test or have at least three misses affecting at least a third of its frames.

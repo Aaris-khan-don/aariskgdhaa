@@ -590,6 +590,7 @@ internal static class StreamingAdmissionTests
         internal sealed class Record
         {
             internal GameObject visible;
+            internal int failedSpawnProbes;
             internal float residentModelDueAt = -1f, nextProbe;
             internal readonly Model type = new Model();
         }
@@ -621,6 +622,16 @@ internal static class StreamingAdmissionTests
         {
             /* VEHICLE_POLL */
         }
+        internal bool paceVehicleTransitions, parked;
+        internal float parkedCacheAllowedAt, retryBodyPreparationAt;
+        internal GameObject preparedBodyClone, preparedBodySource;
+        internal object preparedBodyOperation;
+        internal static class AarisAndroidMemoryPressure { internal static bool RecentPressure; }
+        private bool HasReusableParkedVehicle(Model type, GameObject body, GameObject wheels, float now) => parked;
+        internal bool CanStageFit(Record record, int typeIndex, float distanceSq, float now)
+        {
+            /* VEHICLE_STAGE_FIT */
+        }
         internal VehicleWait()
         {
             prefabs[0] = safeBodyPrefabs[0];
@@ -633,6 +644,75 @@ internal static class StreamingAdmissionTests
             int i = 0;
             /* RESIDENT_CLOCK */
             /* RESIDENT_CHECK */
+        }
+    }
+
+    private static void VehicleArrivalDuringJitter()
+    {
+        // Some fractional driver clocks round the raw tick and the paced
+        // budget in opposite directions on the way to float seconds.
+        foreach (double hz in new[] { 60d, 90d, 120d, 144d, 165d, 89.9753d, 119.9753d })
+        {
+            Configure(8192, "Adreno 740", 60, hz);
+            var world = new VehicleWait();
+            var car = new VehicleWait.Record();
+            car.type.useEmbeddedAuthoredWheels = true;
+            var pressure = new WorldPressure();
+            var work = AarisMobileStreamingFrameGate.Work.RoadVehicle;
+            int admitted = 0, turns = 0, ticks = (int)Math.Ceiling(hz / 60d);
+            float clock = 0f;
+            for (int f = 1; clock < 18f; f++)
+            {
+                float dt = (float)((ticks + (clock < 6f && f % 4 == 0 ? 1 : 0)) / hz);
+                // Move 0.1 ms across a sample boundary without changing throughput.
+                dt += f % 2 == 0 ? -.0001f : .0001f;
+                Frame(f, dt);
+                clock += dt;
+                Time.unscaledTime = clock;
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                pressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
+                    false, AarisMobileStreamingFrameGate.RefreshSeconds);
+                if (pressure.PaceRecovery) AarisMobileStreamingFrameGate.MarkSeverePressure();
+                bool split = world.CanStageFit(car, 0, 50f * 50f, clock);
+                if (clock < 3f || clock >= 17f)
+                    Check(!split, "Stable high-end phone retained staged arrival");
+                if (clock < 3.3f || clock > 6f) continue;
+                Check(split, "Fitting and physics still share a frame at " + hz);
+                Check(!world.CanStageFit(car, 0, 12f * 12f, clock), "Delayed a car within reach");
+                bool input = f % 7 == 0;
+                if (input) AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Turn, 0);
+                bool claimed = AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true);
+                if (input) { Check(!claimed, "Car took a swipe frame"); turns++; }
+                if (claimed) admitted++;
+                Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true),
+                    "Two vehicle stages admitted on one frame");
+            }
+            Check(admitted > 5 && turns > 5, "Vehicle progress or input coverage missing");
+            Check(!AarisMobileStreamingFrameGate.IsConstrainedDevice(), "Changed hardware policy");
+            world.paceVehicleTransitions = true;
+            Check(world.CanStageFit(car, 0, 400f, clock), "Lost permanent vehicle pacing");
+            world.preparedBodyOperation = new object();
+            Check(!world.CanStageFit(car, 0, 400f, clock), "Raced a pending clone");
+            world.preparedBodyOperation = null;
+            world.preparedBodyClone = world.preparedBodySource = new GameObject();
+            Check(!world.CanStageFit(car, 0, 400f, clock), "Reused an unrelated clone");
+            world.preparedBodySource = world.prefabs[0];
+            Check(world.CanStageFit(car, 0, 400f, clock), "Rejected a matching clone");
+            world.parkedCacheAllowedAt = clock + 1f;
+            Check(!world.CanStageFit(car, 0, 400f, clock), "Bypassed cache cooldown");
+            world.retryBodyPreparationAt = clock + 2f;
+            Check(!world.CanStageFit(car, 0, 400f, clock + 1f), "Bypassed fit timeout");
+            clock += 2f;
+            world.parked = true;
+            Check(!world.CanStageFit(car, 0, 400f, clock), "Ignored warm car");
+            world.parked = false;
+            VehicleWait.AarisAndroidMemoryPressure.RecentPressure = true;
+            Check(!world.CanStageFit(car, 0, 400f, clock), "Staged under memory pressure");
+            VehicleWait.AarisAndroidMemoryPressure.RecentPressure = false;
+            car.failedSpawnProbes = 1;
+            Check(!world.CanStageFit(car, 0, 400f, clock), "Repeated staging for a blocked bay");
+            Console.WriteLine("VEHICLE_JITTER hz=" + hz + " admitted=" + admitted + " turns=" + turns);
         }
     }
 
@@ -3006,6 +3086,7 @@ internal static class StreamingAdmissionTests
         MixedCostProgress();
         LateMainThread();
         VehicleFrameRecovery();
+        VehicleArrivalDuringJitter();
         VehicleProgress();
         RosterProgress();
         IntermittentPacing();
