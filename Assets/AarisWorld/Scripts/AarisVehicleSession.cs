@@ -18,9 +18,9 @@ namespace Aaris.MapReview
         private readonly RaycastHit[] exitGround = new RaycastHit[32];
         private readonly RaycastHit[] vehicleAccessHits = new RaycastHit[24];
         private readonly RaycastHit[] vehicleExitHits = new RaycastHit[32];
-        private readonly RaycastHit[] cameraObstacles = new RaycastHit[32];
-        // Avoid allocating a full hit array every frame in crowded forests.
-        private readonly RaycastHit[] crowdedCameraObstacles = new RaycastHit[128];
+        // Use the full preallocated buffer on the first sweep. Retrying a
+        // smaller buffer repeated the same cast every frame in dense cover.
+        private readonly RaycastHit[] cameraObstacles = new RaycastHit[128];
         private AarisVehicleWorld world;
         private AarisThirdPersonPlayer footMotor;
         private AarisCharacterVisual characterVisual;
@@ -689,33 +689,22 @@ namespace Aaris.MapReview
                 RaycastHit[] hits = cameraObstacles;
                 if (count >= cameraObstacles.Length)
                 {
-                    // NonAlloc hits are unordered and incomplete on saturation.
-                    // Forcing the camera to 45 cm makes crowded forest driving
-                    // impossible. Retry in scratch storage without allocations,
-                    // and query all hits only if even that storage is saturated,
-                    // then apply the SAME owned-car/player exclusion rules.
-                    hits = crowdedCameraObstacles;
-                    count = Physics.SphereCastNonAlloc(sweep, .22f,
-                        crowdedCameraObstacles, length,
+                    // Exactly full can still omit the closest external hit.
+                    hits = Physics.SphereCastAll(sweep, .22f, length,
                         Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                    if (count >= crowdedCameraObstacles.Length)
-                    {
-                        // Preserve correct closest-hit selection even when
-                        // 128 nonalloc slots are insufficient.
-                        hits = Physics.SphereCastAll(sweep, .22f, length,
-                            Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                        count = hits.Length;
-                    }
+                    count = hits.Length;
                 }
                 float nearest = length;
                 for (int i = 0; i < count; i++)
                 {
                     var hit = hits[i];
+                    if (hit.distance >= nearest) continue;
                     Collider obstacle = hit.collider;
-                    if (obstacle == null || hit.distance >= nearest) continue;
+                    if (obstacle == null) continue;
                     Transform contact = obstacle.transform;
                     if (contact.IsChildOf(vehicle) || contact.IsChildOf(transform)) continue;
                     nearest = Mathf.Min(nearest, hit.distance);
+                    if (nearest <= wallGap) break; // The arm already clamps to zero.
                 }
                 if (nearest < length)
                 {
