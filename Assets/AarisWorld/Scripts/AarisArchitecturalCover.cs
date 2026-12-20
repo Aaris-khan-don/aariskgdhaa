@@ -91,8 +91,11 @@ namespace Aaris.MapReview
 
             private void Insert(in PreparedBox box, int index, bool fill)
             {
-                int x0 = X(box.min.x - Span), x1 = X(box.max.x);
-                int z0 = Z(box.min.z - Span), z1 = Z(box.max.z);
+                // A width rounded down to Span can otherwise miss an exact
+                // boundary. Extra candidates still pass the exact box test.
+                const float paddedSpan = Span + .0001f;
+                int x0 = X(box.min.x - paddedSpan), x1 = X(box.max.x);
+                int z0 = Z(box.min.z - paddedSpan), z1 = Z(box.max.z);
                 for (int z = z0; z <= z1; z++)
                     for (int x = x0; x <= x1; x++)
                     {
@@ -133,11 +136,14 @@ namespace Aaris.MapReview
             BoxShape slab = shapes[0];
             Transform root = transform;
             Vector3 scale = root.lossyScale;
-            width = slab.size.x * scale.x;
-            depth = slab.size.z * scale.z;
-            if (!(width >= 5.5f && depth >= 7.6f && Mathf.Abs(slab.size.y * scale.y - .7f) < .02f))
+            if (!ValidShape(slab) || !Finite(scale)) return false;
+            float slabWidth = slab.size.x * Mathf.Abs(scale.x);
+            float slabDepth = slab.size.z * Mathf.Abs(scale.z);
+            if (!Finite(slabWidth) || !Finite(slabDepth) ||
+                !(slabWidth >= 5.5f && slabDepth >= 7.6f && Mathf.Abs(slab.size.y * scale.y - .7f) < .02f))
                 return false;
-            center = root.TransformPoint(slab.center + Vector3.up * (slab.size.y * .5f));
+            Vector3 localCenter = slab.center + Vector3.up * (slab.size.y * .5f);
+            float coveredWidth = slabWidth, divider = 0f;
             for (int i = 1; i < shapes.Length; i++)
             {
                 BoxShape wall = shapes[i];
@@ -147,17 +153,26 @@ namespace Aaris.MapReview
                     wall.size.x >= slab.size.x * .7f && wall.size.y * scale.y < .25f &&
                     Mathf.Abs((wall.center.y - slab.center.y) * scale.y - 3.47f) < .04f)
                 {
-                    center += root.right * ((wall.center.x - slab.center.x) * scale.x);
-                    width = wall.size.x * scale.x;
+                    // Choose the narrowest covering slab once, independent
+                    // of partition order and duplicate ceiling pieces.
+                    float candidate = wall.size.x * Mathf.Abs(scale.x);
+                    if (candidate < coveredWidth)
+                    {
+                        localCenter.x = wall.center.x;
+                        coveredWidth = candidate;
+                    }
                 }
-                float z = (wall.center.z - slab.center.z) * scale.z;
-                if (Mathf.Abs(z - depth * .12f) < .02f && wall.size.y * scale.y > 2.9f &&
-                    wall.size.x * scale.x > 1f && wall.size.z * scale.z < .35f)
-                {
-                    partition = z;
-                    break;
-                }
+                float z = (wall.center.z - slab.center.z) * Mathf.Abs(scale.z);
+                if (divider == 0f && Mathf.Abs(z - slabDepth * .12f) < .02f &&
+                    wall.size.y * scale.y > 2.9f && wall.size.x * Mathf.Abs(scale.x) > 1f &&
+                    wall.size.z * Mathf.Abs(scale.z) < .35f) divider = z;
             }
+            Vector3 worldCenter = root.TransformPoint(localCenter);
+            if (!Finite(worldCenter)) return false;
+            center = worldCenter;
+            width = coveredWidth;
+            depth = slabDepth;
+            partition = divider;
             return true;
         }
 
@@ -240,7 +255,7 @@ namespace Aaris.MapReview
                 Vector3 cy = inverse.MultiplyVector(Vector3.up);
                 Vector3 cz = inverse.MultiplyVector(Vector3.forward);
                 float scale = cx.magnitude;
-                float toleranceSquared = Mathf.Max(1e-8f, scale * scale * .0001f);
+                float toleranceSquared = scale * scale * .0001f;
                 bool uniform = Mathf.Abs(cy.sqrMagnitude - cx.sqrMagnitude) <= toleranceSquared &&
                     Mathf.Abs(cz.sqrMagnitude - cx.sqrMagnitude) <= toleranceSquared &&
                     Mathf.Abs(Vector3.Dot(cx, cy)) <= toleranceSquared &&
@@ -390,12 +405,14 @@ namespace Aaris.MapReview
         // a rectangular probe would incorrectly collide with every ramp.
         internal bool OverlapsCapsulePrepared(Vector3 feet, float radius, float height)
         {
-            if (!HasPreparedShapes || !Finite(feet)) return true;
+            if (!HasPreparedShapes || !Finite(feet) || !Finite(radius) || !Finite(height) ||
+                radius <= 0f || height < radius * 2f) return true;
             Vector3 bottom = feet + Vector3.up * radius;
             Vector3 top = feet + Vector3.up * (height - radius);
             Bounds capsuleBounds = new Bounds(feet + Vector3.up * (height * .5f),
                 new Vector3(radius * 2f, height, radius * 2f));
             Vector3 low = capsuleBounds.min, high = capsuleBounds.max;
+            if (!Finite(low) || !Finite(high)) return true;
             byte[] pieces = Candidates(in low, in high, out int begin, out int end);
             for (int j = begin; j < end; j++)
             {
@@ -465,11 +482,13 @@ namespace Aaris.MapReview
             float maximumDrop, out float height)
         {
             height = float.NegativeInfinity;
-            if (!HasPreparedShapes || !Finite(feet)) return false;
+            if (!HasPreparedShapes || !Finite(feet) || !Finite(maximumRise) ||
+                !Finite(maximumDrop) || maximumRise < 0f || maximumDrop < 0f) return false;
             Vector3 origin = feet + Vector3.up * maximumRise;
             Bounds supportProbe = new Bounds(feet + Vector3.up * ((maximumRise - maximumDrop) * .5f),
                 new Vector3(.002f, maximumRise + maximumDrop, .002f));
             Vector3 low = supportProbe.min, high = supportProbe.max;
+            if (!Finite(origin) || !Finite(low) || !Finite(high)) return false;
             byte[] pieces = Candidates(in low, in high, out int begin, out int end);
             for (int j = begin; j < end; j++)
             {
@@ -477,6 +496,7 @@ namespace Aaris.MapReview
                 if (!prepared[i].Intersects(in low, in high)) continue;
                 ref PreparedBox box = ref prepared[i];
                 Vector3 localOrigin = box.worldToShape.MultiplyPoint3x4(origin);
+                if (!Finite(localOrigin)) continue;
                 Vector3 direction = box.worldToShape.MultiplyVector(Vector3.down);
                 float enter = 0f, exit = maximumRise + maximumDrop;
                 Vector3 normal = Vector3.zero;
@@ -502,8 +522,9 @@ namespace Aaris.MapReview
                 }
                 if (!hit || normal.sqrMagnitude < .5f) continue;
                 Vector3 worldNormal = box.worldToShape.transpose.MultiplyVector(normal).normalized;
-                if (worldNormal.y < .7314f) continue; // Physical capsule's 43-degree limit.
-                height = Mathf.Max(height, origin.y - enter);
+                if (!(worldNormal.y >= .7314f)) continue; // Physical capsule's 43-degree limit.
+                float surface = origin.y - enter;
+                if (Finite(surface)) height = Mathf.Max(height, surface);
             }
             return !float.IsNegativeInfinity(height);
         }
