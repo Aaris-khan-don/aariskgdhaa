@@ -294,6 +294,57 @@ public static class AarisDistantGrassQA
                 Debug.Log($"AARIS_GRASS_{label} metres={string.Join(",", Stops)} pixels={string.Join(",", pixels)}");
                 return pixels;
             }
+            // Hold projection, wind and the native cap fixed. Compare the
+            // old single-frame switch with the largest change between two
+            // consecutive images using the actual production distance step.
+            void CheckZoom(string plant, int metres)
+            {
+                var type = typeof(AarisMobileRuntime).Assembly.GetType(
+                    "Aaris.MapReview.AarisMobileWorldBudget", true);
+                var step = (Func<float, float, float, float>)Delegate.CreateDelegate(
+                    typeof(Func<float, float, float, float>),
+                    type.GetMethod("ScopeGrassStep", BindingFlags.NonPublic | BindingFlags.Static));
+                float original = Shader.GetGlobalFloat("_AarisGrassInvRangeSq");
+                float native = tile.detailObjectDistance;
+                tile.detailObjectDistance = 68f;
+                try
+                {
+                    Color32[] Capture(float end)
+                    {
+                        Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / (end * end));
+                        Check(Sample("zoom", metres, 0, false) > 0, "Empty zoom " + plant);
+                        return image.GetPixels32();
+                    }
+                    int Difference(Color32[] a, Color32[] b)
+                    {
+                        int total = 0;
+                        for (int i = 0; i < a.Length; i++)
+                            total += Math.Abs(a[i].r - b[i].r) + Math.Abs(a[i].g - b[i].g) +
+                                Math.Abs(a[i].b - b[i].b);
+                        return total;
+                    }
+                    float end = 40f;
+                    Color32[] start = Capture(end), last = start;
+                    int peak = 0, steps = 0;
+                    while (end < 64f && steps < 12)
+                    {
+                        end = step(end, 64f, 1f / 30f);
+                        Color32[] current = Capture(end);
+                        peak = Math.Max(peak, Difference(last, current));
+                        last = current;
+                        ++steps;
+                    }
+                    int instant = Difference(start, last);
+                    Debug.Log($"AARIS_GRASS_ZOOM plant={plant} distance={metres} steps={steps} instant={instant} peak={peak}");
+                    Check(end == 64f && peak > 0 && peak < instant, "Zoom discontinuity " + plant);
+                }
+                finally
+                {
+                    Shader.SetGlobalFloat("_AarisGrassInvRangeSq", original);
+                    tile.detailObjectDistance = native;
+                }
+            }
+
             int[] before = Sweep("native", false);
             Call(layer, "OnEnable");
             int[] after = Sweep("mobile", false);
@@ -327,6 +378,7 @@ public static class AarisDistantGrassQA
             tile.detailObjectDistance = 68f;
             Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 4096f);
             int[] scope = Sweep("scope", false);
+            CheckZoom("Grass_B", 35);
             Call(layer, "OnDisable");
             int[] scopeNative = Sweep("scopeNative", false);
             Check(Math.Abs(scopeNative[4] - scope[4]) < scopeNative[4] * .05f,
@@ -360,6 +412,7 @@ public static class AarisDistantGrassQA
                 for (int i = 0; i < Stops.Length; ++i)
                     if (Stops[i] <= 60) Check(path[i] > 0, "Missing " + name + " at " + Stops[i]);
                 Check(path[13] == 0, "Exceeded horizon for " + name);
+                CheckZoom(name, 35);
                 Call(layer, "OnDisable");
             }
             Debug.Log("AARIS_DISTANT_GRASS_PASS");
