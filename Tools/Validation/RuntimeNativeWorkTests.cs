@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using Aaris.MapReview;
+using AarisHudButton = PlayerStepFixture;
+using AarisThirdPersonPlayer = PlayerStepFixture;
 
 /* SOUND_QUEUE */
 
@@ -258,10 +260,39 @@ internal sealed class PlayerStepFixture
     {
         internal static int reads;
         internal static Touch[] contacts;
+        internal static int touchCount => contacts.Length;
+        internal static bool GetMouseButton(int button) => false;
+        internal static Vector3 mousePosition => default;
         internal static Touch GetTouch(int i) { reads++; return contacts[i]; }
     }
     internal Vector3 horizontalVelocity;
     private const float horizontalBraking = 19f, horizontalAcceleration = 13f, airborneSteering = .78f;
+    private static class Screen { public const int width = 1280; }
+    private sealed class EventSystem
+    {
+        internal static readonly EventSystem current = new EventSystem();
+        internal bool IsPointerOverGameObject(int id) => id == 99;
+    }
+    private sealed class FlightHud
+    {
+        internal bool CapturesScreenPosition(Vector2 position) => position.x > 1200;
+    }
+    private readonly FlightHud hud = new FlightHud();
+    private Vector3 previousMouse;
+    private Vector2 lastLookPosition;
+    internal int lookFinger = -1;
+    internal Vector2 travel;
+    private void ApplyLookDrag(Vector2 delta) => travel += delta;
+    internal void FlightFrame(bool earlyScan, params Touch[] touches)
+    {
+        Time.frameCount++;
+        Input.contacts = touches;
+        Input.reads = 0;
+        travel = default;
+        if (earlyScan)
+            for (int i = 0; i < touches.Length; ++i) FrameTouch(i);
+        ReadLookInput();
+    }
     /* PLAYER_STEP_METHODS */
     internal Vector3 Travel(Vector3 target, bool air, float dt) =>
         IntegratePlanarStep(target, air, dt) * dt;
@@ -590,6 +621,47 @@ internal static class RuntimeNativeWorkTests
         float up = (float)Math.Sin(14 * Math.PI / 180);
         float height = 1.45f - up * PlayerStepFixture.UpwardOrbitDistance(4.2f, up);
         Check(height >= .9f && height < 1.1f, "Forest view lost standing eye clearance");
+    }
+
+    private static void FlightLook()
+    {
+        foreach (bool early in new[] { false, true })
+        foreach (bool reversed in new[] { false, true })
+        {
+            var f = new PlayerStepFixture();
+            var stick = new Touch { fingerId = 5, position = new Vector2(120, 260), phase = TouchPhase.Began };
+            var aim = new Touch { fingerId = 7, position = new Vector2(980, 360), phase = TouchPhase.Began };
+            f.FlightFrame(early, stick, aim);
+            Check(f.lookFinger == 7 && f.travel.sqrMagnitude == 0, "Aerial press jumped");
+            stick.phase = aim.phase = TouchPhase.Moved;
+            stick.position.x = 900;
+            aim.position = new Vector2(610, 395);
+            f.FlightFrame(early, reversed ? aim : stick, reversed ? stick : aim);
+            Check(f.travel.x == -370 && f.travel.y == 35, "Crossed aerial swipe changed");
+            Check(PlayerStepFixture.Input.reads == (early || !reversed ? 2 : 1), "Duplicate flight reads");
+
+            aim.phase = TouchPhase.Stationary;
+            f.FlightFrame(early, aim, stick);
+            Check(f.lookFinger == 7 && f.travel.sqrMagnitude == 0, "Resting thumb lost ownership");
+            aim.phase = TouchPhase.Ended;
+            aim.position.x += 11;
+            var next = new Touch { fingerId = 8, phase = TouchPhase.Began, position = new Vector2(820, 310) };
+            f.FlightFrame(early, reversed ? next : aim, reversed ? aim : next);
+            Check(f.lookFinger == 8 && f.travel.x == 11, "Flight handoff dropped final motion");
+            Check(PlayerStepFixture.Input.reads == 2, "Handoff reread native contacts");
+
+            var blocked = next;
+            blocked.position.x = 1250;
+            next.fingerId = 99;
+            f.FlightFrame(early, blocked, next);
+            Check(f.lookFinger == -1 && f.travel.sqrMagnitude == 0, "Reused ID bypassed flight HUD");
+            next.fingerId = 9;
+            f.FlightFrame(early, next);
+            next.phase = TouchPhase.Canceled;
+            next.position.x += 20;
+            f.FlightFrame(early, next);
+            Check(f.lookFinger == -1 && f.travel.sqrMagnitude == 0, "Canceled flight drag moved view");
+        }
     }
 
     private static void TouchControls()
@@ -945,6 +1017,7 @@ internal static class RuntimeNativeWorkTests
         GunfireUnderLoad();
         DropSteps();
         UpwardCamera();
+        FlightLook();
         TouchControls();
         PlayerSteps();
         Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Guide(); Gait();

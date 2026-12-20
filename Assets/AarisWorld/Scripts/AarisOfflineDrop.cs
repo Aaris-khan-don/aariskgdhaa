@@ -650,30 +650,32 @@ namespace Aaris.MapReview
             {
                 if (lookFinger >= 0)
                 {
+                    // Share PreUpdate's snapshot. A continuing camera finger
+                    // needs no second pass over the stick and HUD contacts.
                     bool stillTouching = false;
+                    Touch t = default;
                     for (int i = 0; i < touchCount; i++)
                     {
-                        Touch touch = Input.GetTouch(i);
-                        if (touch.fingerId != lookFinger) continue;
-                        if (AarisThirdPersonPlayer.TryFinishLook(touch, lastLookPosition, out Vector2 finalDelta))
+                        t = AarisHudButton.FrameTouch(i);
+                        if (t.fingerId != lookFinger) continue;
+                        if (AarisThirdPersonPlayer.TryFinishLook(t, lastLookPosition, out Vector2 finalDelta))
                             ApplyLookDrag(finalDelta);
-                        stillTouching = touch.phase == TouchPhase.Moved ||
-                            touch.phase == TouchPhase.Stationary;
+                        stillTouching = t.phase == TouchPhase.Moved || t.phase == TouchPhase.Stationary;
                         break;
                     }
                     if (!stillTouching) lookFinger = -1;
-                }
-                for (int i = 0; i < touchCount; i++)
-                {
-                    Touch t = Input.GetTouch(i);
-                    if (t.fingerId == lookFinger)
+                    else
                     {
                         if (t.phase == TouchPhase.Moved)
-                        {
                             ApplyLookDrag(AarisThirdPersonPlayer.MoveLook(t, ref lastLookPosition));
-                        }
+                        return;
                     }
-                    else if (lookFinger < 0 && t.phase == TouchPhase.Began &&
+                }
+                // A replacement may precede the old owner's lift in the array.
+                for (int i = 0; i < touchCount; i++)
+                {
+                    Touch t = AarisHudButton.FrameTouch(i);
+                    if (t.phase == TouchPhase.Began &&
                         t.position.x > Screen.width * 0.5f &&
                         // EventSystem may not have processed the new touch yet
                         // this frame; reserve the actual EJECT / OPEN rectangle
@@ -684,6 +686,7 @@ namespace Aaris.MapReview
                     {
                         lookFinger = t.fingerId;
                         lastLookPosition = t.position;
+                        break;
                     }
                 }
             }

@@ -99,6 +99,8 @@ def fixture_source():
     ):
         motor.append(signature + '\n{' + braced(player, signature) + '\n}')
     drop = (SRC / 'AarisOfflineDrop.cs').read_text()
+    look = 'private void ReadLookInput()'
+    motor.append(look + '\n{' + braced(drop, look) + '\n}')
     sink = 'internal static float IntegrateSink(ref float speed, float target, float rate, float dt)'
     motor.append(sink + '\n{' + braced(drop, sink) + '\n}')
     template = (ROOT / 'Tools/Validation/RuntimeNativeWorkTests.cs').read_text()
