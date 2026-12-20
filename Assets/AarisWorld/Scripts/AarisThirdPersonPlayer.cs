@@ -78,6 +78,8 @@ namespace Aaris.MapReview
         private int fireDragFrame = -1, fireDragPointer = int.MinValue;
         private bool fireDragOwned;
         private Vector2 pendingFireDrag;
+        private int coverDragFrame = -1;
+        private Vector2 pendingCoverDrag;
         private bool backingUp;
 #if UNITY_EDITOR
         // An Editor-only override drives the REAL CharacterController for
@@ -485,6 +487,7 @@ namespace Aaris.MapReview
             pendingFireDrag = Vector2.zero;
             fireDragFrame = -1;
             fireDragOwned = false;
+            ClearCoverDrag();
             backingUp = false;
             moveFinger = lookFinger = -1;
             moveInput = Vector2.zero;
@@ -677,6 +680,17 @@ namespace Aaris.MapReview
                 fireDragPointer == pointerId) fireDragOwned = false;
         }
 
+        // While shooting, let a wall finger aim only if the other look
+        // controls rested. uGUI can dispatch these fingers in either order.
+        internal void QueueCoverDrag(Vector2 pixels)
+        {
+            if (coverDragFrame != Time.frameCount) pendingCoverDrag = Vector2.zero;
+            coverDragFrame = Time.frameCount;
+            pendingCoverDrag += pixels;
+        }
+
+        internal void ClearCoverDrag() => coverDragFrame = -1;
+
         private void ReadInput()
         {
             Layout();
@@ -699,7 +713,7 @@ namespace Aaris.MapReview
                 bool lookPresent = lookFinger < 0;
                 for (int i = 0; i < touchCount; i++)
                 {
-                    Touch finger = Input.GetTouch(i);
+                    Touch finger = AarisHudButton.FrameTouch(i);
                     if (lookFinger >= 0 && finger.fingerId == lookFinger &&
                         TryFinishLook(finger, lastLookPosition, out Vector2 finalDelta))
                     {
@@ -718,10 +732,12 @@ namespace Aaris.MapReview
             }
             for (int i = 0; i < touchCount; i++)
             {
-                Touch t = Input.GetTouch(i);
+                Touch t = AarisHudButton.FrameTouch(i);
                 // Ended contacts were reconciled above, before this frame's
                 // acquisitions, regardless of the order of the touch array.
                 if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled) continue;
+                if (t.phase != TouchPhase.Began && t.fingerId != moveFinger && t.fingerId != lookFinger)
+                    continue;
                 Vector2 p = ToGUI(t.position);
                 if (t.phase == TouchPhase.Began)
                 {
@@ -781,6 +797,12 @@ namespace Aaris.MapReview
             if (!freeLookMoved && fireDragFrame == Time.frameCount &&
                 pendingFireDrag.sqrMagnitude > 0f)
                 Look(pendingFireDrag);
+            if (coverDragFrame == Time.frameCount)
+            {
+                if (!freeLookMoved && fireDragFrame != Time.frameCount && pendingCoverDrag.sqrMagnitude > 0f)
+                    Look(pendingCoverDrag);
+                ClearCoverDrag();
+            }
             if (Input.GetKeyDown(KeyCode.Space)) RequestJump();
             // TrySetStance alone cancels auto-run after a successful low-stance change.
             // Rejected transitions (e.g. prone while airborne) preserve sprint intent.

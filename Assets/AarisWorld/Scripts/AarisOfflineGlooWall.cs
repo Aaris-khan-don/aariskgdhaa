@@ -46,7 +46,7 @@ namespace Aaris.MapReview
         private bool coverArtReady;
         private Vector3 proposedPoint;
         private Quaternion proposedRotation;
-        private bool aiming, placementValid, releaseAfterLook;
+        private bool aiming, placementValid, releaseAfterLook, sharingFire;
         // Preview tint is either valid (green) or blocked (red). Preserve the
         // renderer property block across frames instead of submitting identical
         // native color updates at 30/60/120 FPS while the wall is held.
@@ -177,10 +177,14 @@ namespace Aaris.MapReview
             // the first eligible frame the blue/red hologram remains visible.
             EnsureGhostCreated();
             if (tacticalHud != null) tacticalHud.PrepareGlooAim();
+            sharingFire = tacticalHud != null && tacticalHud.HoldingGunFire;
             aiming = true;
             placementValid = false;
             previewPoseCached = false;
-            UpdatePlacement();
+            // A live burst can change the view later in this input pass.
+            // Solve once in LateUpdate against the rendered camera, including
+            // the first preview frame. Standalone previews remain synchronous.
+            if (!sharingFire) UpdatePlacement();
             // Use one spare frame while the button is held. A tap still
             // commits immediately even when there was no streaming budget.
             if (idleWall == null && Time.unscaledTime >= allowWallPoolingAt)
@@ -189,7 +193,9 @@ namespace Aaris.MapReview
 
         internal void DragAim(Vector2 delta, int pointerId)
         {
-            if (aiming && motor != null) motor.ForwardLookDelta(delta, pointerId);
+            if (!aiming || motor == null) return;
+            if (sharingFire) motor.QueueCoverDrag(delta);
+            else motor.ForwardLookDelta(delta, pointerId);
         }
 
         internal void ReleaseDragOwner(int pointerId)
@@ -199,6 +205,8 @@ namespace Aaris.MapReview
 
         public void CancelAim()
         {
+            if (sharingFire && motor != null) motor.ClearCoverDrag();
+            sharingFire = false;
             releaseAfterLook = false;
             aiming = false;
             placementValid = false;
@@ -210,8 +218,8 @@ namespace Aaris.MapReview
         {
             // uGUI dispatches up before the motor's LateUpdate. If a swipe
             // is still in flight commit after the camera, in the same rendered
-            // frame. Taps have no pending view change and commit immediately.
-            if (aiming && motor != null && (motor.HasPendingLook || motor.LookFingerId >= 0 ||
+            // frame. Fire movement may arrive AFTER the wall finger lifts.
+            if (aiming && motor != null && (sharingFire || motor.HasPendingLook || motor.LookFingerId >= 0 ||
                 motor.HasBufferedJump || (tacticalHud != null && tacticalHud.HasCommittedTacticalTouch)))
                 releaseAfterLook = true;
             else ReleaseAndDeploy();
@@ -424,7 +432,9 @@ namespace Aaris.MapReview
                 }
             }
 
-            if (ghost == null) return;
+            // A deferred release needs fresh physics, but this hologram
+            // will be hidden before rendering. Avoid a redundant UI update.
+            if (ghost == null || releaseAfterLook) return;
             ghost.transform.SetPositionAndRotation(proposedPoint, proposedRotation);
             // The preview's material property block survives SetActive(false).
             // Write it only on first appearance or a valid/blocked transition.

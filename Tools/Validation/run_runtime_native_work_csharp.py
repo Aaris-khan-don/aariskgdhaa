@@ -82,6 +82,9 @@ def fixture_source():
         gait.append(signature + '\n{' + braced(source, signature) + '\n}')
     player = (SRC / 'AarisThirdPersonPlayer.cs').read_text()
     motor = []
+    hud = (SRC / 'AarisHudButton.cs').read_text()
+    samples = hud.index('private static readonly Touch[] frameTouches')
+    motor.append(hud[samples:hud.index('internal static bool ContinuesPress(', samples)])
     assert 'distance = UpwardOrbitDistance(distance, sightLine.y);' in player
     assert 'Vector3 wanted = shoulder - sightLine * distance;' in player
     for signature in (

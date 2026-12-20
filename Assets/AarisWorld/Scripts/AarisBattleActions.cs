@@ -355,8 +355,16 @@ namespace Aaris.MapReview
             stanceStartHeight = capsule.height;
             stanceTargetHeight = height;
             stanceElapsed = 0f;
-            stanceDuration = target == PlayerStance.Prone || movementStance == PlayerStance.Prone
-                ? 0.38f : 0.24f;
+            // A quick second tap reverses from the actual capsule height.
+            // A few centimetres of travel should not cost a full rise.
+            if (target == PlayerStance.Prone || movementStance == PlayerStance.Prone)
+                stanceDuration = 0.38f;
+            else
+            {
+                float fullTravel = standingHeight - StanceHeight(PlayerStance.Crouching);
+                float fraction = Mathf.InverseLerp(0f, fullTravel, Mathf.Abs(height - stanceStartHeight));
+                stanceDuration = Mathf.Max(0.08f, 0.20f * fraction);
+            }
             stanceTransitioning = Mathf.Abs(height - capsule.height) > 0.0001f;
             stance = target;
             if ((int)target > (int)movementStance || !stanceTransitioning)

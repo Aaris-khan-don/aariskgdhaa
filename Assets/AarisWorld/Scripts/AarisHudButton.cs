@@ -171,7 +171,7 @@ namespace Aaris.MapReview
                 int count = Input.touchCount;
                 for (int i = 0; i < count; i++)
                 {
-                    Touch touch = Input.GetTouch(i);
+                    Touch touch = FrameTouch(i);
                     if (touch.fingerId != eventData.pointerId) continue;
                     sample = touch;
                     nativeSample = true;
@@ -287,11 +287,34 @@ namespace Aaris.MapReview
             int count = Input.touchCount;
             for (int i = 0; i < count; i++)
             {
-                Touch touch = Input.GetTouch(i);
+                Touch touch = FrameTouch(i);
                 if (touch.fingerId == pointerId && ContinuesPress(touch.phase, pressedFrame, Time.frameCount))
                     return true;
             }
             return false;
+        }
+
+        // The legacy input snapshot is stable for one frame. Reconciliation,
+        // releases and both motor passes all walk the same list. Share the
+        // native reads, never the finger ownership or the per-button baseline.
+        private static readonly Touch[] frameTouches = new Touch[10];
+        private static int sampledFrame = -1, sampledCount;
+
+        internal static Touch FrameTouch(int i)
+        {
+            if (i >= frameTouches.Length) return Input.GetTouch(i);
+            int frame = Time.frameCount;
+            if (frame != sampledFrame)
+            {
+                sampledFrame = frame;
+                sampledCount = 0;
+            }
+            while (sampledCount <= i)
+            {
+                frameTouches[sampledCount] = Input.GetTouch(sampledCount);
+                sampledCount++;
+            }
+            return frameTouches[i];
         }
 
         internal static bool ContinuesPress(TouchPhase phase, int pressedFrame, int frame) =>
