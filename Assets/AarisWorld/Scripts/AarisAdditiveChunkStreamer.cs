@@ -902,16 +902,16 @@ namespace Aaris.MapReview
                 DelayRetry(index, ex);
                 return;
             }
-#if UNITY_6000_0_OR_NEWER
             finally
             {
+#if UNITY_6000_0_OR_NEWER
                 // SceneManager can spend synchronous main-thread time even
                 // when it throws or refuses the asynchronous operation.
                 AarisMobileStreamingFrameGate.RecordMeasuredWork(
                     load ? AarisMobileStreamingFrameGate.Work.SceneLoad :
                     AarisMobileStreamingFrameGate.Work.SceneUnload, startedAt);
-            }
 #endif
+            }
             if (operation == null)
             {
                 DelayRetry(index);
