@@ -1687,6 +1687,15 @@ namespace Aaris.MapReview
             hasPendingAerialLook = true;
         }
 
+        internal void ContinueAerialMove(Touch steering, Vector2 offset)
+        {
+            // Flight uses local Y-up units. Ground uses scaled GUI Y-down
+            // units. Reconcile this ID in ReadInput before applying movement.
+            Layout();
+            moveFinger = steering.fingerId;
+            stickOrigin = ToGUI(steering.position) - new Vector2(offset.x, -offset.y);
+        }
+
         internal void ContinueAerialLook(int fingerId, Vector2 lastPosition)
         {
             // Resume from the last consumed pixel. ReadInput still checks

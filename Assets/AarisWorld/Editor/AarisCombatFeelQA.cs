@@ -246,6 +246,43 @@ namespace Aaris.MapReview.Editor
                 "Crosshair reflects stance, actual movement, air and accepted-shot bloom");
         }
 
+        private static void VerifyLandingStick(GameObject root, AarisThirdPersonPlayer motor)
+        {
+            var area = new GameObject("Landing stick", typeof(RectTransform));
+            area.transform.SetParent(root.transform, false);
+            area.transform.localScale = Vector3.one * 1.5f;
+            var stick = area.AddComponent<AarisOfflineDropStick>();
+            stick.Build();
+            var pointer = new PointerEventData(EventSystem.current) {
+                pointerId = 37, position = new Vector2(160f, 160f) };
+            stick.OnPointerDown(pointer);
+            var readStick = typeof(AarisThirdPersonPlayer).GetMethod("FloatingStick", Static);
+            foreach (float distance in new[] { 0f, 6f, 30f, 120f, 90f })
+            {
+                pointer.position = new Vector2(160f, 160f) + new Vector2(-.6f, .8f) * (1.5f * distance);
+                stick.OnDrag(pointer);
+                var sample = new Touch { fingerId = 37, position = pointer.position, phase = TouchPhase.Stationary };
+                object[] args = { sample, Vector2.zero };
+                Check((bool)Call(stick, "TryLandingOffset", args), "Held parachute contact survives touchdown");
+                Call(motor, "ContinueAerialMove", sample, args[1]);
+                Vector2 gui = (Vector2)Call(motor, "ToGUI", sample.position);
+                Vector2 raw = (Vector2)readStick.Invoke(null, new object[] { gui, Read(motor, "stickOrigin") });
+                Check((int)Read(motor, "moveFinger") == 37 &&
+                    (new Vector2(raw.x, -raw.y) - stick.Value).sqrMagnitude < 1e-8f,
+                    "Ground intent matches scaled canopy stick at " + distance);
+            }
+            Set(stick, "pressFrame", Time.frameCount - 1);
+            foreach (TouchPhase phase in new[] { TouchPhase.Began, TouchPhase.Ended, TouchPhase.Canceled })
+                Check(!(bool)Call(stick, "TryLandingOffset", new Touch { fingerId = 37, phase = phase },
+                    Vector2.zero), "Reject stale steering on " + phase);
+            Check(!(bool)Call(stick, "TryLandingOffset", new Touch { fingerId = 38, phase = TouchPhase.Moved },
+                Vector2.zero), "A different thumb cannot inherit landing movement");
+            stick.OnPointerUp(pointer);
+            Call(motor, "ReadInput");
+            Check((int)Read(motor, "moveFinger") == -1 && (Vector2)Read(motor, "moveInput") == Vector2.zero,
+                "Missing steering contact clears before the first grounded step");
+        }
+
         private static void VerifyAcceptedShots(GameObject root)
         {
             var floor = Child(root, "Physical floor");
@@ -268,6 +305,7 @@ namespace Aaris.MapReview.Editor
             actor.transform.position = Vector3.zero;
             Physics.SyncTransforms();
             capsule.Move(Vector3.down * .05f);
+            VerifyLandingStick(root, motor);
             var target = Child(root, "Physical target");
             target.transform.position = Vector3.forward * 5f;
             var box = target.AddComponent<BoxCollider>();
