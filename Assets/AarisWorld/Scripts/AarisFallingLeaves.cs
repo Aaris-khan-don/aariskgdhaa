@@ -755,7 +755,7 @@ namespace Aaris.MapReview
             for (int i = 0; i < count; i++)
             {
                 ref readonly AarisLeafSourceIndex.Source source = ref candidates[i];
-                if (!InRange(in source, eye) || AnchorBusy(source.id)) continue;
+                if (!InRange(in source, eye)) continue;
                 Vector3 trunk = hitPoint - source.root;
                 float trunkDistance = trunk.x * trunk.x + trunk.z * trunk.z;
                 float trunkRadius = Mathf.Clamp(source.height * 0.045f, 0.3f, 1.1f);
@@ -763,7 +763,8 @@ namespace Aaris.MapReview
                     hitPoint.y > source.root.y + source.height * 0.92f)) continue;
                 if (!terrainTree && trunkDistance > 16f) continue;
                 float distance = (source.position - hitPoint).sqrMagnitude;
-                if (distance >= best) continue;
+                // Only a nearer eligible hinge needs the shared slot scan.
+                if (distance >= best || AnchorBusy(source.id)) continue;
                 best = distance; nearest = i;
             }
             if (nearest < 0) return false;
@@ -844,12 +845,15 @@ namespace Aaris.MapReview
             for (int i = 0; i < found; i++)
             {
                 ref readonly AarisLeafSourceIndex.Source source = ref candidates[i];
-                if (!InRange(in source, eye) || AnchorBusy(source.id)) continue;
+                if (!InRange(in source, eye)) continue;
                 Vector3 delta = source.position - start;
                 float along = Vector3.Dot(delta, direction);
                 if (along < 0.5f || along >= distance) continue;
                 float radius = Mathf.Clamp(source.height * 0.049f, 0.7f, 1.65f);
-                if ((delta - direction * along).sqrMagnitude > radius * radius) continue;
+                // Most nearby branches miss the ray. Reject those before
+                // checking the leaf pool, and never shorten the ray for a busy hinge.
+                if ((delta - direction * along).sqrMagnitude > radius * radius ||
+                    AnchorBusy(source.id)) continue;
                 nearest = i;
                 distance = along;
             }
@@ -879,10 +883,9 @@ namespace Aaris.MapReview
                     for (int j = 0; j < found; j++)
                     {
                         ref readonly AarisLeafSourceIndex.Source candidate = ref candidates[j];
-                        if (candidate.treeId != selected.treeId || AnchorBusy(candidate.id) ||
-                            !InRange(in candidate, eye)) continue;
+                        if (candidate.treeId != selected.treeId || !InRange(in candidate, eye)) continue;
                         float distance = (candidate.position - hitPoint).sqrMagnitude;
-                        if (distance < nearestDistance && distance <= 25f)
+                        if (distance < nearestDistance && distance <= 25f && !AnchorBusy(candidate.id))
                         { nearestDistance = distance; next = j; }
                     }
                     if (next < 0) break;

@@ -160,6 +160,16 @@ internal static class FoliageReactionTests
         AarisFoliageReactions.Enable(nextOwner);
         Assert(AarisFoliageReactions.Now == 0d && Shader.integers[CountId] == 0,
             "new match retained an active bend");
+        int grenadeCount = AarisAudioDirector.ExplosionCount;
+        int leafCount = AarisFallingLeaves.ExplosionCount;
+        AarisFoliageReactions.NotifyVehicleExplosion(blasts[1], radii[1]);
+        Assert(AarisAudioDirector.VehicleCount == 1 && AarisAudioDirector.ExplosionCount == grenadeCount,
+            "vehicle blast must play only the vehicle cue");
+        Near(AarisAudioDirector.VehiclePosition, blasts[1], 0f, "vehicle cue moved from the wreck");
+        Assert(AarisFallingLeaves.ExplosionCount == leafCount + 1 &&
+            AarisFallingLeaves.ExplosionRadius == radii[1] && Shader.integers[CountId] == 1,
+            "vehicle blast must dispatch a single matching foliage reaction");
+        Near(AarisFallingLeaves.ExplosionPosition, blasts[1], 0f, "vehicle leaf burst moved from the wreck");
         AarisFoliageReactions.Disable(nextOwner);
     }
 }
