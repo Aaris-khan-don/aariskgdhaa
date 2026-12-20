@@ -139,9 +139,15 @@ Use **GA** in subsequent Termux sessions. The second command also works if
 your shell startup file skips the shortcuts. A new phone needs the normal
 command installation and a saved CD selection. When changing machines,
 use **GA logout** on the old host before switching, then **CD** and **GA**.
-GA can run the existing
-terminal-only connection for the saved selection. It never searches other
-accounts. Use a host you trust with the Google session.
+GA can run the terminal-only connection for the saved selection. It never
+searches other accounts. Use a host you trust with the Google session.
+
+If an earlier GA release printed `GA_MACHINE_CHANGED` after CD succeeded,
+run `CD --terminal && GA` in the Termux session where GA is loaded. GitHub
+can link the same Codespace to the hosting account's fork. GA verifies the
+exact account, machine ID and name, then checks that fork's ID, owner and
+upstream relationship with the canonical repository. A real identity change
+still blocks the connection. The audit always uses canonical main.
 
 Open the Google URL on your phone. Paste the reply only into the same
 interactive Termux session. Sign-in uses the official Antigravity CLI.
