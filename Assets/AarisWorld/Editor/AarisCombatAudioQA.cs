@@ -133,6 +133,68 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        private static void VerifyEngineMix(AarisAudioDirector audio, Dictionary<string, AudioClip> clips)
+        {
+            var root = new GameObject("Temporary vehicle engine audio QA");
+            AudioSource engine = (AudioSource)Read(audio, "engineLoop");
+            var audioVehicle = typeof(AarisAudioDirector).GetField("vehicle", Fields);
+            var tick = typeof(AarisAudioDirector).GetMethod("TickVehicle", Fields);
+            object oldVehicle = audioVehicle.GetValue(audio);
+            int sources = audio.GetComponentsInChildren<AudioSource>(true).Length;
+            try
+            {
+                var carObject = new GameObject("Audio test car");
+                carObject.transform.SetParent(root.transform);
+                carObject.transform.position = Vector3.right * 20f;
+                var car = carObject.AddComponent<AarisVehicleMotor>();
+                Rigidbody body = carObject.GetComponent<Rigidbody>();
+                body.useGravity = false;
+                typeof(AarisVehicleMotor).GetField("body", Fields).SetValue(car, body);
+                typeof(AarisVehicleMotor).GetField("topSpeed", Fields).SetValue(car, 25f);
+                var seat = new GameObject("Audio test driver");
+                seat.transform.SetParent(root.transform);
+                var session = seat.AddComponent<AarisVehicleSession>();
+                typeof(AarisVehicleSession).GetField("car", Fields).SetValue(session, car);
+                typeof(AarisVehicleMotor).GetField("driver", Fields).SetValue(car, session);
+                audioVehicle.SetValue(audio, session);
+                void Pump(int frames)
+                {
+                    for (int i = 0; i < frames; i++) tick.Invoke(audio, new object[] { true, .15f });
+                }
+
+                Check(clips.TryGetValue("car_engine_loop", out AudioClip clip) && clip != null &&
+                    clip.channels == 1 && clip.samples > 22050, "Original single vehicle engine clip is resident");
+                Pump(3);
+                float idlePitch = engine.pitch;
+                Check(engine.clip == clip && engine.loop && engine.spatialBlend == 0f &&
+                    engine.volume > .01f && engine.priority == 48,
+                    "Idle engine is audible on protected 2D local source even without tyre slip");
+                car.SetInput(1f, 0f);
+                body.linearVelocity = car.transform.forward * 5f;
+                Pump(3);
+                Check(car.ThrottleInput == 1f && car.SpeedMetresPerSecond > 4f &&
+                    engine.pitch > idlePitch + .1f && engine.volume > .01f,
+                    "Actual throttle and Rigidbody motion increase engine RPM without skid dependency");
+                engine.Stop();
+                engine.clip = null; // emulate lost clip/native audio playback
+                Pump(1);
+                Check(engine.clip == clip && engine.volume > .01f &&
+                    audio.GetComponentsInChildren<AudioSource>(true).Length == sources,
+                    "Engine restarts after interruption without creating another source");
+                car.ApplyDamage(AarisVehicleMotor.MaximumHealth, null);
+                Pump(5);
+                Check(car.IsWrecked && engine.volume == 0f && !engine.isPlaying,
+                    "Destroyed car fades to silence and cannot restart its engine");
+            }
+            finally
+            {
+                audioVehicle.SetValue(audio, oldVehicle);
+                engine.Stop();
+                engine.volume = 0f;
+                Object.DestroyImmediate(root);
+            }
+        }
+
         private static void VerifyGrenadeMix(AarisAudioDirector audio, AudioSource[] voices,
             string[] keys, double[] until, Dictionary<string, AudioClip> clips, PlayCue play)
         {
@@ -446,6 +508,8 @@ namespace Aaris.MapReview.Editor
                 var clips = (Dictionary<string, AudioClip>)Read(audio, "clips");
                 VerifyGrenadeMix(audio, voices, keys, until, clips, play);
                 VerifyLobbyMusic(actor.GetComponent<AudioListener>());
+                VerifyEngineMix(audio, clips);
+                Reset(audio, voices, keys, until);
                 clips["ar_shot"] = clips["step_dirt"] = clips["step_road"] =
                     clips["grenade_boom"] = clips["shell_drop"] = testClip;
                 string gameplayRng = JsonUtility.ToJson(UnityEngine.Random.state);
