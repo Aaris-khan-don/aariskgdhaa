@@ -1,3 +1,11 @@
+## 2026-12-20 — Aerial swipe touch reads and handoff
+
+[PR #394](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/394) merged as 35ef2384904776c43166551b5847815b515a3f08 from ee695674a3c65213fe3ba1e63afe0290a7a365d0 on 3f0f1a1571f19de6379d85fccbfabdb7bd4c2788. Passed 5 PR, 2 branch and 7 main workflows. Fast-forwarded the clean checkout and compared the three tested files. HEAD, origin/main and canonical main matched the tested tree 05c8561c6c6f224477bc797896e99e97ccacd8d9.
+
+The airborne camera now uses the same per-frame touch snapshot as Android PreUpdate, the HUD and foot motor. An active camera finger only needs one pass. Releases still apply the final pixels and search from the beginning for a valid replacement. No sensitivity changes.
+
+With an early scan, two-thumb cases took two reads instead of five or six. A separate seeded 20,000-frame replay with 80,366 contacts matched finger IDs and travel on every frame and reduced counted GetTouch calls from 157,273 to 68,901. Passed 853,524 runtime checks, 43,110 Android streaming checks plus 606 each Editor and desktop, 254,685 mobile diagnostics assertions, 142 Python tests and the mobile hotpath check. Unity reference compilation passed for Android and development. Editor retained three unrelated unused-field warnings. Controlled API fixtures only. Device timings, including descent and the first swipe after landing, remain unmeasured. No package built.
+
 ## 2026-12-20 — Smooth foliage detail after aiming and landing
 
 [PR #393](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/393) merged as 3f0f1a1571f19de6379d85fccbfabdb7bd4c2788 from accfc91dfd78fbd26aca4c54ffcf0259e1b2ddc8 on e3ff5d933e29dd42eda05435a153f6a21215e30d. Both checkouts fast-forwarded to the tested tree 203c8679289628640379a6218e8bf6a8b4be0656. All four files matched. Git was clean and the branch workflow, five PR workflows and seven main workflows passed.
