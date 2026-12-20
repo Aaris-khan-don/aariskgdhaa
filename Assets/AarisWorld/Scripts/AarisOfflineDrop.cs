@@ -1215,11 +1215,17 @@ namespace Aaris.MapReview
             for (int i = 0; i < n; i++)
             {
                 var hit = hits[i];
-                if (hit.collider == null || hit.collider.transform.IsChildOf(transform) ||
-                    (plane != null && hit.collider.transform.IsChildOf(plane.transform))) continue;
-                // Close obstacles and starting overlaps can leave no safe
-                // positive distance from the focus along this sweep.
-                allowed = Mathf.Min(allowed, Mathf.Max(0f, hit.distance - wallGap));
+                // Only a shorter safe arm can affect the camera. Resolve
+                // the collider and its hierarchy only for those candidates.
+                float candidate = Mathf.Max(0f, hit.distance - wallGap);
+                if (candidate >= allowed) continue;
+                Collider obstacle = hit.collider;
+                if (obstacle == null) continue;
+                Transform contact = obstacle.transform;
+                if (contact.IsChildOf(transform) ||
+                    (plane != null && contact.IsChildOf(plane.transform))) continue;
+                allowed = candidate;
+                if (allowed == 0f) break;
             }
             return focus + direction * allowed;
         }

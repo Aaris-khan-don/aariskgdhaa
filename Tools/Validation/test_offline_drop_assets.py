@@ -1112,12 +1112,18 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("hits = Physics.SphereCastAll(", query_buffer)
         self.assertIn("count = hits.Length;", query_buffer)
         self.assertIn("var hit = hits[i];", camera)
-        self.assertIn("hit.collider.transform.IsChildOf(transform)", camera)
-        self.assertIn("hit.collider.transform.IsChildOf(plane.transform)", camera)
+        self.assertEqual(camera.count("hit.collider"), 1)
+        self.assertLess(camera.index("if (candidate >= allowed) continue;"),
+                        camera.index("Collider obstacle = hit.collider;"))
+        self.assertIn("if (obstacle == null) continue;", camera)
+        self.assertIn("Transform contact = obstacle.transform;", camera)
+        self.assertIn("contact.IsChildOf(transform)", camera)
+        self.assertLess(camera.index("plane != null && contact.IsChildOf(plane.transform)"),
+                        camera.index("allowed = candidate;"))
         self.assertIn("if (distance <= 0.0001f) return goal;", camera)
         self.assertIn("const float wallGap = 0.2f;", camera)
-        self.assertIn("allowed = Mathf.Min(allowed, "
-                      "Mathf.Max(0f, hit.distance - wallGap));", camera)
+        self.assertIn("float candidate = Mathf.Max(0f, hit.distance - wallGap);", camera)
+        self.assertLess(camera.index("allowed = candidate;"), camera.index("if (allowed == 0f) break;"))
         self.assertLess(camera.index("AarisPhysicsHitBuffer.SphereCast("),
                         camera.index("float allowed = distance;"))
         # The solver always chooses the nearest valid hit, irrespective of
