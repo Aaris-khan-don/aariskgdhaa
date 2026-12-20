@@ -342,6 +342,8 @@ namespace Aaris.MapReview.Editor
                     Call(firstHudGun, "EjectCasingNow");
                     var pictured = (AarisWeaponPickup)Read(mobileLoot, "manualPickup");
                     Require(pictured != null && pictured.Spec.category == "Pistol", "PISTOL_CARD_FIXTURE_REQUIRED");
+                    var expected = pictured.State;
+                    var selected = (int)Read(inventory, "SelectedSlot");
                     var otherOffer = PlaceHudLoot("SMG");
                     var otherPickup = (AarisWeaponPickup)Read(otherOffer, "visible");
                     try
@@ -352,16 +354,22 @@ namespace Aaris.MapReview.Editor
                         Tap(mobilePickup);
                         Check(pictured.IsConsumed && !otherPickup.IsConsumed,
                             "A change in the nearby scan cannot swap the weapon pictured on the loot card");
+                        // A matching pistol reuses the held component. Verify the
+                        // actual transfer before another frame can fire or reload.
+                        var held = inventory.Current != null ? inventory.Current.CaptureState() : null;
+                        Check(expected != null && held != null && ReferenceEquals(held.Spec, expected.Spec) &&
+                            held.SpreadSeed == expected.SpreadSeed && held.Magazine == expected.Magazine &&
+                            held.Reserve == expected.Reserve && held.Reloading == expected.Reloading &&
+                            held.ReloadUntil == expected.ReloadUntil && held.NextShotAt == expected.NextShotAt &&
+                            (int)Read(inventory, "SelectedSlot") == selected,
+                            "Floor swap transfers the pictured weapon state into the selected slot");
                     }
                     finally { Call(mobileLoot, "UndoDrop", otherOffer); }
-                    mobileDeadline = Time.unscaledTime + 8f;
                     mobileStep++;
                     return false;
 
                 case 5:
-                    Require(Time.unscaledTime < mobileDeadline, "FLOOR_SWAP_DID_NOT_COMMIT");
-                    if (inventory.Current == firstHudGun) return false;
-                    Check(inventory.Current.Spec.category == "Pistol" && inventory.HasStowedGun,
+                    Check(inventory.Current != null && inventory.Current.Spec.category == "Pistol" && inventory.HasStowedGun,
                         "Manual floor tap installs the incoming weapon in the selected slot");
                     health.TryEquipHelmet();
                     health.TryEquipSupplyVest();
