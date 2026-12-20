@@ -1,3 +1,9 @@
+## 2026-12-20 — GA launch on the existing hosting fork
+
+[PR #396](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/396) merged as 2687711f9289f97cbb3180e4590af001f5112c35 from becb2b5ead89e72590e1436a38c0908f3e91736c. The selected checkout fast-forwarded cleanly to the same revision as canonical main and origin/main, tree f515d67a0c1d7d4431a0491c81d8b902bbdbe7c1. Verified release channel and launcher bytes for Termux runtime 6f17d154c4682cf2e924f605b3d2d96912e1927e. All 15 GA tests passed on this host and locally. Both PR and both branch workflows passed.
+
+The owner reached GA_MACHINE_CHANGED with the previous GA release. GitHub reports a hosting fork with the canonical parent and source. GA now checks the exact saved machine, owner and GitHub fork lineage. No host selection change, no new GitHub sign-in and no change to the read-only model policy. Use CD --terminal && GA in the existing Termux shell, without reloading the entire .bashrc. Tested upgrading a simulated previous installation and checked live fork metadata against a fixture phone selection. The owner still needs to install the update on the phone and complete Google approval and model selection. The last host check reported LOGIN_REQUIRED and no active worker.
+
 ## 2026-12-20 — GA read-only Gemini bug audits
 
 [PR #395](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/395) merged as 742a6302fe879b21f478fc5cd926183ee0399055 from d5ef7fdcac8febecd810ff5558eb37e3fc5cc3a6. Termux pins runtime 45697644520a8f44c100af3bb08bdc9153e1e952. Both PR and branch checks and all three main workflows passed. The selected clean checkout, origin/main and canonical main matched the reviewed tree ce40f79ff513b61ffbee519452e4139ba7b6e54a. Verified the release manifest and installer via the phone's download route.
