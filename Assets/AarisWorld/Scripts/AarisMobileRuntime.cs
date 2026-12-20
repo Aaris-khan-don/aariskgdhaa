@@ -1310,8 +1310,8 @@ namespace Aaris.MapReview
             // Poll cheaply in normal view. During zoom, contract the range
             // on the frame the lens widens so the view never keeps a wide
             // field and the expanded tree radius together for several frames.
-            if (!changed && scopedVegetationTier == 0 && now < nextScopedViewCheck) return;
-            nextScopedViewCheck = now + 0.16f;
+            if (!changed && scopedVegetationTier == 0 &&
+                (now < nextScopedViewCheck || AarisMobileStreamingFrameGate.CameraTurning)) return;
             int desired = 0;
             Camera camera = scopedViewPlayer != null ? scopedViewPlayer.AimCamera : null;
             if (scopedVegetationRangeAvailable && !highView && camera != null && camera.isActiveAndEnabled && !camera.orthographic &&
@@ -1322,12 +1322,18 @@ namespace Aaris.MapReview
                     desired = ScopedVegetationTier(zoom, camera.fieldOfView, camera.aspect,
                         scopedVegetationTier);
             }
+            // Poll the wide view slowly, but retry a blocked narrow lens on
+            // the next frame. Recompute the tier in case the player unscopes.
+            if (desired == 0) nextScopedViewCheck = now + 0.16f;
             if (!changed && desired == scopedVegetationTier) return;
             // Growing the native view is optional work. Shrink immediately
             // when the scope closes, the frustum widens or the phone heats up.
             // Finish a pressure transition before admitting a zoom expansion.
             if (changed && desired > scopedVegetationTier) desired = scopedVegetationTier;
-            if (desired > scopedVegetationTier && worldBudget.ExpandedThisFrame) return;
+            // Light swipes mark a turn without taking the interaction slot.
+            // Hold the first tile to the same turn rule as the remaining ones.
+            if (desired > scopedVegetationTier &&
+                (worldBudget.ExpandedThisFrame || AarisMobileStreamingFrameGate.CameraTurning)) return;
             if (desired > scopedVegetationTier &&
                 !TryClaimWorldBudgetWork(false)) return;
             bool recovering = vegetationRecoveryPending || (appliedBusyView && !busy) ||

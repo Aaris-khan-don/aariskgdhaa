@@ -533,6 +533,71 @@ static class MobileDiagnosticsTests
             Console.WriteLine("SLOW_GROUND_17_TO_20FPS scenarios=40");
         }
 
+        private static void TestScopeTurnAdmission()
+        {
+            // A small pan marks CameraTurning without reserving an interaction
+            // frame. A competing model build can also deny the first request.
+            foreach (bool pan in new[] { true, false })
+            {
+                var f = new WorldFrameFixture(tileCount: 4);
+                f.scopedVegetationRangeAvailable = true;
+                f.scopedViewPlayer = new AarisThirdPersonPlayer {
+                    AimCamera = new Camera { fieldOfView = 16f },
+                    AimLookScale = Mathf.Tan(8f * Mathf.Deg2Rad) / Mathf.Tan(30f * Mathf.Deg2Rad)
+                };
+                AarisMobileStreamingFrameGate.CameraTurning = pan;
+                for (int i = 1; i <= 3; i++) f.Tick(i, pan);
+                Require(f.scopedVegetationTier == 0 &&
+                    Array.TrueForAll(f.terrains, t => t.treeDistance == 360f && t.detailObjectDistance == 48f),
+                    "First scope tile grew on a busy frame");
+                Require(!pan || AarisMobileStreamingFrameGate.Requests == 0,
+                    "Scope took a work slot during a slow turn");
+
+                AarisMobileStreamingFrameGate.CameraTurning = false;
+                f.Tick(4);
+                Require(f.terrains[0].treeDistance > 360f && f.terrains[1].treeDistance == 360f,
+                    "Blocked scope missed the first clear frame");
+                AarisMobileStreamingFrameGate.CameraTurning = true;
+                f.Tick(5);
+                Require(f.terrains[1].treeDistance == 360f, "Turn admitted another scope tile");
+                f.scopedViewPlayer.AimLookScale = 1f;
+                f.scopedViewPlayer.AimCamera.fieldOfView = 60f;
+                f.Tick(6, false);
+                Require(Array.TrueForAll(f.terrains, t => t.treeDistance == 360f && t.detailObjectDistance == 48f),
+                    "Turn delayed a scope contraction");
+                AarisMobileStreamingFrameGate.CameraTurning = false;
+                f.worldBudget.Restore();
+            }
+        }
+
+        private static void TestScopeTierChangeDuringTurn()
+        {
+            var f = new WorldFrameFixture(tileCount: 4);
+            f.scopedVegetationRangeAvailable = true;
+            var player = f.scopedViewPlayer = new AarisThirdPersonPlayer {
+                AimCamera = new Camera { fieldOfView = 30f },
+                AimLookScale = Mathf.Tan(15f * Mathf.Deg2Rad) / Mathf.Tan(30f * Mathf.Deg2Rad)
+            };
+            for (int i = 1; i <= 4; i++) f.Tick(i);
+            Require(f.scopedVegetationTier == 1 && !f.vegetationRecoveryPending, "Medium scope incomplete");
+            float medium = f.terrains[0].treeDistance;
+            int requests = AarisMobileStreamingFrameGate.Requests;
+            player.AimCamera.fieldOfView = 16f;
+            player.AimLookScale = Mathf.Tan(8f * Mathf.Deg2Rad) / Mathf.Tan(30f * Mathf.Deg2Rad);
+            AarisMobileStreamingFrameGate.CameraTurning = true;
+            f.Tick(5);
+            Require(f.scopedVegetationTier == 1 && requests == AarisMobileStreamingFrameGate.Requests &&
+                Array.TrueForAll(f.terrains, t => t.treeDistance == medium), "Turn grew an active scope");
+            player.AimCamera.fieldOfView = 60f;
+            player.AimLookScale = 1f;
+            f.Tick(6);
+            AarisMobileStreamingFrameGate.CameraTurning = false;
+            f.Tick(7);
+            Require(f.scopedVegetationTier == 0 && Array.TrueForAll(f.terrains, t => t.treeDistance == 360f),
+                "Canceled zoom expanded after the turn");
+            f.worldBudget.Restore();
+        }
+
         private static void TestGrassTransition()
         {
             foreach (int fps in new[] { 15, 16, 18, 20 })
@@ -1428,6 +1493,8 @@ static class MobileDiagnosticsTests
         {
             TestUnlistedSlowGround();
             TestLongSlowGround();
+            TestScopeTurnAdmission();
+            TestScopeTierChangeDuringTurn();
             TestGrassTransition();
             TestSustainedGroundLoad();
             TestTerrainProfile();
