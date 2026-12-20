@@ -1,3 +1,11 @@
+## 2026-12-20 — Android turn detection before optional loading
+
+[PR #380](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/380) merged as 7394fb8e6b78dd674edbd12693f6d2970890d5b9 from 8267192cc692c3070fe17a91825f96a33f83194f on 9f21e4b41650a0da23e5de9958f29bea20e1ba90. Five PR, two branch and eight main workflows passed, including HUD and weapon checks. Fast-forwarded the clean checkout and verified the six files, canonical main, origin/main and tree 8419684fa13dcc76b63a880640a7792dd4c04d5c.
+
+For owned swipes on foot, in flight and on either Fire button, preview current position minus the last consumed position. Keep sensitivity and controls unchanged. In 18 controlled vertical swipe cases the previous native delta path misclassified all 18 interaction fences and 12 model decisions. Fixed cases passed in 42,475 Android checks, 606 each Editor and desktop, 853,358 native-work policy checks, 101 Python tests and mobile hotpath checks. Android and development symbol builds passed against Unity references. Editor compilation had three unused-field warnings in unchanged files.
+
+A separate two-thumb replay found a canopy stick crossing into the right region can still register a false turn. Follow up with the existing drop-stick pointer and check simultaneous look. Real phone frame times and touch feel still require device evidence.
+
 ## 2026-12-20 — Repeated Android frame skips and vehicle streaming
 
 [PR #379](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/379) merged as 9f21e4b41650a0da23e5de9958f29bea20e1ba90 from e95045bce7d773f47edf94476ce4d0b450814c94 on 866a8ba2a7c62ab7d494a7834dd4389cb9c0216d. All 10 PR workflows, the branch check and 13 main workflows passed. Fast-forwarded the existing clean checkout and verified HEAD, origin/main, canonical main and the tested tree b7409d9fb028dbe34c40bcaa14d47e523e1cc25f.
