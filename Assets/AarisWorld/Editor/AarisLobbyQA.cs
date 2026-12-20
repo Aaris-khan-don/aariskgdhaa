@@ -12,12 +12,13 @@ using Object = UnityEngine.Object;
 
 namespace Aaris.MapReview.Editor
 {
-    // Dedicated batch Play Mode. Exercise the same three controls that ship,
+    // Dedicated batch Play Mode. Exercise the lobby controls,
     // then visit the actual island and return via the result or map controls.
     public static class AarisLobbyQA
     {
         const string Key = "Aaris.LobbyQA";
         const string Pref = "aaris.hero.outfit.v1";
+        const string LoadPref = "aaris.graphics.lowLoad.v1";
         static int lastFrame, step, afterFrame, loads;
         static long fullIndices;
         static int selectedLook;
@@ -50,6 +51,9 @@ namespace Aaris.MapReview.Editor
             EditorSceneManager.OpenScene(AarisMatchLoading.LaunchScenePath);
             SessionState.SetBool(Key + "saved", PlayerPrefs.HasKey(Pref));
             SessionState.SetInt(Key + "prior", PlayerPrefs.GetInt(Pref, 0));
+            SessionState.SetBool(Key + "loadSaved", PlayerPrefs.HasKey(LoadPref));
+            SessionState.SetInt(Key + "loadPrior", PlayerPrefs.GetInt(LoadPref, 0));
+            PlayerPrefs.DeleteKey(LoadPref);
             PlayerPrefs.SetInt(Pref, -273); // Damaged preferences fall back to Vanguard.
             SessionState.SetFloat(Key + "end", (float)EditorApplication.timeSinceStartup + 360f);
             SessionState.SetBool(Key, true);
@@ -105,6 +109,9 @@ namespace Aaris.MapReview.Editor
             if (SessionState.GetBool(Key + "saved", false))
                 PlayerPrefs.SetInt(Pref, SessionState.GetInt(Key + "prior", 0));
             else PlayerPrefs.DeleteKey(Pref);
+            if (SessionState.GetBool(Key + "loadSaved", false))
+                PlayerPrefs.SetInt(LoadPref, SessionState.GetInt(Key + "loadPrior", 0));
+            else PlayerPrefs.DeleteKey(LoadPref);
             PlayerPrefs.Save();
             Debug.Log(pass ? "AARIS_LOBBY_PASSED" : "AARIS_LOBBY_FAILED");
             EditorApplication.Exit(pass ? 0 : 1);
@@ -367,11 +374,27 @@ namespace Aaris.MapReview.Editor
             Check(!Object.FindFirstObjectByType<AarisThirdPersonPlayer>() &&
                 !Object.FindFirstObjectByType<AarisOfflineBRDirector>() && Terrain.activeTerrains.Length == 0,
                 "Gameplay running in lobby");
-            Check(Object.FindObjectsByType<Button>(FindObjectsSortMode.None).Length == 3, "Expected three controls");
+            Check(Object.FindObjectsByType<Button>(FindObjectsSortMode.None).Length == 4, "Expected four controls");
+            var load = ButtonNamed("Low load");
+            var label = Array.Find(load.GetComponentsInChildren<Text>(), t => t.text == "ON" || t.text == "OFF");
+            Check(label != null && label.text == (step <= 1 ? "OFF" : "ON"), "Incorrect low load label");
+            if (step == 1)
+            {
+                Click(load);
+                Check(label.text == "ON" && PlayerPrefs.GetInt(LoadPref) == 1, "Low load was not selected");
+                Click(load);
+                Check(label.text == "OFF" && PlayerPrefs.GetInt(LoadPref) == 0, "Low load did not turn off");
+                Click(load);
+                Canvas.ForceUpdateCanvases();
+                foreach (var text in load.GetComponentsInChildren<Text>())
+                    Check(text.cachedTextGenerator.lineCount == 1 && text.preferredWidth <= text.rectTransform.rect.width,
+                        "Clipped low load text " + text.text);
+            }
             var skin = preview.GetComponentInChildren<AarisVanguardCoat>(true).GetComponent<SkinnedMeshRenderer>();
             long indices = skin.sharedMesh.GetIndexCount(0);
             if (step == 8)
             {
+                Check(PlayerPrefs.GetInt(LoadPref, 0) == 1, "Round trip lost low load preference");
                 Check(Time.timeScale > 0f && !AudioListener.pause && loads == 1 &&
                     (indices < fullIndices) == (selectedLook == 1) && skin.enabled == (selectedLook != 2) &&
                     PlayerPrefs.GetInt(Pref) == selectedLook, "Round trip lost outfit or pause state");

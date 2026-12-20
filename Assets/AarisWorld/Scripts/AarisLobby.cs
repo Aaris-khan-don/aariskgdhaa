@@ -25,6 +25,9 @@ namespace Aaris.MapReview
         private RectTransform controls;
         private Button previous, next;
         private Text nameLabel, counter;
+#if UNITY_ANDROID || UNITY_EDITOR
+        private Text loadState;
+#endif
         private AarisOutfit selection;
         private Transform hangar;
         private Canvas canvas;
@@ -240,6 +243,14 @@ namespace Aaris.MapReview
             nameLabel.text = "FITTING";
             counter.text = "O U T F I T";
 
+#if UNITY_ANDROID || UNITY_EDITOR
+            var load = Control("Low load", Art.Wardrobe, Vector2.right, new Vector2(-164, 169),
+                new Vector2(266, 66), ToggleLowLoad);
+            Label(load.transform, "LOW LOAD", 21, new Vector2(-44, 10), 154, 28, Color.white);
+            loadState = Label(load.transform, "", 21, new Vector2(80, 10), 76, 28, Amber);
+            Label(load.transform, "For screen recording", 16, new Vector2(0, -14), 242, 24, Color.white);
+            RefreshLoadState();
+#endif
             StartButton = Control("Start match", Art.Start, Vector2.right, new Vector2(-164, 77),
                 new Vector2(266, 86), start);
             var caption = Label(StartButton.transform, "START", 46, new Vector2(-22, 1), 185, 72,
@@ -247,6 +258,23 @@ namespace Aaris.MapReview
             caption.fontStyle = FontStyle.BoldAndItalic;
             AarisHudGlyphs.ApplyCanvasShader(overlay.transform);
         }
+
+#if UNITY_ANDROID || UNITY_EDITOR
+        private void ToggleLowLoad()
+        {
+            if (!isActiveAndEnabled) return;
+            AarisMobileRuntime.LowLoadSelected = !AarisMobileRuntime.LowLoadSelected;
+            changed = true;
+            RefreshLoadState();
+        }
+
+        private void RefreshLoadState()
+        {
+            bool on = AarisMobileRuntime.LowLoadSelected;
+            loadState.text = on ? "ON" : "OFF";
+            loadState.color = on ? Amber : new Color32(188, 203, 214, 255);
+        }
+#endif
 
         private static Text Label(Transform parent, string text, int size, Vector2 at, float w, float h, Color colour)
         {

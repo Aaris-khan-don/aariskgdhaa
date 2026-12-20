@@ -174,6 +174,7 @@ static class MobileDiagnosticsTests
         private AarisMobileWorldBudget worldBudget, temporaryWorldBudget;
         private Pressure worldPressure;
         private bool monitorFromFlight, highView, appliedHighView, appliedBusyView, appliedCriticalView, appliedCompactGrass;
+        private bool lowLoad;
         private float criticalScale;
         private bool cpuOnlyTiming;
         private float latestCpuOnlyFrameMs;
@@ -590,6 +591,55 @@ static class MobileDiagnosticsTests
                 AarisDistantGrass.Available = false;
             }
             Console.WriteLine("DENSE_GRASS_TRANSITION_PASS fps=15,16,18,20");
+        }
+
+        private static void TestLowLoad()
+        {
+            Require(AarisMobileWorldBudget.LowLoadScale(0) == .65f &&
+                AarisMobileWorldBudget.LowLoadScale(900) == .6f, "Unknown or intermediate screen size");
+            foreach (int height in new[] { 720, 1080 })
+            foreach (bool meadow in new[] { false, true })
+            {
+                var f = BudgetPhone(38f, height);
+                f.worldBudget.Restore();
+                f.lowLoad = true;
+                AarisDistantGrass.Available = meadow;
+                float cap = height == 720 ? .65f : .55f;
+                f.androidPipeline.renderScale = AarisMobileWorldBudget.LowLoadScale(height);
+                f.worldBudget = new AarisMobileWorldBudget(f.androidPipeline, f.terrains,
+                    preview: false, adreno610: true, reducedTarget: true);
+                f.worldBudget.SetGrassRange(AarisMobileWorldBudget.WideDetails);
+                f.startupDrop.HasLanded = false;
+                f.startupDrop.HighAltitudeView = true;
+                int frame = 0;
+                for (int i = 0; i < 60; ++i) f.Tick(++frame);
+                Require(!AarisChunkHlodGroup.Limited && f.androidPipeline.renderScale == cap &&
+                    f.androidPipeline.shadowDistance == 0f, "Low load flight");
+                f.startupDrop.HasLanded = true;
+                for (int i = 0; i < 600; ++i) f.Tick(++frame);
+                Require(!f.worldPressure.Heavy && AarisChunkHlodGroup.Limited && f.androidPipeline.renderScale == cap &&
+                    Array.TrueForAll(f.terrains, t => t.treeDistance == 240f &&
+                        t.detailObjectDistance == (meadow ? 32f : 40f) && t.basemapDistance == 48f),
+                    "Healthy frames undid the lobby choice or simulated a thermal warning");
+                f.scopedViewPlayer.AimLookScale = .25f;
+                f.scopedViewPlayer.AimCamera.fieldOfView = 16f;
+                for (int i = 0; i < 24; ++i) f.Tick(++frame);
+                Require(!AarisChunkHlodGroup.Limited && Array.TrueForAll(f.terrains,
+                    t => t.treeDistance == 510f && t.detailObjectDistance == 68f), "Low load clipped the scope");
+                f.scopedViewPlayer.AimLookScale = 1f;
+                f.scopedViewPlayer.AimCamera.fieldOfView = 60f;
+                for (int i = 0; i < 900; ++i)
+                {
+                    f.Tick(++frame, true, i < 180 ? 1f / 15f : 1f / 30f);
+                    Require(f.androidPipeline.renderScale == cap && f.androidPipeline.shadowDistance == 0f &&
+                        f.terrains[0].treeDistance == 240f, "Load spike or recovery changed the preset");
+                }
+                f.worldBudget.Restore();
+                AarisChunkHlodGroup.LimitDistantProxies(false, default);
+                AarisDistantGrass.Available = false;
+            }
+            Screen.height = 720;
+            Console.WriteLine("LOW_LOAD_PASS flight, ground, scope, slow and healthy windows");
         }
 
         private static void TestUnlistedSlowGround()
@@ -1426,6 +1476,7 @@ static class MobileDiagnosticsTests
 
         internal static void Test()
         {
+            TestLowLoad();
             TestUnlistedSlowGround();
             TestLongSlowGround();
             TestGrassTransition();

@@ -15,13 +15,16 @@ namespace Aaris.MapReview
         private readonly UniversalRenderPipelineAsset pipeline;
         private readonly Light mainLight;
         private readonly LightShadows originalLightShadows;
-        private readonly float originalRenderScale, originalShadowDistance;
+        private readonly float originalRenderScale, appliedRenderScale, originalShadowDistance;
         private readonly int originalMsaa, originalCascades, originalShadowmapResolution;
         private readonly bool originalHdr;
 
         internal bool Applied => pipeline != null;
 
         internal AarisAdreno610RenderSettings(UniversalRenderPipelineAsset pipeline)
+            : this(pipeline, false) { }
+
+        internal AarisAdreno610RenderSettings(UniversalRenderPipelineAsset pipeline, bool lowLoad)
         {
             this.pipeline = pipeline;
             mainLight = FindMainLight();
@@ -33,7 +36,10 @@ namespace Aaris.MapReview
             originalShadowmapResolution = pipeline.mainLightShadowmapResolution;
             originalHdr = pipeline.supportsHDR;
 
-            pipeline.renderScale = Mathf.Min(originalRenderScale, MaximumRenderScale);
+            float ceiling = lowLoad
+                ? AarisMobileWorldBudget.LowLoadScale(Mathf.Min(Screen.width, Screen.height))
+                : MaximumRenderScale;
+            pipeline.renderScale = appliedRenderScale = Mathf.Min(originalRenderScale, ceiling);
             pipeline.msaaSampleCount = 1;
             pipeline.shadowDistance = Mathf.Min(originalShadowDistance, MaximumShadowDistance);
             pipeline.shadowCascadeCount = 1;
@@ -48,7 +54,7 @@ namespace Aaris.MapReview
             if (pipeline == null) return;
             // A pipeline asset can survive match reloads. Keep any later
             // settings written by another controller.
-            if (Mathf.Approximately(pipeline.renderScale, Mathf.Min(originalRenderScale, MaximumRenderScale)))
+            if (Mathf.Approximately(pipeline.renderScale, appliedRenderScale))
                 pipeline.renderScale = originalRenderScale;
             if (pipeline.msaaSampleCount == 1) pipeline.msaaSampleCount = originalMsaa;
             if (Mathf.Approximately(pipeline.shadowDistance, Mathf.Min(originalShadowDistance, MaximumShadowDistance)))

@@ -216,6 +216,24 @@ namespace Aaris.MapReview.Editor
                     pipeline.mainLightShadowmapResolution == 4096 && pipeline.supportsHDR &&
                     sun.shadows == LightShadows.Soft, "teardown restores its own settings and keeps a later scale change");
                 evidence.AppendLine("ADRENO_610_PROFILE_AND_RESTORE=PASS");
+                pipeline.renderScale = 1f;
+                saved = Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.NonPublic,
+                    null, new object[] { pipeline, true }, null);
+                Require(pipeline.renderScale >= .55f && pipeline.renderScale <= .65f &&
+                    pipeline.msaaSampleCount == 1 && !pipeline.supportsHDR &&
+                    pipeline.supportsCameraDepthTexture == depth && pipeline.supportsCameraOpaqueTexture == color,
+                    "Low load selects a bounded single-sample target");
+                type.GetMethod("Restore", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(saved, null);
+                Require(pipeline.renderScale == 1f && pipeline.msaaSampleCount == 4 && pipeline.supportsHDR &&
+                    sun.shadows == LightShadows.Soft, "Low load settings leaked into the lobby");
+                pipeline.renderScale = .5f;
+                saved = Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.NonPublic,
+                    null, new object[] { pipeline, true }, null);
+                Require(pipeline.renderScale == .5f, "Low load enlarged an existing smaller target");
+                pipeline.renderScale = .72f;
+                type.GetMethod("Restore", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(saved, null);
+                Require(pipeline.renderScale == .72f, "Low load overwrote a newer owner");
+                evidence.AppendLine("LOW_LOAD_PROFILE_AND_RESTORE=PASS");
             }
             finally
             {

@@ -19,6 +19,11 @@ namespace Aaris.MapReview
 
         internal const float BusyTrees = 240f;
         internal const float HighTrees = 280f;
+        // Explicit lobby choice. Use the existing emergency scale bounds
+        // from the first world frame, without scaling the overlay canvas.
+        internal static float LowLoadScale(int shortEdge) =>
+            shortEdge > 0 ? Mathf.Clamp(540f / shortEdge, .55f, .65f) : .65f;
+
         private const float GroundLod = .68f;
         private const float ReliefLod = .50f;
         private static readonly int GrassRangeId = Shader.PropertyToID("_AarisGrassInvRangeSq");

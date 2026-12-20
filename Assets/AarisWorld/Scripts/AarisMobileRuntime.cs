@@ -16,6 +16,13 @@ namespace Aaris.MapReview
     [DisallowMultipleComponent, DefaultExecutionOrder(-300)]
     public sealed class AarisMobileRuntime : MonoBehaviour
     {
+        private const string LowLoadKey = "aaris.graphics.lowLoad.v1";
+        internal static bool LowLoadSelected
+        {
+            get => PlayerPrefs.GetInt(LowLoadKey, 0) == 1;
+            set => PlayerPrefs.SetInt(LowLoadKey, value ? 1 : 0);
+        }
+
         // Runtime VFX may request local point/spot lights even when the active
         // URP asset has additional lights disabled. On Android those components
         // would still enter native light/culling bookkeeping while contributing
@@ -269,7 +276,7 @@ namespace Aaris.MapReview
         private int worldBudgetWorkFrame = -1;
         private float flightResolutionUntil;
         private AarisMobileWorldBudget.Pressure worldPressure;
-        private bool monitorFromFlight;
+        private bool monitorFromFlight, lowLoad;
         private int priorWorldTarget;
         private AarisMobileWorldBudget.FramePacing framePacing;
         private bool manageGroundCadence;
@@ -516,7 +523,7 @@ namespace Aaris.MapReview
                 }
                 else
                 {
-                    worldBudget.SetPressure(true);
+                    if (!lowLoad) worldBudget.SetPressure(true);
                     worldBudget.SetResolutionPressure(false, true);
                 }
                 flightResolutionUntil = Time.unscaledTime + LandingRenderGraceSeconds;
@@ -661,6 +668,9 @@ namespace Aaris.MapReview
             if (memoryMB <= 0) return;
             androidPipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
             if (androidPipeline == null) return;
+            // Read once at match entry. The preference neither starts nor
+            // queries Android capture, and never creates per-frame JNI work.
+            lowLoad = LowLoadSelected;
             bool adreno610 = IsAdreno610(SystemInfo.graphicsDeviceName ?? "");
             adreno610Terrain = adreno610;
             originalRenderScale = androidPipeline.renderScale;
@@ -690,13 +700,21 @@ namespace Aaris.MapReview
                     modifiedMipBudget = true;
                 }
             }
+            // On larger devices the opt-in applies the rendering limits
+            // without also treating the device as short on texture memory.
+            if (lowLoad && !constrainedGraphics)
+            {
+                monitorFromFlight = true;
+                ApplyWorldBudget();
+                return;
+            }
             // Unlisted GPUs start with the existing authored quality. Monitor
             // a 4 GB device even when this setup returns before the GPU caps.
             if (memoryMB > 3072 && !constrainedGraphics) return;
             // Preserve the original Adreno pre-render setup and restoration.
             if (adreno610)
             {
-                fixedAndroidRenderSettings = new AarisAdreno610RenderSettings(androidPipeline);
+                fixedAndroidRenderSettings = new AarisAdreno610RenderSettings(androidPipeline, lowLoad);
                 lastAppliedRenderScale = androidPipeline.renderScale;
                 appliedMsaaSamples = androidPipeline.msaaSampleCount;
                 appliedShadowCascades = androidPipeline.shadowCascadeCount;
@@ -765,18 +783,18 @@ namespace Aaris.MapReview
 
         private void ApplyWorldBudget()
         {
-            // Reuse the tested single-sample, SDR, 0.8x world target and
-            // one 1024 shadow atlas. The overlay canvas remains full size.
+            // The overlay canvas remains full size in either profile.
             if (!fixedAndroidRenderSettings.Applied)
-                fixedAndroidRenderSettings = new AarisAdreno610RenderSettings(androidPipeline);
+                fixedAndroidRenderSettings = new AarisAdreno610RenderSettings(androidPipeline, lowLoad);
             lastAppliedRenderScale = androidPipeline.renderScale;
             priorWorldTarget = Application.targetFrameRate;
             if (priorWorldTarget > 30) Application.targetFrameRate = 30;
-            manageGroundCadence = adreno610Terrain && priorWorldTarget == 60;
+            manageGroundCadence = !lowLoad && adreno610Terrain && priorWorldTarget == 60;
             ConfigureLowMemoryVegetation();
             worldBudget = new AarisMobileWorldBudget(androidPipeline, mobileFoliageTiles,
                 preview: false, adreno610: adreno610Terrain, reducedTarget: true);
             worldBudget.SetGrassRange(AarisMobileWorldBudget.WideDetails);
+            if (lowLoad) worldBudget.SetPressureWithRecovery(true, true, true);
         }
 
         private void UpdateGroundCadence(float dt)
@@ -869,8 +887,7 @@ namespace Aaris.MapReview
                 // Keep the existing cap on small displays and CPU-limited
                 // scenes. The extra cut never takes the world below 540px
                 // on its shorter side. The overlay uses the full screen.
-                criticalScale = cpuBound || shortEdge <= 0 ? .65f :
-                    Mathf.Clamp(540f / shortEdge, .55f, .65f);
+                criticalScale = cpuBound ? .65f : AarisMobileWorldBudget.LowLoadScale(shortEdge);
             }
             highView = airborne && startupDrop.HighAltitudeView;
             float now = Time.unscaledTime;
@@ -919,7 +936,7 @@ namespace Aaris.MapReview
             }
             var budget = worldBudget ?? temporaryWorldBudget;
             if (budget == null) return;
-            bool pressure = highView || worldPressure.Heavy;
+            bool pressure = lowLoad || highView || worldPressure.Heavy;
             float severeScale = worldPressure.Critical ? criticalScale : .65f;
             // Don't resize a CPU-limited ground view. When the driver has
             // no GPU timer, the CPU-only recorder can still veto a resize.
@@ -942,7 +959,7 @@ namespace Aaris.MapReview
             // 4x MSAA. Reuse the flight scale with one sample first. The
             // permanent profile already runs single-sampled. Only spend its
             // next resolution step when the first one failed to keep up.
-            bool compactTerrain = worldPressure.Critical || (landed && worldPressure.CompactGround);
+            bool compactTerrain = lowLoad || worldPressure.Critical || (landed && worldPressure.CompactGround);
             bool compactTarget = landed && limitedView && worldPressure.CompactTarget;
             bool singleSample = worldPressure.Severe || compactTarget || (temporaryGround && limitedView);
             if (!worldPressure.Severe && !compactTarget) severeScale = .80f;
@@ -1250,7 +1267,7 @@ namespace Aaris.MapReview
                 startupDrop != null && startupDrop.HasLanded)
                 temporary.EndFlightPreview();
             bool manageRange = pastGrace && (worldPressure.LimitDistantWork || temporary.GroundRangeTier > 0);
-            bool ground = (worldPressure.LimitDistantWork || AarisChunkHlodGroup.Limited || manageRange) &&
+            bool ground = (lowLoad || worldPressure.LimitDistantWork || AarisChunkHlodGroup.Limited || manageRange) &&
                 Time.timeScale > 0f &&
                 startupDrop != null && startupDrop.HasLanded && scopedViewPlayer != null;
             Camera camera = ground ? scopedViewPlayer.AimCamera : null;
@@ -1260,7 +1277,7 @@ namespace Aaris.MapReview
             // Trim distant submissions even when the CPU vetoed a resize.
             // Bring them back separately from growing the target or tree range.
             // Flight, zoom and an unknown camera always restore immediately.
-            bool hideDistant = worldPressure.LimitDistantWork && wide;
+            bool hideDistant = (lowLoad || worldPressure.LimitDistantWork) && wide;
             bool holdGrowth = worldPressure.RecoveryBlocked || AarisMobileStreamingFrameGate.CameraTurning;
             if (wide && !hideDistant && AarisChunkHlodGroup.Limited &&
                 (holdGrowth || worldBudgetWorkFrame == Time.frameCount ||
@@ -1298,9 +1315,9 @@ namespace Aaris.MapReview
                 ? startupDrop.Phase : (AarisOfflineDrop.DropPhase?)null;
             UpdateGroundView();
             if (worldBudget == null || Time.timeScale <= 0f) return;
-            bool busy = worldPressure.Heavy;
+            bool busy = lowLoad || worldPressure.Heavy;
             bool critical = worldPressure.Critical;
-            bool compactGrass = worldPressure.CompactGround && !highView && AarisDistantGrass.Available;
+            bool compactGrass = (lowLoad || worldPressure.CompactGround) && !highView && AarisDistantGrass.Available;
             if (scopedVegetationTier == 0)
                 worldBudget.BlendWideGrass(compactGrass, appliedCompactGrass || vegetationRecoveryPending);
             compactGrass &= worldBudget.CompactGrassReady;
@@ -2118,7 +2135,7 @@ namespace Aaris.MapReview
             public int lowMemoryWindZonesDisabled, lowMemoryGrassTilesDisabled;
             public float lowMemoryShadowDistance;
             public bool highAltitudeView, worldHeavy, worldSevere, worldCritical, distantWorkLimited;
-            public bool compactGround, compactTarget;
+            public bool lowLoad, compactGround, compactTarget;
             public float treeDrawMetres, detailDrawMetres;
             public float treeBillboardMetres, treeLodMultiplier, terrainBasemapMetres, terrainPixelError;
             // Read-only URP snapshot: distinguish real GPU state on the phone
@@ -2239,6 +2256,7 @@ namespace Aaris.MapReview
             s.lowMemoryWindZonesDisabled = suppressedWindZones;
             s.lowMemoryGrassTilesDisabled = suppressedGrassTiles;
             s.highAltitudeView = highView;
+            s.lowLoad = lowLoad;
             s.worldHeavy = worldPressure.Heavy;
             s.worldSevere = worldPressure.Severe;
             s.worldCritical = worldPressure.Critical;
