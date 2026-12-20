@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Termux GA. Keep Google authorization on the direct, interactive SSH channel."""
+import base64
 import hashlib
 import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from switch_controller import Controller, DEFAULT_MAIN, SetupError, read_json
+from switch_controller import Controller, DEFAULT_MAIN, SetupError, atomic_json, read_json
 
 # Transfer a single reviewed, content-addressed file from the installed release.
 # The login that follows inherits the phone tty. No code in argv, a journal or a queue.
@@ -109,6 +112,72 @@ def selected(c, start):
     return chosen
 
 
+def google_login(line):
+    """Only the CLI's initial PKCE request, never a callback or a reply."""
+    if (not line.startswith("https://accounts.google.com/") or len(line) > 4096
+            or not re.fullmatch(r"[A-Za-z0-9./?%=&_~:+-]+", line)):
+        return False
+    try:
+        url = urlsplit(line)
+        query = parse_qs(url.query, strict_parsing=True, keep_blank_values=True, max_num_fields=16)
+    except ValueError:
+        return False
+    if (url.netloc != "accounts.google.com" or url.path not in ("/o/oauth2/auth", "/o/oauth2/v2/auth")
+            or any(len(v) != 1 for v in query.values())):
+        return False
+    q = {k: v[0] for k, v in query.items()}
+    return bool(q.get("redirect_uri") == "https://antigravity.google/oauth-callback"
+                and q.get("response_type") == "code" and q.get("code_challenge_method") == "S256"
+                and re.fullmatch(r"[A-Za-z0-9_-]{43}", q.get("code_challenge", ""))
+                and re.fullmatch(r"[A-Za-z0-9_-]{12,128}", q.get("state", ""))
+                and re.fullmatch(r"[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com", q.get("client_id", ""))
+                and q.get("scope") == "https://www.googleapis.com/auth/flexible-api"
+                and q.keys() <= {"redirect_uri", "response_type", "code_challenge_method", "code_challenge",
+                                 "state", "client_id", "scope", "access_type", "prompt"})
+
+
+def phone_action(name, *args, data=b""):
+    path = shutil.which(name)
+    if path:
+        try:
+            return subprocess.run([path, *args], input=data, timeout=3, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return False
+
+
+def open_login(url):
+    if not phone_action("termux-clipboard-set", data=url.encode("ascii")):
+        # Write only. Android or the terminal multiplexer can block OSC 52.
+        sys.stdout.buffer.write(b"\033]52;c;" + base64.b64encode(url.encode("ascii")) + b"\007")
+        sys.stdout.buffer.flush()
+    if not (phone_action("termux-open-url", url) or
+            phone_action("am", "start", "-a", "android.intent.action.VIEW", "-d", url)):
+        print("\r\nGA · ब्राउज़र नहीं खुला तो ऊपर का Google लिंक खोलें।", flush=True)
+
+
+def relay(stream, output):
+    # Never read stdin. Stop inspecting output immediately after the first
+    # complete login link or at the picker. Always forward partial prompts.
+    header = b"Open this URL in a browser to sign in with Google:"
+    prefix = b""
+    while chunk := stream.read1(4096):
+        output.write(chunk)
+        output.flush()
+        if prefix is None:
+            continue
+        prefix += chunk
+        match = re.search(re.escape(header) + rb"[ \t\r\n]+([^\r\n]+)[\r\n]", prefix)
+        if match:
+            url = match[1].strip().decode("ascii", "replace")
+            prefix = None
+            if google_login(url):
+                open_login(url)
+        elif len(prefix) > 16384 or b"Model number /" in prefix or b"Paste the authorization" in prefix:
+            prefix = None
+
+
 def connect(c, chosen, args):
     machine, profile = chosen["machine"], chosen["hosting_profile"]
     data = (ROOT/"ga.py").read_bytes()
@@ -119,16 +188,34 @@ def connect(c, chosen, args):
     _, receipt = c.gh([*ssh, remote(RECEIVE)], profile, data=data, transport_limit=90)
     if digest not in receipt.splitlines():
         raise SetupError("GA_INSTALL_NOT_VERIFIED")
-    # Let OpenSSH own the controlling terminal. Never capture the login link or reply.
-    return subprocess.call(["gh", *ssh, "-tt", remote(LAUNCH, *args)], env=c.profile_env(profile))
+    if args == ["recover"]:
+        # No interactive login during CD. Do not forward remote diagnostics.
+        rc, response = c.gh([*ssh, remote(LAUNCH, "recover")], profile, data=b"",
+                            check=False, transport_limit=150)
+        if not rc and "GA_WORKER_RUNNING" in response:
+            print("GA · उसी मॉडल से ऑडिट फिर शुरू हुआ।")
+        return rc
+    argv = ["gh", *ssh, "-tt", remote(LAUNCH, *args)]
+    if (not args or args == ["start"]) and sys.stdin.isatty() and sys.stdout.isatty():
+        with subprocess.Popen(argv, env=c.profile_env(profile), stdout=subprocess.PIPE) as ssh_client:
+            relay(ssh_client.stdout, sys.stdout.buffer)
+            return ssh_client.wait()
+    return subprocess.call(argv, env=c.profile_env(profile))
 
 
 def main(args):
-    validate(args)
+    recover = args == ["recover"]
+    if not recover:
+        validate(args)
     os.umask(0o077)
     c = Controller()
     try:
+        marker = c.base/"ga-selection.json"
+        if recover and (not marker.is_file() or read_json(marker) != c.config.get("codespace_selected")):
+            return 0
         chosen = selected(c, not args or args == ["start"])
+        if recover and read_json(marker) != chosen["id"]:
+            return 0
         if not chosen:
             ident = c.config["codespace_selected"]
             c.close()
@@ -140,7 +227,13 @@ def main(args):
             chosen = selected(c, False)
             if chosen["id"] != ident:
                 raise SetupError("GA_SELECTION_CHANGED")
-        return connect(c, chosen, args)
+        result = connect(c, chosen, args)
+        if not result and not recover:
+            if args in (["stop"], ["logout"]):
+                marker.unlink(missing_ok=True)
+            else:
+                atomic_json(marker, chosen["id"])
+        return result
     finally:
         c.close()
 

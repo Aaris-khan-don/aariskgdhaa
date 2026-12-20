@@ -6,10 +6,12 @@ import io
 import json
 import os
 from pathlib import Path
+import pty
 import shlex
 import subprocess as sp
 import sys
 import tempfile
+import termios
 import unittest
 from unittest.mock import patch, Mock
 
@@ -71,14 +73,53 @@ class Cases(unittest.TestCase):
             start.assert_called_once_with(OTHER)
 
     def test_ssh_login_then_picker(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        initial = termios.tcgetattr(slave)
+        def auth(*args, **kwargs):
+            if args[0] == "login":
+                self.assertFalse(termios.tcgetattr(slave)[3] & termios.ECHO)
+            return MODELS
         with patch.object(ga, "install"), patch.object(ga, "start") as start, \
                 patch.object(ga, "signed_in", side_effect=[False, True]), \
-                patch.object(ga, "cli", return_value=MODELS) as cli, \
+                patch.object(ga, "cli", side_effect=auth) as cli, patch.object(sys.stdin, "fileno", return_value=slave), \
                 patch.object(sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value="2"), \
                 contextlib.redirect_stdout(io.StringIO()):
             ga.command([])
+            self.assertEqual(termios.tcgetattr(slave), initial)
             cli.assert_any_call("login", "--no-browser", interactive=True)
             start.assert_called_once_with(OTHER)
+            cli.side_effect = ga.GAError("GA_CLI_FAILED")
+            with self.assertRaises(ga.GAError):
+                ga.login()
+            self.assertEqual(termios.tcgetattr(slave), initial)
+
+    def test_android_login_relay(self):
+        header = b"Open this URL in a browser to sign in with Google:\r\n\r\n"
+        url = ("https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=1-fake.apps.googleusercontent.com"
+               "&code_challenge=" + "f"*43 + "&code_challenge_method=S256&prompt=consent"
+               "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code"
+               "&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=synthetic-fixture")
+        body = header + url.encode() + b"\r\n\r\nPaste the authorization code > "
+        stream = Mock()
+        stream.read1.side_effect = [body[:10], body[10:150], body[150:-5], body[-5:], body, b""]
+        terminal = io.BytesIO()
+        with patch.object(phone, "phone_action", return_value=True) as run:
+            phone.relay(stream, terminal)
+            self.assertEqual(terminal.getvalue(), body*2)
+            self.assertEqual(run.call_count, 2)
+            run.assert_any_call("termux-clipboard-set", data=url.encode())
+            run.assert_any_call("termux-open-url", url)
+        for bad in (url.replace("google.com", "google.com.evil"), url.replace("S256", "plain"),
+                    url.replace("antigravity.google", "example.org"), url + "&code=reply",
+                    url + "&state=duplicate", url + "#fragment", url.replace("https:", "http:"),
+                    url.replace("accounts.google.com", "accounts.google.com@evil.org")):
+            self.assertFalse(phone.google_login(bad))
+        with patch.object(phone, "open_login") as send:
+            for data in (url.encode(), b"Model number / exact ID > "+body[:10], header + url.encode()):
+                phone.relay(io.BytesIO(data), io.BytesIO())
+            send.assert_not_called()
 
     def test_policy_and_fresh_context(self):
         with patch.dict(os.environ, GEMINI_API_KEY="no", GOOGLE_API_KEY="no", VERTEX_API_KEY="no",
@@ -91,6 +132,7 @@ class Cases(unittest.TestCase):
             args, options = popen.call_args
             args = args[0]
             self.assertEqual(args[args.index("--model")+1], HIGH)
+            self.assertEqual(args[args.index("--mode")+1], "default")
             self.assertNotIn("--continue", args)
             self.assertNotIn("--dangerously-skip-permissions", args)
             self.assertIn("--no-server", args)
@@ -226,6 +268,13 @@ ga.install = lambda: None
 ga.signed_in = lambda: True
 ga.cli = lambda *args: {MODELS!r}
 ga.ask = lambda *args: [{dict(BUG, line=1)!r}]
+real_worker = ga.worker
+def simulate_crash(model):
+    if not (home/"crashed").exists():
+        (home/"crashed").touch()
+        ga.os._exit(1)
+    real_worker(model)
+ga.worker = simulate_crash
 pause = ga.pause
 ga.pause = lambda seconds: pause(min(seconds, 0.1))
 ga.main(sys.argv[1:])
@@ -233,6 +282,7 @@ ga.main(sys.argv[1:])
         def run(*args):
             return sp.check_output([sys.executable, "-I", runner, *args], timeout=15).decode()
         try:
+            self.assertEqual(run("recover"), "")
             run("models")
             self.assertIn(HIGH, run("use", "1"))
             for _ in range(30):
@@ -242,11 +292,21 @@ ga.main(sys.argv[1:])
                 ga.time.sleep(0.1)
             self.assertEqual(status["selected"], HIGH)
             self.assertTrue(status["running"])
+            self.assertTrue(status["supervised"])
+            self.assertTrue((self.root/"crashed").exists())
             self.assertEqual(status["last"]["passes_done"], 3)
             self.assertIn("GA_ALREADY_RUNNING", run("best"))
             self.assertIn("Foo.cs L1", run("report"))
             self.assertIn("GA_STOPPED", run("stop"))
+            self.assertEqual(run("recover"), "")
             self.assertFalse(json.loads(run("status"))["running"])
+            self.assertFalse(json.loads(run("status"))["supervised"])
+            (ga.BASE/"stop").unlink()
+            ga.status({"model": HIGH}, "LOGIN_REQUIRED")
+            self.assertEqual(run("recover"), "")
+            ga.status({"model": HIGH}, "AUDITING")
+            self.assertIn(HIGH, run("recover"))
+            self.assertIn("GA_STOPPED", run("stop"))
             self.assertIn(HIGH, run("resume"))
             self.assertEqual(json.loads(run("status"))["last"]["passes_done"], 3)
             self.assertEqual((source/"Foo.cs").read_text(), "local change\n")
@@ -261,6 +321,31 @@ ga.main(sys.argv[1:])
         finally:
             os.close(fd)
         self.assertFalse(ga.running())
+
+    def test_supervise_an_existing_worker_without_restarting(self):
+        fd = ga.lock("worker.lock")
+        self.addCleanup(os.close, fd)
+        ga.save("selected.json", HIGH)
+        ga.status({"model": HIGH}, "AUDITING")
+        with patch.object(ga, "launch") as launch, \
+                patch.object(ga, "pause", side_effect=lambda _: (ga.BASE/"stop").touch()):
+            ga.supervise(HIGH)
+            launch.assert_not_called()
+        self.assertTrue(ga.running())
+
+    def test_no_recover_on_selection_change(self):
+        c = Controller(base=self.root/"phone")
+        c.config["codespace_selected"] = "b"*32
+        with patch.object(phone, "Controller", return_value=c), patch.object(phone, "connect") as run, \
+                patch.object(phone, "selected", return_value={"id": "c"*32}) as select_host:
+            self.assertEqual(phone.main(["recover"]), 0)
+            phone.atomic_json(c.base/"ga-selection.json", "a"*32)
+            self.assertEqual(phone.main(["recover"]), 0)
+            select_host.assert_not_called()
+            phone.atomic_json(c.base/"ga-selection.json", "b"*32)
+            self.assertEqual(phone.main(["recover"]), 0)
+            select_host.assert_called_once()
+            run.assert_not_called()
 
     def test_phone_refuses_command_or_auth_data(self):
         for args in (["finish", "code"], ["code"], ["use", "1;ls"], ["start", "extra"], ["use", "-p"]):

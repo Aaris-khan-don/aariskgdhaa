@@ -12,6 +12,7 @@ import signal
 import subprocess as sp
 import sys
 import tempfile
+import termios
 import time
 
 BASE = Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".local/share/aaris-ga"
@@ -34,7 +35,7 @@ POLICY = {
 }
 SLUG = re.compile(r"gemini-[a-z0-9][a-z0-9._-]{0,90}")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-RECHECK = 86400
+RECHECK = 60
 MAX_CHARS = 42000
 MAX_LINES = 1800
 
@@ -79,8 +80,8 @@ def lock(name):
         return None
 
 
-def running():
-    fd = lock("worker.lock")
+def running(name="worker.lock"):
+    fd = lock(name)
     if fd is None:
         return True
     os.close(fd)
@@ -96,6 +97,9 @@ def env():
 def isolate():
     """Linux Landlock, unprivileged. A failed restriction must prevent exec."""
     libc = ctypes.CDLL(None, use_errno=True)
+    # Do not leave an inference running after its worker has died.
+    if libc.prctl(1, signal.SIGKILL, 0, 0, 0) or os.getppid() == 1:
+        raise OSError("GA_PARENT")
     if os.uname().machine not in ("x86_64", "aarch64") or libc.syscall(444, 0, 0, 1) < 3:
         raise OSError("Landlock ABI 3 required")
     # All filesystem rights through TRUNCATE. Only the private CLI home is writable.
@@ -163,6 +167,19 @@ def signed_in():
     return cli("login", "--status", check=False)
 
 
+def login():
+    fd = sys.stdin.fileno()
+    original = termios.tcgetattr(fd)
+    hidden = original.copy()
+    hidden[3] &= ~(termios.ECHO | termios.ECHONL)
+    termios.tcsetattr(fd, termios.TCSANOW, hidden)
+    try:
+        print("Google खोलें। कोड सिर्फ इसी Termux में डालें। टाइप करते समय कोड छिपा रहेगा।", flush=True)
+        cli("login", "--no-browser", interactive=True)
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, original)
+
+
 def model_ids(output):
     result = []
     for row in ANSI.sub("", output).splitlines():
@@ -184,6 +201,7 @@ def model_menu():
     if not models:
         raise GAError("GA_NO_GEMINI_MODELS")
     save("menu.json", models)
+    print("GA · Google ने इस लॉगिन पर ये मॉडल दिए हैं। xhigh = Extra High reasoning.")
     for index, slug in enumerate(models, 1):
         tag = "  * recommended" if index == 1 and slug.endswith(("-max", "-xhigh", "-high")) else ""
         print(f"{index:2}. {slug}{tag}")
@@ -346,7 +364,7 @@ def stopped():
 def ask(model, question, first, last):
     if not SLUG.fullmatch(model):
         raise GAError("MODEL_UNAVAILABLE")
-    args = [BASE/"bin/agy", "--no-server", "--settings", json.dumps(POLICY),
+    args = [BASE/"bin/agy", "--no-server", "--mode", "default", "--settings", json.dumps(POLICY),
             "--disable-slash-commands", "--model", model, "--print-timeout", "10m",
             "--output-format", "json", "-p", question]
     if stopped():
@@ -432,6 +450,7 @@ def status(state, phase, **details):
         data.update(files=len(entries), skipped=sum("skip" in e for e in entries),
                     deferred=sum("retry" in e for e in entries),
                     passes_done=sum(len(e["passes"]) for e in entries),
+                    partial_files=sum(bool(e.get("offset")) for e in entries),
                     findings=sum(1 for _ in items(state)))
     save("status.json", data)
 
@@ -516,32 +535,69 @@ def worker(model):
 def stop():
     (BASE/"stop").touch(mode=0o600)
     for _ in range(80):
-        if not running():
+        if not running("watch.lock") and not running():
             return
         time.sleep(0.1)
     raise GAError("GA_STOP_REQUESTED_CHECK_STATUS")
 
 
-def start(model):
-    if running():
-        if read("status.json", {}).get("model") == model and not stopped():
-            print("GA_ALREADY_RUNNING", model)
-            return
-        stop()
-    fd = lock("worker.lock")
-    if fd is None:
-        raise GAError("GA_BUSY")
+def launch(role, model, fd):
     try:
-        (BASE/"stop").unlink(missing_ok=True)
-        save("selected.json", model)
-        status({"model": model}, "STARTING")
-        child = sp.Popen([sys.executable, "-I", str(Path(__file__).resolve()), "_worker", model, str(fd)],
-                         env=env(), pass_fds=(fd,), start_new_session=True, stdin=sp.DEVNULL,
-                         stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        return sp.Popen([sys.executable, "-I", str(Path(__file__).resolve()), role, model, str(fd)],
+                        env=env(), pass_fds=(fd,), start_new_session=True, stdin=sp.DEVNULL,
+                        stdout=sp.DEVNULL, stderr=sp.DEVNULL)
     finally:
         os.close(fd)
+
+
+def enabled(model):
+    last = read("status.json", {})
+    return (not stopped() and model == read("selected.json") == last.get("model")
+            and last.get("phase") not in ("LOGIN_REQUIRED", "MODEL_UNAVAILABLE", "STOPPED"))
+
+
+def supervise(model):
+    delay = 5
+    while enabled(model):
+        fd = lock("worker.lock")
+        if fd is None:
+            # Adopt a still-running worker without interrupting its review.
+            pause(2)
+            continue
+        started = time.monotonic()
+        child = launch("_worker", model, fd)
+        child.wait()
+        if not enabled(model):
+            return
+        if time.monotonic()-started > 300:
+            delay = 5
+        status({"model": model}, "RESTART_WAIT", retry_at=int(time.time()) + delay)
+        pause(delay)
+        delay = min(300, delay * 2)
+
+
+def start(model, *, recover=False):
+    if not isinstance(model, str) or not SLUG.fullmatch(model) or "orchestrator" in model:
+        raise GAError("GA_CHOOSE_LISTED_MODEL")
+    active = running("watch.lock") or running()
+    if active and enabled(model):
+        if running("watch.lock"):
+            print("GA_ALREADY_RUNNING" if running() else "GA_RESTART_PENDING", model)
+            return
+    elif not recover:
+        if active:
+            stop()
+        save("selected.json", model)
+        status({"model": model}, "STARTING")
+        (BASE/"stop").unlink(missing_ok=True)
+    elif not enabled(model):
+        return
+    fd = lock("watch.lock")
+    if fd is None:
+        raise GAError("GA_BUSY")
+    child = launch("_watch", model, fd)
     time.sleep(1)
-    if child.poll() is not None or not running():
+    if child.poll() is not None or not running("watch.lock") or not running():
         raise GAError("GA_START_FAILED_CHECK_STATUS")
     print("GA_WORKER_RUNNING", model, "· GA status / GA report / GA stop")
 
@@ -549,8 +605,15 @@ def start(model):
 def command(args):
     action = args[0] if args else "start"
     if action == "status":
-        print(json.dumps({"running": running(), "last": read("status.json", {}),
+        print(json.dumps({"running": running(), "supervised": running("watch.lock"), "last": read("status.json", {}),
                           "selected": read("selected.json")}, ensure_ascii=False))
+        return
+    if action == "recover":
+        model = read("selected.json")
+        if model and enabled(model):
+            if not running() and (not signed_in() or model not in model_ids(cli("models"))):
+                raise GAError("GA_CHECK_LOGIN_OR_MODEL")
+            start(model, recover=True)
         return
     if action == "report":
         path = BASE/"audit_reports/BUG_REPORT.md"
@@ -575,8 +638,7 @@ def command(args):
     if not signed_in():
         if action != "start" or not sys.stdin.isatty():
             raise GAError("LOGIN_REQUIRED · Termux में GA चलाएँ।")
-        print("Google खोलें। कोड इसी Termux में डालें। चैट में न भेजें।", flush=True)
-        cli("login", "--no-browser", interactive=True)
+        login()
         if not signed_in():
             raise GAError("LOGIN_NOT_CONFIRMED")
     if action == "start":
@@ -604,10 +666,15 @@ def command(args):
 
 def main(args):
     init()
-    if args and args[0] == "_worker":
+    if args == ["status"]:
+        return command(args)
+    if args and args[0] in ("_worker", "_watch"):
         fd = int(args[2])
-        if not os.path.samestat(os.fstat(fd), (BASE/"worker.lock").stat()):
+        name = "watch.lock" if args[0] == "_watch" else "worker.lock"
+        if not os.path.samestat(os.fstat(fd), (BASE/name).stat()):
             raise GAError("GA_INVALID_WORKER_LOCK")
+        if args[0] == "_watch":
+            return supervise(args[1])
         try:
             worker(args[1])
         except Exception:
