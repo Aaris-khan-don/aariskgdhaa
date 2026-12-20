@@ -1,3 +1,13 @@
+## 2026-12-20 — Ground rendering and scope recovery at 15–20 FPS
+
+[PR #372](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/372) merged as 39e9cf9f7842d9103509c59d0bffb70a402e310a from 3d9ecff91605967507fdf0cba5513e96e0a8d427. Verified clean main checkout and remote at 39e9cf9f7842d9103509c59d0bffb70a402e310a.
+
+Sustained ground misses can now limit vegetation and multisampling on temporary profiles. On constrained hardware a second stage trims terrain and crossfades dense grass to 32 m when the baked layer is available. The extra target step to 0.65 needs time at the intermediate target and a valid timing signal. Scoped terrain requests can finish one tile per admitted frame. Android diagnostics include compactGround and compactTarget.
+
+109 local validation scripts passed. Unity 6000.3.26f1 passed diagnostics, world restoration, CPU recorder and shared work admission, hitch capture and the extended 10–80 m grass sweep. Five software GLCore views with six settings each measured 19.1–23.5% fewer fragment shader invocations from the regular constrained profile to the scaled compact profile. See [measurements and device protocol](https://github.com/sundamunda299-rok/Unity-Game-Aris/blob/39e9cf9f7842d9103509c59d0bffb70a402e310a/Docs/ANDROID_MATCH_PACING.md#prolonged-ground-pressure-and-screen-recording). Roslyn compiled the Android-symbol C# paths with Unity references. The player module was unavailable. No APK or release was created.
+
+Pending handset verification with recording off and on, identical routes, warm runs, frame interval percentiles, playback integrity and thermal status. Preserve the no-build instruction until separately authorized.
+
 ## 2026-12-20 — Sustained Android load and grass submissions
 
 [PR #370](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/370) merged as dfdcb3763d93c0216c0d2f5f36e8128425a8bb72 from ef316db12f1129ad0b27bb2fb767ffbcbcf38112 on b1f9f0c6bc1692c3338d43019b83f8c48d01322d. Five PR and eight main workflows succeeded. The merged tree b26b0b5bcefe0639c7811a39cd97ffa8a7f7e030 matches the tested head. The selected Codespace's main and origin/main were fast-forwarded and verified while preserving another active checkout. Reconcile any concurrent distant-grass edits with the new fade checks before integration.
