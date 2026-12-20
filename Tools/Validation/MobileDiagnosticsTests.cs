@@ -2743,7 +2743,37 @@ static class MobileDiagnosticsTests
             public static Point operator -(Point a, Point b) => new Point { x = a.x - b.x };
         }
         struct Touch { public int fingerId; public Point position; public TouchPhase phase; }
-        static class AarisBattleHUD { public static bool HasHeldButton; }
+        sealed class Canopy { public int MoveFingerId = -1; }
+        sealed class Player
+        {
+            public bool isActiveAndEnabled = true;
+            public int MoveFingerId = -1;
+            public Point MoveStickInput;
+            public Canopy Flight = new Canopy();
+        }
+        static class AarisBattleHUD
+        {
+            public static bool HasHeldButton;
+            public static Player InputPlayer = new Player();
+        }
+        static class AarisVehicleHUD
+        {
+            public static int driver = -1;
+            public static bool OwnsDrivePointer(int id) => id == driver;
+        }
+        static class AarisOfflineTacticalHUD
+        {
+            public static int wall = -1;
+            public static bool TryGetWallDragOrigin(int id, out Point origin)
+            {
+                origin = default(Point);
+                return id == wall;
+            }
+        }
+        static class AarisHudButton
+        {
+            public static Touch FrameTouch(int i) => Input.samples[i];
+        }
         static class Input
         {
             public static int touchCount;
@@ -2772,6 +2802,52 @@ static class MobileDiagnosticsTests
             var g = new GestureFixture();
             for (int i = 0; i < 4; i++)
                 Input.samples[i] = new Touch { fingerId = i, phase = TouchPhase.Stationary };
+            // The steering thumb can be stationary before the other fingers arrive.
+            var player = AarisBattleHUD.InputPlayer;
+            for (int count = 3; count <= 4; count++)
+            {
+                foreach (string control in new[] { "drive", "wall", "walk", "canopy" })
+                {
+                    var hold = new GestureFixture();
+                    AarisVehicleHUD.driver = control == "drive" ? 2 : -1;
+                    AarisOfflineTacticalHUD.wall = control == "wall" ? 2 : -1;
+                    player.isActiveAndEnabled = control == "wall" || control == "walk";
+                    player.MoveFingerId = control == "walk" ? 2 : -1;
+                    player.MoveStickInput.x = control == "walk" ? .7f : 0f;
+                    player.Flight.MoveFingerId = control == "canopy" ? 2 : -1;
+                    hold.Frame(count, 0);
+                    hold.Frame(count, 1.3f);
+                    Require(!hold.overlayVisible && !hold.recording,
+                        "Gameplay hold activated diagnostics: " + control + " fingers=" + count);
+                    player.isActiveAndEnabled = true;
+                    player.MoveFingerId = player.Flight.MoveFingerId = -1;
+                    player.MoveStickInput.x = 0f;
+                    AarisVehicleHUD.driver = AarisOfflineTacticalHUD.wall = -1;
+                    hold.Frame(count, 2); hold.Frame(count, 3.3f);
+                    Require(!hold.overlayVisible && !hold.recording, "Lost control rearmed the same hold");
+                    hold.Frame(2, 4); hold.Frame(count, 5); hold.Frame(count, 6.3f);
+                    Require(hold.overlayVisible == (count == 3) && hold.recording == (count == 4),
+                        "Fresh diagnostic hold was blocked after gameplay");
+                }
+            }
+            var lost = new GestureFixture();
+            lost.Frame(4, 0); lost.Frame(3, .5f); lost.Frame(3, 2);
+            Require(!lost.overlayVisible, "Lost fourth contact turned CSV hold into an overlay hold");
+            var drift = new GestureFixture();
+            drift.Frame(3, 0);
+            Input.samples[1].position.x = Screen.height * .015f;
+            drift.Frame(4, .5f);
+            Input.samples[1].position.x = Screen.height * .03f;
+            drift.Frame(4, 2);
+            Require(!drift.recording, "Adding a fourth finger reset the swipe origin");
+            var added = new GestureFixture();
+            added.Frame(3, 0);
+            Array.Reverse(Input.samples);
+            added.Frame(4, .6f); added.Frame(4, 1.3f);
+            Require(!added.recording, "Fourth finger inherited elapsed time");
+            added.Frame(4, 2);
+            Require(added.recording, "A stable fourth finger should start a new timer");
+            Array.Reverse(Input.samples);
             AarisBattleHUD.HasHeldButton = true;
             g.Frame(3, 0); g.Frame(3, 1.3f);
             Require(!g.overlayVisible, "Three-finger Fire opened diagnostics");
