@@ -784,6 +784,15 @@ internal static class RuntimeNativeWorkTests
 
     private static void DropSteps()
     {
+        // The altimeter requests a long ray. A raised floor just above the
+        // sampled terrain must remain reachable from the lifted origin.
+        float length = PlayerStepFixture.SupportProbeLength(85f, -15f, 1600f);
+        Check(length >= 100.75f && length < 101f, "Drop ray missed a low roof or crossed the ground");
+        Check(PlayerStepFixture.SupportProbeLength(85f, -15f, 2.5f) == 2.5f,
+            "Terrain bound lengthened the short contact probe");
+        Check(PlayerStepFixture.SupportProbeLength(5f, 5f, 1600f) == 0f &&
+            PlayerStepFixture.SupportProbeLength(-40f, -38f, 1600f) == 0f,
+            "Zero altitude still requested a support ray");
         foreach (float hz in new[] { 20f, 30f, 45f, 60f, 90f, 120f })
         {
             float sink = -54f, dy = 0f, dt = 1f/hz;
