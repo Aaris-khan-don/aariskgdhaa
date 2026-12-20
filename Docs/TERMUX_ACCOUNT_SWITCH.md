@@ -94,6 +94,7 @@ Worker source downloads can also fall back to the GitHub Contents API.
 | `CF --resume` | Resume only a saved unfinished Cloudflare switch; refuse to start a new switch after completion. |
 | `MAIN [OWNER/REPO] [BRANCH]` | Verify or change the saved project GitHub repository and branch. |
 | `MAIN --status` | Show the saved project selection locally. |
+| `GA` | Sign in to Google in the selected Codespace and choose a Gemini model for read-only [bug review](#gemini-bug-audit). |
 | `CD` | Open GitHub approval, then reuse or create a Codespace and save the hosting selection. Repeat to finish an unfinished selection. |
 | `CD --resume` | Start the saved, reviewed Codespace when stopped; install its GitHub-hosted agent, verify the Cloudflare terminal, then continue project setup using saved authorization. |
 | `CD --terminal` | Connect the saved Codespace's Cloudflare terminal using existing authorization, then stop before project provisioning. |
@@ -114,6 +115,59 @@ a new account sign-in. It connects the agent before Unity/LFS setup.
 The phone retains a started handover's original machine and source revision
 until its outcome can be reconciled. Detached Unity/LFS setup can keep
 running while `CF` saves a new broker or `CD` selects a hosting account.
+
+## Gemini bug audit
+
+On a phone with the existing CD release updater, run this once in Termux Bash.
+
+```bash
+CD --terminal && . ~/.bashrc && GA
+```
+
+Subsequent sessions use **GA**. If your shell startup file is a symlink and
+doesn't load the installed functions, use the explicit source line in the
+install section above. A new phone needs the normal command installation
+and a saved CD selection. When changing machines, use **GA logout** on the
+old host before switching, then **CD** and **GA**. GA can run the existing
+terminal-only connection for the saved selection. It never searches other
+accounts. Use a host you trust with the Google session.
+
+Open the Google URL on your phone. Paste the reply only into the same
+interactive Termux session. Sign-in uses the official Antigravity CLI.
+Choose a number or an exact Gemini ID from the live list. Enter cancels.
+The first item prioritizes max, xhigh, then high reasoning settings and
+keeps the provider order within a level. This is a preference, not a model
+benchmark. No automatic choice, orchestrators or third-party models.
+
+| Termux | Result |
+| --- | --- |
+| `GA models` | Refresh the numbered list without starting work. |
+| `GA use 2` | Select item 2 from the last verified list. A changed list requires a new selection. |
+| `GA best` | Explicitly select the first ranked option. |
+| `GA status` | Check the worker lock, selected model, last phase, main SHA and completed passes. |
+| `GA report` | Read private findings with lines, causes, suggested fixes and test ideas. |
+| `GA stop` / `GA resume` | Stop or resume on the same available host, retaining progress. |
+| `GA logout` | Stop the worker and sign out of the dedicated CLI profile. |
+
+The first activation installs agy under the selected user's private
+`~/.local/share/aaris-ga` directory. On a supported Linux host it runs
+without inherited credentials, outside the checkout, with Landlock file
+restrictions and CLI tools denied. Isolation failure stops activation.
+Google receives numbered excerpts of supported source files from the
+public Unity-Game-Aris main branch only. A separate bare mirror reads
+committed code. No local changes, Unity assets, binaries, LFS payloads or
+files over 4 MiB are sent. Large sources are reviewed in chunks, so
+cross-file or cross-chunk issues can be missed. Only valid responses count.
+
+The worker checks for updates between reviews, prioritizes changed source
+and covers logic, performance and edge cases. It repeats a completed sweep
+after 24 hours. Quota errors pause work with increasing waits. Model errors
+require manual selection. A different model starts a fresh review. The
+private `audit_reports/BUG_REPORT.md` and progress live under the same GA
+directory. Deleting the host loses that state. The detached process survives
+closing Termux while the Codespace is running. After a shutdown and restart,
+use `GA resume` or `GA` if login is needed. Codespaces runtime and plan limits
+still apply. Run `python3 Tools/Codespaces/test_ga.py` for offline tests.
 
 ## Resuming on a disposable Codespace
 

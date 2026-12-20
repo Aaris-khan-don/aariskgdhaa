@@ -54,7 +54,7 @@ class InstallerMigrationTests(unittest.TestCase):
             '# Existing owner shell settings\nexport OWNER_SETTING=preserved\n'
             'source "$HOME/.local/share/aaris-termux/current/Tools/Codespaces/termux_functions.sh"\n'
             + ''.join("alias " + command + "='echo OLD_ALIAS_INVOKED'\n"
-                      for command in ('CCF', 'CF', 'cf', 'MAIN', 'CD', 'cd'))
+                      for command in ('CCF', 'CF', 'cf', 'MAIN', 'CD', 'cd', 'GA'))
         )
         (self.home / '.bashrc').write_text(self.old_rc)
         self.environment = {key: value for key, value in os.environ.items()
@@ -158,6 +158,8 @@ for i, arg in enumerate(args):
         script = '''
 source "$HOME/.bashrc"
 [[ "$OWNER_SETTING" == preserved && "$OLD_SOURCE_READ" == 1 ]] || exit 81
+[[ "$(type -t GA)" == function ]] || exit 84
+[[ "$(GA status 2>&1)" == GA_RUN_CD_FIRST ]] || exit 85
 CCF --status
 CF --status
 cf --status
