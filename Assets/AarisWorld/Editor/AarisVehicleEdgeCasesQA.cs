@@ -146,15 +146,20 @@ namespace Aaris.MapReview.Editor
             {
                 var car = root.AddComponent<AarisVehicleMotor>();
                 var hit = root.AddComponent<BoxCollider>();
+                var damage = typeof(AarisEquippedGun).GetMethod("ApplyDamage",
+                    BindingFlags.Static | BindingFlags.NonPublic, null,
+                    new[] { typeof(Collider), typeof(float), typeof(GameObject) }, null);
+                Require(damage != null, "VEHICLE_WEAPON_DAMAGE_ROUTE");
+                bool Hit(float amount) => (bool)damage.Invoke(null, new object[] { hit, amount, null });
                 Require(Mathf.Approximately(car.CurrentHealth, AarisVehicleMotor.MaximumHealth), "VEHICLE_FULL_HP");
-                Require(AarisEquippedGun.ApplyDamage(hit, 100f, null), "VEHICLE_BULLET_RECEIVER");
+                Require(Hit(100f), "VEHICLE_BULLET_RECEIVER");
                 Require(Mathf.Abs(car.CurrentHealth - 500f) < .001f, "VEHICLE_BULLET_LOSS");
                 car.ApplyDamage(float.NaN, null);
                 car.ApplyDamage(-10f, null);
                 Require(Mathf.Abs(car.CurrentHealth - 500f) < .001f, "VEHICLE_INVALID_DAMAGE");
-                Require(AarisEquippedGun.ApplyDamage(hit, 600f, null), "VEHICLE_LETHAL_HIT");
+                Require(Hit(600f), "VEHICLE_LETHAL_HIT");
                 Require(car.IsWrecked && car.CurrentHealth == 0f && root.activeSelf, "VEHICLE_SOLID_WRECK");
-                Require(!AarisEquippedGun.ApplyDamage(hit, 20f, null), "VEHICLE_NO_REPEATED_HIT");
+                Require(!Hit(20f), "VEHICLE_NO_REPEATED_HIT");
                 car.RestoreStreamedDamage(1f);
                 Require(car.IsWrecked && car.CurrentHealth == 0f, "VEHICLE_WRECK_STREAM_PERSISTENCE");
             }
