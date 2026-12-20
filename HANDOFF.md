@@ -1,3 +1,13 @@
+## 2026-12-20 — Android performance gestures during travel and combat
+
+[PR #400](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/400) merged as 42429457acfd6f1813cb1a81d7671be5501c34db from 7bf8d3ede819d775c159e832668227eeb175abd0 on ec556a58310c39f72261784f82bbc1ad5c0c0d03. The selected checkout fast-forwarded cleanly. All three changed files matched the tested versions. HEAD, origin/main and canonical main matched tree 74913a829cf5325746c6be1eb7de70c189f3ef9c. The branch workflow, three PR workflows and five main workflows passed.
+
+Driving arrows, canopy steering, a deflected foot stick and Gloo Wall aim now cancel diagnostic holds. Use the shared touch snapshot. A fourth finger restarts the timer while preserving the original three swipe baselines. Losing that fourth contact does not start a three-finger toggle. No new HUD, sensitivity or trigger changes.
+
+The old Android handler failed the three-finger drive test. A controlled C# replay at 15, 20, 30, 60, 90 and 120 Hz across all pointer slots and four controls counted 168/168 unintended toggles before and 0/168 after. Both versions accepted all 168 intentional holds. The fixtures use simulated input and HUD ownership. Merged-source diagnostics passed 337,513 assertions. Also passed 70,346 writer checks, 853,524 runtime checks, 43,110 Android streaming checks plus 606 each Editor and desktop, 134 Python tests and mobile hotpaths. Unity reference compilation passed for Android release and development, and Editor with three unused-field warnings. No APK produced.
+
+Phone confirmation is pending for touch routing, unintended recording, real frame timings, GPU cost and thermal behavior during descent, foliage turns, district travel and combat. No measured device performance gain.
+
 ## 2026-12-20 — Mobile frame pacing, streaming and gameplay stability
 
 [PR #399](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/399) merged as ec556a58310c39f72261784f82bbc1ad5c0c0d03 from 056b9085095e06569f51bdf46304b137c049a36e on 60ac316f75767858929fbbbf2045642c3a7a76ec. The selected checkout fast-forwarded cleanly. All 30 changed files matched the merged revision byte for byte. HEAD, origin/main and canonical main matched the tested tree 2c511eb45f3f441a04781a12b39048d3e217add7. Seven PR workflows and eleven main workflows passed.
