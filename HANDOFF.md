@@ -1,3 +1,13 @@
+## 2026-12-21 — Leaf pool checks during gunfire near trees
+
+[PR #406](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/406) merged as b9fd1973a95ba41c295e45b4f4c4bd50f73dc915 from 259f7d20d6fd371018e2c74822bd96ff29a1ca97 on ee59de56784aac2c18839b30781eea0591a3c4e2. The selected checkout fast-forwarded cleanly and all three files matched. HEAD, origin/main and canonical main matched the tested tree 1d5f9d5b4535e96e1a964197ae1a17e739aa9b3f. Branch workflow, both PR workflows and four main workflows passed.
+
+Reject branches outside the bullet corridor and candidates that cannot beat the nearest eligible anchor before checking the 32 leaf slots. Keep occupancy validation before updating the winning candidate, including extra leaves from the selected tree. The test host now supplies the missing vehicle explosion callback and verifies separate audio and matching foliage dispatch.
+
+A temporary C# replay used the real source index (7,756 map anchors), production selection methods and controlled collision and reservation inputs. Across 12,000 cases each for player rays, rival rays, terrain trunks and standalone trees, calls to AnchorBusy dropped from 482,446 to 116,781. The output matched byte for byte including admitted anchor order, due times, seeds, acceptance and cooldown. Operation counts only. The merged code passed 78 foliage reaction checks, 40,429 leaf motion checks and 400 position comparisons. Also passed 27 foliage contract groups, contact prism, index, 196 Python tests, mobile hotpaths, runtime, tree clearance, streaming and diagnostics. Android release and development reference compilation passed. Editor had three existing unused-field warnings.
+
+Device frame timings, real PhysX behavior during dense tree combat, thermal load and visible response still need phone verification. No APK built.
+
 ## 2026-12-21 — Held movement from parachute to first grounded step
 
 [PR #403](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/403) merged as ee59de56784aac2c18839b30781eea0591a3c4e2 from 914010ad1c263ad9d3792e5af163a8e9495b3fc6 on 60473fbe0d67834252b8834d7002e33541952680 (PR #402). Clean fast-forward to the tested tree d4af467ae6c960ca1050fbbbe852f6fe1f720730. Both branch workflows, four PR workflows and 8 main workflows passed. Canonical main, origin/main and HEAD matched. Compared all three tested files.
