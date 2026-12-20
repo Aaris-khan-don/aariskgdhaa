@@ -60,7 +60,7 @@ namespace UnityEngine
     }
     public sealed class AarisOfflineDrop
     {
-        public int LookFingerId = -1;
+        public int LookFingerId = -1, MoveFingerId = -1;
         public Vector2 LastLookPosition;
 #if UNITY_ANDROID && !UNITY_EDITOR
         private int retiredVisualFrame = -1;
@@ -1330,6 +1330,22 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Teardown lost its settle frame");
         Frame(58);
         Check(flight.TryReserveRetirement(Time.time), "Clear frame failed to retire the other model");
+        Frame(63);
+        flight.MoveFingerId = 17;
+        Input.touches = new[] { stick };
+        ReadGesture();
+        Check(!AarisMobileStreamingFrameGate.CameraTurning &&
+            AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Canopy stick blocked landing prep");
+        Frame(64);
+        flight.LookFingerId = 8;
+        Input.touches = new[] { stick, look };
+        ReadGesture();
+        Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Canopy stick hid the other thumb's swipe");
+        Frame(68);
+        flight.MoveFingerId = flight.LookFingerId = -1;
+        Input.touches = new[] { stick };
+        ReadGesture();
+        Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Released canopy stick hid right-side fallback");
         AarisBattleHUD.InputPlayer = null;
         Configure();
         int frame = 10;

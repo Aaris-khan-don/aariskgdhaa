@@ -62,7 +62,11 @@ namespace Aaris.MapReview
             int move = onFoot ? player.MoveFingerId : -1;
             int look = onFoot ? player.LookFingerId : -1;
             if (!onFoot && player != null && player.Flight != null)
+            {
+                // The canopy stick keeps its pointer even beyond the screen split.
+                move = player.Flight.MoveFingerId;
                 look = player.Flight.LookFingerId;
+            }
             for (int i = 0; i < count; i++)
             {
                 Touch touch = Input.GetTouch(i);
