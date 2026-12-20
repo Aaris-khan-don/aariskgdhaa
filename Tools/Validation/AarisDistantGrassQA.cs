@@ -38,6 +38,44 @@ public static class AarisDistantGrassQA
     private static AarisDistantGrass.Tile[] Layers(AarisDistantGrass target) =>
         (AarisDistantGrass.Tile[])typeof(AarisDistantGrass).GetField("tiles", Hidden).GetValue(target);
 
+    // Verify the actual runtime predicate in both normal and scoped views.
+    // Float roundoff may keep zero-weight roots, never drop positive ones.
+    private static void CheckFadeBoundaries()
+    {
+        var collapsed = (Func<float, float, bool>)typeof(AarisDistantGrass)
+            .GetMethod("IsCollapsed", BindingFlags.Static | BindingFlags.NonPublic)
+            .CreateDelegate(typeof(Func<float, float, bool>));
+        int kept = 0, culled = 0;
+        var random = new System.Random(610);
+        foreach (float range in new[] { 40f, 53.6f, 64f, 80f })
+        {
+            float inverse = 1f / (range * range);
+            Vector3 eye = new Vector3(-992.3f, 26.4f, 1003.1f);
+            for (int turn = 0; turn < 24; turn++)
+                for (int i = 0; i < 192; i++)
+                {
+                    float d = i < 12 ? range * .5f + (i - 6) * .0025f :
+                        i < 24 ? 72f + (i - 18) * .0025f : (float)random.NextDouble() * 95f;
+                    Vector3 radial = Quaternion.Euler(turn * 13f, i * 17f, 0f) * Vector3.forward;
+                    Vector3 root = eye + radial * d;
+                    Vector3 diff = root - eye;
+                    float d2 = diff.sqrMagnitude;
+                    if (collapsed(d2, inverse))
+                    {
+                        culled++;
+                        Check(d2 * inverse < .25f || d2 > 72f * 72f,
+                            "A nonzero shader root was culled");
+                    }
+                    else
+                    {
+                        kept++;
+                    }
+                }
+        }
+        Check(kept > 2000 && culled > 2000, "Boundary test did not exercise both paths");
+        Debug.Log($"AARIS_GRASS_BOUNDARY kept={kept} collapsed={culled}");
+    }
+
     // Exercise the real per-camera callback separately from render/readback.
     // Sample changing views and patch boundaries on every painted island tile.
     private static void CheckMovement(AarisDistantGrass layer)
@@ -51,8 +89,8 @@ public static class AarisDistantGrassQA
         Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 1600f);
         Call(layer, "OnEnable");
         int samples = 0;
-        int candidates = 0, submitted = 0, batches = 0;
-        long allocated = 0;
+        long candidates = 0, submitted = 0, batches = 0, splitTufts = 0;
+        long allocated = 0, ticks = 0;
         try
         {
             foreach (var tile in Layers(layer))
@@ -68,23 +106,39 @@ public static class AarisDistantGrassQA
                     Vector3 p = centre + new Vector3((step - 32) * 1.5f, 0, (step - 32) * .5f);
                     p.y += tile.terrain.SampleHeight(p) + 1.7f;
                     eye.transform.SetPositionAndRotation(p, Quaternion.Euler(8f, step * 47f, 0f));
+                    // Match the normal and magnified views from the reference
+                    // travel, without changing any roots or camera positions.
+                    float range = step % 3 == 0 ? 64f : 40f;
+                    Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / (range * range));
                     long before = GC.GetAllocatedBytesForCurrentThread();
+                    long started = System.Diagnostics.Stopwatch.GetTimestamp();
                     submit(default, eye);
+                    long elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - started;
                     long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
                     Check(layer.SubmittedTufts <= layer.CandidateTufts, "Duplicated grass instances");
                     Check(layer.SubmittedBatches == (layer.SubmittedTufts + 191) / 192,
                         "Empty or partially packed interior batch");
-                    candidates += layer.CandidateTufts;
-                    submitted += layer.SubmittedTufts;
-                    batches += layer.SubmittedBatches;
-                    if (step >= 0) { allocated += bytes; ++samples; }
+                    if (step >= 0)
+                    {
+                        candidates += layer.CandidateTufts;
+                        submitted += layer.SubmittedTufts;
+                        batches += layer.SubmittedBatches;
+                        splitTufts += layer.BulkSplitTufts;
+                        allocated += bytes;
+                        ticks += elapsed;
+                        ++samples;
+                    }
                 }
             }
             var matrices = (Matrix4x4[])typeof(AarisDistantGrass).GetField("resident", Hidden).GetValue(layer);
             Check(Array.Exists(matrices, m => m.m33 == 1f), "No painted roots resident");
-            Debug.Log($"AARIS_GRASS_TRAVEL samples={samples} managedBytes={allocated}");
-            Debug.Log($"AARIS_GRASS_SUBMISSION candidates={candidates} submitted={submitted} batches={batches}");
-            Check(submitted > 0 && submitted < candidates, "Fade culling did not remove any submissions");
+            Debug.Log($"AARIS_GRASS_TRAVEL samples={samples} managedBytes={allocated} " +
+                $"meanCpuMs={ticks * 1000d / System.Diagnostics.Stopwatch.Frequency / samples:F4}");
+            Debug.Log($"AARIS_GRASS_SUBMISSION candidates={candidates} submitted={submitted} " +
+                $"batches={batches} fullPatchSplitTufts={splitTufts}");
+            Check(submitted > 0 && submitted * 100 < candidates * 95,
+                "Island traversal did not remove at least 5% collapsed roots");
+            Check(splitTufts > 0 && splitTufts <= submitted, "Fully visible split path was not exercised");
             Check(allocated == 0, "Warmed camera callback allocated managed memory");
         }
         finally
@@ -127,6 +181,7 @@ public static class AarisDistantGrassQA
                 bytes += t.roots.Length + t.offsets.Length * sizeof(int);
             }
             Debug.Log($"AARIS_GRASS_WORLD roots={roots} payload={bytes}");
+            CheckFadeBoundaries();
             CheckMovement(world);
             var source = Terrain.activeTerrains[0];
             var grass = Array.Find(source.terrainData.detailPrototypes, p => p.prototype &&
