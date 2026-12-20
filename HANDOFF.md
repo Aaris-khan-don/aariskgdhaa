@@ -1,3 +1,11 @@
+## 2026-12-20 — GT lamp measurements and combat regression
+
+[PR #369](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/369) merged as b1f9f0c6bc1692c3338d43019b83f8c48d01322d from 96fe74b28fe2e11b9eb0998468c4c77d888f9134 on 8b07dfefe1fc1f92e967b5f4b32fd21a27472f1a. All eight PR workflows, the branch push and eleven main workflows passed. Fast-forwarded clean main, checked the canonical remote, origin/main and the tested tree ac0410d34735ffe585c173c395783ecddfe22d60. Compared the merged sources for both #368 and #369 with their tested contents.
+
+On GT creation a successful detached-shell measurement discarded an earlier named-body search. Query the shell first and retain the existing fallback. The instrumented Unity factory verified the four-transform GT search disappeared and the final lamp bounds matched at round-trip precision on all four cars. Temporary instrumentation was removed and uninstrumented native rolling passed all four with zero native errors. The vehicle suite passed 227 tests, production helper stubs passed 1,011 checks, vehicle and mobile guards passed and both Android symbol configurations compiled.
+
+Unity Play Mode combat feel passed 239 checks, including firing, sight and recoil. The capture fixture exported all 3,000 synthetic intervals and reported the byte counter unavailable. The streaming admission harness passed 38,187 Android assertions and 606 each for Editor and desktop. Current main already covers mid-import pressure, so do not replay #262 wholesale. No APK or phone timings. Next useful evidence is a cold versus warmed first-arrival frame trace for the same landing, tree and combat route. Preserve the distinction between camera continuity, CPU work counts and measured device frame times.
+
 ## 2026-12-20 — Uniform vehicle fit and fire-drag verification
 
 [PR #368](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/368) merged as 8b07dfefe1fc1f92e967b5f4b32fd21a27472f1a from 9fd2797ddf095586cd022903572f0c28f514b21b on f557dc93db13728b73e4c34e86a86292c44e527d. Fast-forwarded the existing clean main checkout. Verified origin/main, the exact tested tree b736b396234465fdf696ac8e24cb519808d3cf7d and all five changed files. All eight PR checks and the branch push check passed. All eleven main push workflows passed.
