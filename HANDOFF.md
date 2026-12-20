@@ -1,3 +1,13 @@
+## 2026-12-21 — Held movement from parachute to first grounded step
+
+[PR #403](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/403) merged as ee59de56784aac2c18839b30781eea0591a3c4e2 from 914010ad1c263ad9d3792e5af163a8e9495b3fc6 on 60473fbe0d67834252b8834d7002e33541952680 (PR #402). Clean fast-forward to the tested tree d4af467ae6c960ca1050fbbbe852f6fe1f720730. Both branch workflows, four PR workflows and 8 main workflows passed. Canonical main, origin/main and HEAD matched. Compared all three tested files.
+
+On touchdown only, transfer the live legacy steering contact before hiding the flight HUD. Convert raw stick deflection to the foot motor's coordinate space and let its regular touch reconciliation apply the dead zone once. Camera aim keeps its separate owner. Aborts, recycled IDs, cancellation and lost thumbs must not keep the player moving.
+
+A 30 Hz native forest route used temporary synthetic input in an isolated project. The stationary stick previously went from (0.30, 0.40) to zero at landing. With the fix that intent survived, then returned to zero on centering and dropped ownership on contact loss. Removed synthetic input hooks before final tests. Unity 6000.3.26f1 Play Mode passed 272 combat checks without warnings. The unmodified 60 Hz iron-sight route accepted the landing swipe and fire and release with 234 terrain-side contacts and zero above-limit camera jumps. Android release and development reference compilation passed, along with 196 Python tests, jump and mobile hotpaths, 24,758 tree checks, 853,524 runtime checks, 43,842 Android plus 606 each Editor and desktop streaming checks and 337,513 diagnostics assertions.
+
+Real device steering across landing with simultaneous aim, CPU/GPU timings, thermal behavior and frame delivery remain unverified. No APK built.
+
 ## 2026-12-20 — Final swipe travel before Android loading
 
 [PR #401](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/401) merged as c7498d71e20ac0dd86c2cb3b736701ae0c118c1b from ea54fd6cfbcc88c784bcf7beb8ecf260c685a07f on 42429457acfd6f1813cb1a81d7671be5501c34db. The selected checkout fast-forwarded cleanly. All three changed files matched the tested versions. HEAD, origin/main and canonical main matched tree b6020dcc8c270ebdae19b9af58723bc5c7f2d51a. The branch workflow, three PR workflows and five main workflows passed.
