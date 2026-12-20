@@ -1,3 +1,13 @@
+## 2026-12-20 — Ground contact when walking into a stance change
+
+[PR #387](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/387) merged as 1787454246ea0b00d03fb3ab67af4806c4a960e7 from 4d676f23a4dffd3b3e2a6f14e6d9c74f6457c224 on 3fa762087f9d6de39d011a32120928a2e6bee35d. The work continues 27c7437082b8e817ef3698b7dd095444fddf96d6. The selected checkout was fast-forwarded to the verified merge tree ed6f0c15b25e107bfa55d607da95b8c7a79e3ee8. All four changed files matched the tested sources.
+
+The old map survey moved only after crouch entry. Use AarisPoseFrames.CaptureTerrainStances with AARIS_POSE_WALK_IN=1 to hold real movement through all three inputs. For uneven ground and a slower step, use AARIS_POSE_STOP_AND_GO=1, AARIS_POSE_FISTS=1 and AARIS_POSE_MIN_SLOPE=0. These Editor tests check dressed mesh clearance every sampled frame, actual movement before each input and recovery to standing.
+
+The visual rig now retains walking contact through the last sampled stride. Boots and hips follow local terrain, the knees ease into prone, the head follows the slope, and unarmed bracing runs after chest tilt. Both the hem and the front panels account for ground near the knees. No scenes, native assets or movement authority changed.
+
+Unity 6000.3.26f1 Play Mode on the saved four-tile scene passed 324 samples for each of the two moving routes with and without rendering, plus 324 stationary samples. On the 21.86° rendered rifle route, peak 30 Hz knee displacement changed from 52.8 cm to 22.0 cm, settled gaze error from 51.3° to 8°, and the minimum outfit gap from −14.3 mm to +4.2 mm. The 15 Hz stop-and-go route stayed at least 0.6 mm clear. Also passed 3,749 stance assertions, 21 focused source checks, 19 evidence-auditor tests and all four reference compilations. Four PR workflows, one branch push and seven main workflows passed. Camera evidence used a shorter far clip for software rendering in a disposable copy. No APK built or device verification performed. The next device check is to repeat moving crouch, crawl and get-up on uneven Android terrain.
+
 ## 2026-12-20 — Gloo Wall gesture timing and shared touch snapshot
 
 [PR #386](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/386) merged as 3fa762087f9d6de39d011a32120928a2e6bee35d from 343464a3ef22ebec2b9cd5405cb701ae9607a5b0 on e9b9aa95779d4d9cfa3595e4034b2419583289b8. Passed 5 PR, 3 branch and 7 main workflows. Separate native gunplay workflow excluded this branch. Fast-forwarded the clean checkout and compared all four files. HEAD, origin/main and canonical main matched the tested tree d6577d19800be406df0a914290b2b324a7665b37.
