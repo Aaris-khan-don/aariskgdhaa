@@ -2,6 +2,7 @@
 Never treats source-only assertions as an Editor build or phone FPS measurement.
 """
 import unittest
+import re
 from pathlib import Path
 import sys
 from collections import Counter
@@ -25,6 +26,71 @@ DISTRICTS = (
 
 
 class NativeDistrictPartitionTests(unittest.TestCase):
+    def test_all_distance_bands_keep_the_original_materials_and_silhouette(self):
+        def appearance(scene, renderer):
+            block = scene.blocks[renderer]
+            self.assertEqual(block.kind, 23)
+            owner = scene.owner[renderer]
+            mesh, = (b for uid, b in scene.blocks.items()
+                     if b.kind == 33 and scene.owner[uid] == owner)
+            geometry = re.search(r"m_Mesh: (.+)", mesh.body).group(1)
+            slots = block.body.split("m_Materials:")[1].split("m_StaticBatchInfo:")[0]
+            return geometry, re.findall(r"guid: (\w+)", slots)
+
+        world = WorldScene(MAIN.read_text())
+        fallback = {}
+        for block in world.blocks.values():
+            if block.kind != 114 or "stagedVisualName:" not in block.body:
+                continue
+            name = re.search(r"stagedVisualName: (.+)", block.body).group(1)
+            renderer = int(re.search(r"silhouetteRenderers:\s+- \{fileID: (\d+)\}", block.body).group(1))
+            self.assertNotIn(name, fallback)
+            fallback[name] = appearance(world, renderer)
+        self.assertEqual(len(fallback), 94)
+        for path in sorted(CHUNKS.glob("*.unity")):
+            scene = WorldScene(path.read_text())
+            for uid, block in scene.blocks.items():
+                if block.kind != 205:
+                    continue
+                name = scene.names[scene.owner[uid]]
+                with self.subTest(path=path.name, building=name):
+                    self.assertIn("m_FadeMode: 1\n", block.body)
+                    self.assertIn("m_AnimateCrossFading: 0\n", block.body)
+                    levels = re.findall(r"screenRelativeHeight: (\S+)\s+fadeTransitionWidth: (\S+)"
+                                        r"\s+renderers:\s+- renderer: \{fileID: (\d+)\}", block.body)
+                    self.assertEqual(len(levels), 3)
+                    geometry, materials = fallback.pop(name)
+                    self.assertTrue(materials)
+                    upper = 1.
+                    centers = []
+                    for i, (height, width, renderer) in enumerate(levels):
+                        end, factor = float(height), float(width)
+                        shape, slots = appearance(scene, int(renderer))
+                        self.assertEqual(slots, materials)
+                        if i == 2:
+                            self.assertEqual((shape, end, factor), (geometry, 0., 0.))
+                            break
+                        span = (upper - end) * factor
+                        center = end + .5 * span
+                        self.assertGreater(end, 0.)
+                        self.assertLess(end + span, upper)
+                        self.assertAlmostEqual(span / center, .10, places=5)
+                        centers.append(round(center, 5))
+                        upper = end
+                    self.assertIn(centers, ([.11, .045], [.22, .07]))
+        self.assertFalse(fallback)
+
+    def test_weathered_opaque_passes_share_lod_coverage(self):
+        shader = (ROOT / "Assets/AarisWorld/Surfaces/AarisWeatheredArchitecture.shader").read_text()
+        self.assertIn("LODFadeCrossFade(positionCS);", shader)
+        for name in ("ForwardLit", "DepthOnly", "DepthNormals", "ShadowCaster"):
+            source = shader.split(f'Name "{name}"', 1)[1].split("ENDHLSL", 1)[0]
+            self.assertIn("#pragma multi_compile _ LOD_FADE_CROSSFADE", source)
+            fragment = re.search(r"#pragma fragment (\w+)", source).group(1)
+            body = source.split(f"half4 {fragment}(", 1)[1]
+            self.assertLess(body.index("UNITY_SETUP_INSTANCE_ID(input)"),
+                            body.index("ArchitectureFade(input.positionCS);"))
+
     def test_authoring_is_native_isolated_and_opt_in(self):
         s = PARTITIONER.read_text()
         self.assertIn("#if UNITY_EDITOR", s)
@@ -154,7 +220,6 @@ class NativeDistrictPartitionTests(unittest.TestCase):
                     self.assertEqual(len(cell.descendants(root)), 3)
                 meta = (path.parent / (path.name + ".meta"))
                 self.assertTrue(meta.is_file())
-                import re
                 guid = re.search(r"(?m)^guid: ([0-9a-f]{32})$", meta.read_text())
                 self.assertIsNotNone(guid)
                 self.assertIn(guid.group(1), BUILD.read_text())

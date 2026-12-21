@@ -135,6 +135,7 @@ sealed class Transform { public Vector3 position; }
 static class AarisChunkHlodGroup
 {
     public static bool Limited;
+    public static void LimitOutsideView(Camera view) { Limited = view != null; }
     public static void LimitDistantProxies(bool value, Vector3 eye) { Limited = value; }
 }
 sealed class Camera { public Transform transform = new Transform(); public bool isActiveAndEnabled = true, orthographic; public float fieldOfView = 60f, aspect = 1.8f; }

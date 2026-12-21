@@ -20,9 +20,9 @@ Two consecutive intervals of at least 250 ms allow a smaller sample count. Each 
 
 * Under severe pressure the streamer suspends camera and travel predictions. A detail scene that already arrived outside the 90 m load margin stops activating new visual roots even after its timer expires. Existing visuals remain, the player can still enter a district and old cells can still retire beyond the 170 m exit margin.
 * A required load or retirement used to wait through two physics reservations for every pressure deferral. A single blocked frame now counts toward both waits during severe pressure. A reserved frame stays closed. With five fixed ticks per render, one waiting district and no competing work, the first eligible frame moves from 9 to 3 at 100 ms and from 21 to 9 at 500 or 1,000 ms. Those figures exclude disk and integration time. Native import, input, cleanup and measured work limits can extend the wait.
-* On the ground at critical pressure, a wide camera skips combined building proxies whose **nearest** point is more than 760 m away. They return at 680 m, with a 16 m travel threshold between checks. This keeps the boundary beyond the 485 m rival visual range. Zoom, flight, recovery and shutdown release the override. Distant skyline detail can change during overload. Terrain, water, individual fallback handoffs, scope ranges, fixed physics steps, cover and shot checks retain their existing behavior.
+* The ground camera now keeps distant buildings visible inside the [padded camera view](ANDROID_MATCH_PACING.md#checking-distant-building-submissions). The 760 m exclusion and 680 m return thresholds apply outside that view. Zoom, flight, recovery and shutdown release the override. Terrain, water, scope ranges, fixed physics steps, cover and shot checks retain their existing behavior.
 
-## Camera check
+## Historical distance-only camera check
 
 Unity 6000.3.26f1 rendered the saved island to a 640 × 360 GLCore target in an isolated Editor. Both sides use the same critical vegetation settings and 3,500 m far plane. Each row counts enabled combined building meshes whose bounds intersect the camera frustum, with no additive details resident.
 

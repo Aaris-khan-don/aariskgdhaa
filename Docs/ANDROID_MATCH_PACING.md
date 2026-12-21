@@ -96,7 +96,11 @@ Overdue dormant rivals keep their first millisecond of scheduling time. On a bus
 
 ### Checking distant building submissions
 
-At the first sustained resolution reduction, a landed player with a wide lens can skip a combined building silhouette or a standalone single-renderer silhouette whose nearest point is more than 760 m away. The 680 m return threshold prevents rapid switching. Zoom, flight and missing camera information immediately restore visibility. In a wide view the skyline returns separately from a resolution increase. Nearby buildings, mixed detail handoffs and colliders keep their original behavior.
+Under sustained load the wide ground camera preserves distant buildings in its final view. The mobile budget runs before the player camera finishes moving. The URP camera callback checks the final frustum before culling, including a turn without travel. Only the selected gameplay camera drives this check. Outside the view and a 64 m margin, groups and individual silhouettes can still be excluded beyond 760 m and return by 680 m. Entering the margin overrides both distances. Zoom, flight, invalid camera data and shutdown release the limit.
+
+The 13 detail scenes keep their last mesh visible until the persistent silhouette takes over. Their 94 buildings use two reversible, screen-size driven transitions. Each spans 10% of the former threshold and keeps its midpoint. The weathered architecture shader uses the same URP coverage test in its color, depth, normal and shadow passes. Authored material slots and collision meshes stay unchanged.
+
+This prioritizes skyline continuity over the previous distance-only savings. A view over several districts can submit more geometry, and both neighboring meshes can draw inside a transition. Measure phone frame times on the same route before drawing performance conclusions. The comparisons below describe the original distance-only baseline.
 
 To compare the two visibility states in a disposable hydrated project, copy `Tools/Validation/AarisIslandRenderProbe.cs` into `Assets/AarisWorld/Editor`. Set `AARIS_RENDER_PROBE_OUT` to a fresh directory and `AARIS_RENDER_PROBE_SEVERE=1`. Run the Linux Editor with `-batchmode -force-glcore -force-gfx-direct -executeMethod AarisIslandRenderProbe.Run`. The probe exits after three camera positions. Each uses two warmed pairs at 640 × 360 with no shadow distance and identical vegetation settings. Compare `severe` with `limited` and `reference` with `limitedAgain`.
 
