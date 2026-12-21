@@ -323,7 +323,7 @@ namespace Aaris.MapReview
                 return;
             }
             nextPollAt = now + Mathf.Max(0.05f, pollSeconds);
-            ReconcileOneLoadedChunk();
+            int verifiedOwner = ReconcileOneLoadedChunk();
 
 #if UNITY_ANDROID && !UNITY_EDITOR
             bool deferSpeculative = AarisAndroidThermalGovernor.SuspendSpeculativePrefetch;
@@ -608,7 +608,10 @@ namespace Aaris.MapReview
             // needed at the player's actual position always load first.
             if (unloadCell >= 0 && (loadCell < 0 || !loadIsUrgent))
             {
-                if (!NeedsTransition(unloadCell, false)) return;
+                // Selection is synchronous and does not toggle roots. Reuse
+                // only this poll's exact owner. StartOperation still verifies
+                // the handle after any stage callbacks and before dispatch.
+                if (unloadCell != verifiedOwner && !NeedsTransition(unloadCell, false)) return;
 #if UNITY_6000_0_OR_NEWER
                 // In-band prefetch retirement can also interrupt activation.
                 states[unloadCell].readinessStartedAt = -1f;
@@ -848,22 +851,26 @@ namespace Aaris.MapReview
         // exactly one resident scene per poll, including externally owned
         // cells, so it can reload immediately when the player is nearby.
         // With zero resident chunks this is O(1), even for huge world grids.
-        private void ReconcileOneLoadedChunk()
+        private int ReconcileOneLoadedChunk()
         {
-            if (trackedResidentCount == 0) return;
+            if (trackedResidentCount == 0) return -1;
             if (nextReconcileIndex >= trackedResidentCount) nextReconcileIndex = 0;
             int index = trackedResidentIndices[nextReconcileIndex++];
             if (nextReconcileIndex >= trackedResidentCount) nextReconcileIndex = 0;
             if (!states[index].valid)
             {
                 ForgetResident(index);
-                return;
+                return -1;
             }
             Scene scene = SceneManager.GetSceneByPath(chunks[index].scenePath);
             if (!scene.IsValid() || !scene.isLoaded)
                 ForgetResident(index);
-            else if (states[index].loadedByThisStreamer && states[index].ownedHandle != scene.handle)
+            else if (states[index].loadedByThisStreamer)
+            {
+                if (states[index].ownedHandle == scene.handle) return index;
                 ReleaseOwnership(index, true);
+            }
+            return -1;
         }
 
         private void ReleaseOwnership(int index, bool replacementLoaded)

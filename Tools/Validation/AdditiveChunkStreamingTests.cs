@@ -102,9 +102,10 @@ namespace UnityEngine.SceneManagement
         public static bool failPriority, throwNext;
         public static string activating;
         public static int handle, pendingHandle;
-        public static int loadCount, unloadCount;
+        public static int loadCount, unloadCount, pathLookups;
         public static Scene GetSceneByPath(string path)
         {
+            pathLookups++;
             bool present = loaded.TryGetValue(path, out bool active) && active;
             return new Scene { path = present || activating == path ? path : null,
                 isLoaded = present, handle = handle };
@@ -150,7 +151,7 @@ namespace UnityEngine.SceneManagement
         }
         public static void Reset()
         {
-            loaded.Clear(); pending = null; loadCount = unloadCount = pendingHandle = 0;
+            loaded.Clear(); pending = null; loadCount = unloadCount = pendingHandle = pathLookups = 0;
             refuseNext = false;
             activating = null; handle = 1; failPriority = throwNext = false;
         }
@@ -165,14 +166,23 @@ namespace Aaris.MapReview
         internal static bool TryGet(int handle, out AarisChunkVisualStage stage)
         { stage = current; return current != null; }
         internal bool Ready = true, IsRetiring, ActivationInterrupted;
-        internal int steps, cancellations;
+        internal int steps, cancellations, remainingRoots = 2;
+        internal bool holdRetirement;
         internal void SetFocus(Vector3 position, bool required)
         {
             if (IsRetiring) cancellations++;
             IsRetiring = false;
         }
         internal void BeginRetirement() { IsRetiring = true; }
-        internal bool PrepareForUnload() { BeginRetirement(); return ++steps >= 3; }
+        internal bool PrepareForUnload()
+        {
+            BeginRetirement();
+            if (holdRetirement) return false;
+            steps++;
+            if (remainingRoots == 0) return true;
+            remainingRoots--;
+            return false;
+        }
     }
     internal static class AarisAndroidMemoryPressure { internal static bool RecentPressure; }
     internal sealed class AarisOfflineDrop
@@ -1035,6 +1045,67 @@ internal static class AdditiveChunkStreamingTests
     }
 
 #if UNITY_6000_0_OR_NEWER
+    private static void CheckRetirementLookups(int heldFrames)
+    {
+        ResetScene();
+        var target = new Transform();
+        var manager = Make(target);
+        Frame(manager, target, 1f, 0f);
+        // ClockTowerTown has eleven staged roots. Each hidden root yields
+        // until the next poll, then one final poll dispatches the unload.
+        const int roots = 11;
+        var stage = AarisChunkVisualStage.current = new AarisChunkVisualStage { remainingRoots = roots };
+        SceneManager.Finish();
+        Frame(manager, target, 1.1f, 0f);
+        int start = SceneManager.pathLookups;
+        for (int i = 0; i <= heldFrames + roots; i++)
+        {
+            stage.holdRetirement = i < heldFrames;
+            Frame(manager, target, 1.5f + i / 60f, 300f);
+            Check(SceneManager.pathLookups - start == i + 1 + SceneManager.unloadCount,
+                "expected one live owner lookup per poll plus the dispatch check");
+        }
+        Check(stage.steps == roots + 1 && SceneManager.unloadCount == 1 &&
+            SceneManager.pendingHandle == SceneManager.handle, "retirement lost its owned scene");
+        Console.WriteLine("retirement held={0} lookups={1}", heldFrames, SceneManager.pathLookups - start);
+    }
+
+    private static void CheckRetirementInvalidation()
+    {
+        ResetScene();
+        var target = new Transform();
+        var manager = Make(target);
+        Frame(manager, target, 1f, 0f);
+        var stage = AarisChunkVisualStage.current = new AarisChunkVisualStage();
+        SceneManager.Finish();
+        Frame(manager, target, 1.1f, 0f);
+        Frame(manager, target, 1.5f, 500f);
+        SceneManager.handle++;
+        Frame(manager, target, 1.6f, 500f);
+        Check(stage.steps == 1 && SceneManager.unloadCount == 0 &&
+            State<bool>(manager, 0, "externallyOwned"), "retired a replaced scene using stale ownership");
+
+        // Both cells are ours. The rolling check verifies the first, while
+        // the second has disappeared since its load completed.
+        ResetScene();
+        const string other = "Assets/CellEast.unity";
+        manager = MakeMultiple(target,
+            new AarisAdditiveChunkStreamer.Chunk { scenePath = Path },
+            new AarisAdditiveChunkStreamer.Chunk { scenePath = other, center = new Vector2(500f, 0f) });
+        Frame(manager, target, 1f, 0f);
+        SceneManager.Finish();
+        Frame(manager, target, 1.1f, 0f);
+        Frame(manager, target, 1.5f, 500f);
+        stage = AarisChunkVisualStage.current = new AarisChunkVisualStage();
+        SceneManager.Finish();
+        Frame(manager, target, 1.6f, 500f);
+        Check(ResidentCount(manager) == 2, "second district did not load");
+        SceneManager.loaded[other] = false;
+        Frame(manager, target, 2f, 0f);
+        Check(stage.steps == 0 && SceneManager.unloadCount == 0 && ResidentCount(manager) == 1 &&
+            State<bool>(manager, 0, "loadedByThisStreamer"), "another district's check authorized retirement");
+    }
+
     private static void CheckInterruptedReadiness(bool leftDuringLoad)
     {
         ResetScene();
@@ -1076,6 +1147,9 @@ internal static class AdditiveChunkStreamingTests
     {
         CheckInterruptedLoadTiming();
 #if UNITY_6000_0_OR_NEWER
+        CheckRetirementLookups(0);
+        CheckRetirementLookups(60);
+        CheckRetirementInvalidation();
         CheckInterruptedReadiness(true);
         CheckInterruptedReadiness(false);
         CheckStagedLoadTiming(true);
