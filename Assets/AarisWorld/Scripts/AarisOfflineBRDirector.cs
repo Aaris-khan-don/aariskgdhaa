@@ -1753,11 +1753,13 @@ namespace Aaris.MapReview
         {
             if (!CanEngage || !rivalBucketsInitialized) return;
             float now = Time.time;
-            if (range > 6f)
+            bool loud = range > 6f;
+            if (loud)
             {
                 if (now < nextShotSound) return;
                 nextShotSound = now + .12f;
             }
+            float rangeSquared = range * range;
             int endX = RivalCell(origin.x + range), endZ = RivalCell(origin.z + range);
             for (int x = RivalCell(origin.x - range); x <= endX; x++)
                 for (int z = RivalCell(origin.z - range); z <= endZ; z++)
@@ -1766,9 +1768,14 @@ namespace Aaris.MapReview
                     for (int i = rivalBucketHeads[RivalBucket(x, z)]; i >= 0; i = rivalSpatialNext[i])
                     {
                         if (rivalSpatialKeys[i] != key || !rivalSpatialRegistered[i]) continue;
-                        var bot = rivals[i];
-                        if (bot != null && bot.IsAlive && (rivalSpatialPositions[i] - origin).sqrMagnitude <= range * range)
-                            bot.HearPlayer(origin, now, range > 6f);
+                        // A sprint reaches only 5.5 m inside a 110 m cell. Reject by
+                        // the managed snapshot before touching Unity objects. HearPlayer
+                        // checks health itself, including for other sources of noise.
+                        if ((rivalSpatialPositions[i] - origin).sqrMagnitude <= rangeSquared)
+                        {
+                            var bot = rivals[i];
+                            if (bot != null) bot.HearPlayer(origin, now, loud);
+                        }
                     }
                 }
         }
@@ -2499,8 +2506,7 @@ namespace Aaris.MapReview
                         // Hash collisions must never import remote cells.
                         if (rivalSpatialKeys[i] != key) continue;
                         AarisOfflineRival bot = rivals[i];
-                        if (bot == null || bot == hunter || !bot.IsAlive)
-                            continue;
+                        if (ReferenceEquals(bot, null)) continue;
                         // Remote dormant fighters cannot have a physical LOS
                         // target until their live rig/receiver is admitted.
                         // Reject obviously distant hidden entries using the
@@ -2512,10 +2518,12 @@ namespace Aaris.MapReview
                                 AarisOfflineRival.PlayerThreatBroadphaseRange *
                                 AarisOfflineRival.PlayerThreatBroadphaseRange)
                             continue;
-                        // Only surviving candidates need a native Transform
-                        // reference to check the obstructed primary target.
-                        if (bot.transform == blocked) continue;
-                        float sqr = (bot.transform.position - origin).sqrMagnitude;
+                        // The dormant test reads managed fields only. Check destroyed
+                        // objects before resolving the live pose of each survivor.
+                        if (bot == null || bot == hunter || !bot.IsAlive) continue;
+                        Transform target = bot.transform;
+                        if (target == blocked) continue;
+                        float sqr = (target.position - origin).sqrMagnitude;
                         if (sqr >= maxSqr) continue;
                         // Hash chains are not slot-ordered. Preserve the
                         // previous distance then roster-index tie ordering.
