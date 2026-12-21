@@ -1,3 +1,11 @@
+## 2026-12-21 — Mobile shadow restoration and crouch interpolation
+
+[PR #416](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/416) merged as ff611be4578787644ada32290de0e34511e95bd7 from e3f2a538be0a3eff5e11045101fa36adb06839be on 8706a0427142b9b2a882cb92a29f060d461840bc. The selected checkout was fast-forwarded. Local HEAD, origin/main and canonical main matched, and all nine files from #415 and #416 matched the tested sources. The working tree was clean. Three PR, one branch push and five main push workflows passed.
+
+Copies of the Adreno 610 profile share one restoration. A light can be restored after pipeline destruction. Fully baked lights are skipped and equal-intensity fallback selection has a stable order within the scene. Exact caps protect later small adjustments. A third party rewriting an identical value still cannot be distinguished by reading that value. ALS interpolation now handles tiny rates, large opposing endpoints and complete steps. Authored stance timings are unchanged.
+
+The controlled visual fixture reproduced nine failures before the change. The expanded suite passed 740 checks and the diagnostics replay passed 337,513 assertions. The merged checkout also passed four scene variants, memory, reclamation, shared admission, texture IO, overlay, crouch integration and mobile hotpath checks. Native Unity rendering, camera-specific light selection, live poses and Android frame times were not measured. No assets, packages or build configuration were changed. Recheck canonical main and the selected checkout for follow-up work.
+
 ## 2026-12-21 — District residency and Android pressure
 
 [PR #415](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/415) merged as 8706a0427142b9b2a882cb92a29f060d461840bc from 13d16d43d70874b96c513454765e99c1f3f8a2d7 on cf2d1b0c26822b7cf5708d2cdc787c9801ed8554. The selected checkout fast-forwarded to that exact commit with a clean working tree. All five source and test files matched the tested copies. Four PR workflows, two branch push workflows and six main push workflows passed.
