@@ -1006,6 +1006,17 @@ def check_mobile_leaf_wind():
     shader = (FOLIAGE / "AarisSpeedTree8Mobile.shader").read_text()
     source = (FOLIAGE / "CustomFunctions/AarisSpeedTree8MobilePasses.hlsl").read_text()
     grass = (FOLIAGE / "CustomFunctions/AarisGrassPhase.hlsl").read_text()
+    # Shadow and depth outputs never consume a view direction. Rejected
+    # billboards retain the original pivot clip position before the lighting work.
+    depth = source[source.index("struct SpeedTreeVertexDepthOutput"):
+                   source.index("struct SpeedTreeDepthNormalFragmentInput")]
+    assert "viewDirWS" not in depth
+    for signature in ("SpeedTree8Vert(", "SpeedTree8VertDepthNormal("):
+        body = source.split(signature, 1)[1].split("\n}", 1)[0]
+        reject = body.index("if (input.color.a == 0.0)")
+        assert body.index("AarisInitializeLitGeometry(input);") < body.index(
+            "#if defined(EFFECT_BILLBOARD)") < reject < body.index("TransformObjectToHClip(input.vertex.xyz)")
+        assert reject < body.index("return output;") < body.index("TransformObjectToWorldNormal")
     # The same deformation must run in visible, shadow, selection and depth passes.
     assert shader.count('#include "CustomFunctions/AarisSpeedTree8MobilePasses.hlsl"') == 6
     assert source.count("InitializeData(input, unity_LODFade.x);") == 2
