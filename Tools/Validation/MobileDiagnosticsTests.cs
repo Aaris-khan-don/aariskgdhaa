@@ -621,6 +621,73 @@ static class MobileDiagnosticsTests
             Console.WriteLine("REPEATING_GROUND_PASS cases=" + scenarios);
         }
 
+        private static void TestUnevenGroundLoad()
+        {
+            int cases = 0;
+            foreach (int hz in new[] { 60, 90, 120 })
+            foreach (int rate in new[] { 17, 18, 19, 20, 22, 24 })
+            foreach (int period in new[] { 3, 4, 5, 6 })
+            foreach (string timer in new[] { "room", "gpu", "cpu", "mixed", "none" })
+            for (int offset = 0; offset < period; ++offset)
+            {
+                AarisMobileStreamingFrameGate.RefreshSeconds = 1f / hz;
+                var f = BudgetPhone(timer == "room" ? 12f : timer == "cpu" ? 38f : -1f, 720);
+                if (timer == "gpu" || timer == "mixed")
+                {
+                    f.cpuOnlyTiming = false;
+                    f.timingSamples = 6;
+                    f.gpuLimitedSamples = timer == "gpu" ? 5 : 2;
+                    f.gpuFrameTimeTotalMs = 6 * 44d;
+                }
+                bool reduce = rate <= 20 && (timer == "room" || timer == "gpu");
+                float stall = period / (float)rate - (period - 1) / 30f;
+                int frame = 0, changes = 0;
+                float elapsed = 0f, firstChange = 0f;
+                while (elapsed < 16f)
+                {
+                    float dt = (frame + offset) % period == 0 ? stall : 1f / 30f;
+                    elapsed += dt;
+                    float before = f.androidPipeline.renderScale;
+                    f.Tick(++frame, true, dt, rate);
+                    if (elapsed < 3.99f && f.worldPressure.LimitDistantWork ||
+                        elapsed < 7.99f && f.worldPressure.CompactGround)
+                        throw new Exception("Bursts skipped the ground dwell");
+                    float scale = f.androidPipeline.renderScale;
+                    if (scale == before) continue;
+                    if (changes++ == 0) firstChange = elapsed;
+                    Require(reduce && scale < before && (changes == 1 ?
+                        scale == .75f && elapsed >= 3.99f : scale == .65f && elapsed >= firstChange + 3.99f),
+                        "Burst resize skipped an intermediate target or ignored CPU pressure");
+                }
+                Require(changes == (reduce ? 2 : 0) && f.worldPressure.CompactGround == (rate <= 20) &&
+                    f.worldPressure.LimitDistantWork == (rate <= 20) && !f.worldPressure.Severe &&
+                    !f.worldPressure.Sustained, "Uneven ground load " + hz + "/" + rate + "/" +
+                    period + "/" + offset + "/" + timer);
+                for (int i = 0; i < 480; ++i) f.Tick(++frame);
+                Require(f.androidPipeline.renderScale == .8f && !f.worldPressure.Heavy &&
+                    !f.worldPressure.CompactGround, "Ground profile stuck after burst recovery");
+                f.worldBudget.Restore();
+                ++cases;
+            }
+            // A refresh change halfway through the fourth window should
+            // discard it, even though the requested cadence is unchanged.
+            foreach (bool pause in new[] { false, true })
+            {
+                var pressure = new AarisMobileWorldBudget.Pressure();
+                for (int i = 0; i < 63; i++)
+                    pressure.Observe(i % 3 == 2 ? .100f : 1f / 30f, refreshSeconds: 1f / 90f);
+                if (pause) pressure.Observe(2f);
+                for (int i = 0; i < 69; i++)
+                    pressure.Observe(i % 3 == 2 ? .100f : 1f / 30f, refreshSeconds: 1f / 120f);
+                Require(!pressure.LimitDistantWork, "Old bursts leaked across a cadence reset");
+                for (int i = 0; i < 30; i++)
+                    pressure.Observe(i % 3 == 2 ? .100f : 1f / 30f, refreshSeconds: 1f / 120f);
+                Require(pressure.LimitDistantWork, "New bursts missed after a cadence reset");
+            }
+            AarisMobileStreamingFrameGate.RefreshSeconds = 0f;
+            Console.WriteLine("UNEVEN_GROUND_PASS cases=" + cases);
+        }
+
         private static void TestScopeTurnAdmission()
         {
             // A small pan marks CameraTurning without reserving an interaction
@@ -1754,6 +1821,7 @@ static class MobileDiagnosticsTests
             TestUnlistedSlowGround();
             TestLongSlowGround();
             TestRepeatingGroundLoad();
+            TestUnevenGroundLoad();
             TestScopeTurnAdmission();
             TestScopeTierChangeDuringTurn();
             TestScopedGrassRamp();

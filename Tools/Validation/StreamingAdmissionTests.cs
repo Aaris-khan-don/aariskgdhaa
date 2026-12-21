@@ -2770,6 +2770,58 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch, "One hitch blocked camera prefetch");
     }
 
+    private static void SpeculativeStallSpacing()
+    {
+        foreach (int hz in new[] { 30, 45, 60 })
+        {
+            Configure(4096, "Adreno (TM) 610", hz, hz == 45 ? 90 : 60);
+            int admissions = 0, last = -5;
+            for (int frame = 1; frame <= 240; ++frame)
+            {
+                // A synthetic slow interval follows each optional start.
+                Frame(frame, last == frame - 1 ? 3f / hz : 1f / hz);
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) continue;
+                if (admissions >= 2) Check(frame - last == 6, "Repeated delayed starts bunched up or starved");
+                ++admissions;
+                last = frame;
+            }
+            Check(admissions == 41, "Lost optional progress under repeating stalls");
+            Console.WriteLine("BURST_STREAMING target=" + hz + " admissions=" + admissions);
+        }
+
+        // First miss alone must permit a fresh start. A second separate
+        // miss spaces speculative builds only. A clean retry breaks the pair.
+        foreach (bool resume in new[] { false, true })
+        {
+            Configure();
+            for (int i = 1; i <= 14; ++i)
+            {
+                Frame(i, i == 2 || i == 4 || i == 13 ? .100f : 1f / 30f);
+                if (resume && i == 5) AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                bool started = AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();
+                if (resume && i == 5)
+                {
+                    Check(started, "Pause kept a speculative hold");
+                    break;
+                }
+                Check(started == (i == 1 || i == 3 || i == 9 || i == 12),
+                    "Incorrect speculative spacing on frame " + i);
+                if (i == 5)
+                    Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(), "Blocked a required district");
+                if (i == 6)
+                    Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                        AarisMobileStreamingFrameGate.Work.GroundLoot, true), "Delayed nearby loot");
+            }
+            if (resume) continue;
+            Frame(15, 1f / 30f);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Successful retry retained a stale hold");
+        }
+    }
+
     private static void RecurringStallRecovery()
     {
         foreach (int hz in new[] { 30, 45, 60 })
@@ -3398,6 +3450,7 @@ internal static class StreamingAdmissionTests
             "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
         DisplayModeSwitch();
+        SpeculativeStallSpacing();
         TimedWorkAttribution();
         ExpensiveNativeWork();
         LateColliderRelease();

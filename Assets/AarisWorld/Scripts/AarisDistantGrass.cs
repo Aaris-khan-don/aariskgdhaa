@@ -64,7 +64,8 @@ namespace Aaris.MapReview
         private Matrix4x4[] resident, batch;
         private Plane[] planes;
         private RowPlane[] scopeEdges;
-        private Slot[] slots;
+        private Slot[] slots, scopeSlots;
+        private int nearSide;
         private int visibleCount;
         public int SubmittedTufts { get; private set; }
         public int SubmittedBatches { get; private set; }
@@ -73,6 +74,8 @@ namespace Aaris.MapReview
 #if UNITY_EDITOR
         public int ScopeCandidates { get; private set; }
         public int ScopeSkipped { get; private set; }
+        public int ScopeDecodedRoots { get; private set; }
+        public int ScopeReusedRoots { get; private set; }
         public int CandidateTufts { get; private set; }
         public int BulkSplitTufts { get; private set; }
         public int OutsideViewTufts { get; private set; }
@@ -89,6 +92,22 @@ namespace Aaris.MapReview
         {
             tiles = source;
             material = blades;
+            if (resident != null && tiles != null) PartitionSlots();
+        }
+
+        private static int NearRadius(float step) => Mathf.CeilToInt(Outer / step) + 1;
+
+        // Reserve the entire wide view in both axes, even behind the
+        // camera. The island needs 13x13 entries. Its remaining 57 can
+        // retain scoped patches across pans. At the minimum 12 m step
+        // all 15x15 near entries are needed, leaving one scratch entry.
+        private void PartitionSlots()
+        {
+            int radius = 0;
+            foreach (var tile in tiles) radius = Math.Max(radius, NearRadius(tile.patchSize));
+            nearSide = Math.Min(Side, 2 * radius + 1);
+            slots = new Slot[nearSide * nearSide];
+            scopeSlots = new Slot[Side * Side + 1 - slots.Length];
         }
 
         private void OnEnable()
@@ -97,9 +116,8 @@ namespace Aaris.MapReview
                 !material || !material.enableInstancing || !material.shader.isSupported) return;
             if (slots == null)
             {
-                slots = new Slot[Side * Side];
-                // One scratch patch for the scope, independent of zoom distance.
-                resident = new Matrix4x4[(slots.Length + 1) * PatchCapacity];
+                PartitionSlots();
+                resident = new Matrix4x4[(Side * Side + 1) * PatchCapacity];
                 batch = new Matrix4x4[BatchSize];
                 planes = new Plane[6];
                 scopeEdges = new RowPlane[4];
@@ -138,6 +156,7 @@ namespace Aaris.MapReview
         {
 #if UNITY_EDITOR
             ScopeCandidates = ScopeSkipped = 0;
+            ScopeDecodedRoots = ScopeReusedRoots = 0;
             CandidateTufts = BulkSplitTufts = OutsideViewTufts = 0;
 #endif
             SubmittedTufts = SubmittedBatches = 0;
@@ -169,7 +188,7 @@ namespace Aaris.MapReview
                 Vector3 local = eye - origin;
                 float step = tile.patchSize;
                 int cx = Mathf.FloorToInt(local.x / step), cz = Mathf.FloorToInt(local.z / step);
-                int nearRadius = Mathf.CeilToInt(Outer / step) + 1;
+                int nearRadius = NearRadius(step);
                 int radius = range > Outer ? Mathf.CeilToInt(range / step) + 1 : nearRadius;
                 int x0 = Mathf.Max(0, cx - radius), x1 = Mathf.Min(tile.columns - 1, cx + radius);
                 int z0 = Mathf.Max(0, cz - radius), z1 = Mathf.Min(tile.columns - 1, cz + radius);
@@ -188,20 +207,23 @@ namespace Aaris.MapReview
                         ScopeSkipped += x1 - x0 + 1 - Math.Max(0, lastX - firstX + 1);
 #endif
                     }
-                    for (int x = firstX; x <= lastX; ++x)
+                    if (firstX > lastX) continue;
+                    int row = Wrap(baseZ + z) * nearSide;
+                    int column = Wrap(baseX + firstX);
+                    for (int x = firstX; x <= lastX; ++x, column = column + 1 == nearSide ? 0 : column + 1)
                     {
                         int patch = z * tile.columns + x;
                         int first = tile.offsets[patch], end = tile.offsets[patch + 1];
                         if (first == end) continue;
                         if (scoped && (Math.Abs(x - cx) > nearRadius || Math.Abs(z - cz) > nearRadius))
                         {
-                            AppendScopePatch(in tile, patch, first, end, origin + new Vector3(x * step, 0f, z * step),
+                            AppendScopePatch(in tile, i, patch, first, end, origin + new Vector3(x * step, 0f, z * step),
                                 eye, inverseRangeSq);
                             continue;
                         }
                         // Adjacent island tiles share one rolling cache. A turn
                         // only changes submission, never which roots are prepared.
-                        int slot = Wrap(baseZ + z) * Side + Wrap(baseX + x);
+                        int slot = row + column;
                         ref Slot cell = ref slots[slot];
                         int start = slot * PatchCapacity;
                         if (cell.tile != i + 1 || cell.patch != patch)
@@ -281,8 +303,9 @@ namespace Aaris.MapReview
 
         // The narrow cone can cross a different terrain or an unloaded
         // near-cache row. Test the entire patch before decoding any root.
-        // All matrices have been copied to the draw batch before scratch is reused.
-        private void AppendScopePatch(in Tile tile, int patch, int first, int end,
+        // A collision only costs a decode. Submitted matrices are already
+        // copied to the batch and the near cache cannot be displaced.
+        private void AppendScopePatch(in Tile tile, int tileIndex, int patch, int first, int end,
             Vector3 corner, Vector3 eye, float inverseRangeSq)
         {
             float unit = tile.height * (256f / 65535f);
@@ -295,10 +318,21 @@ namespace Aaris.MapReview
                 new Vector3(tile.patchSize + 2f * ScopePadding, high - low + 2f * ScopePadding,
                     tile.patchSize + 2f * ScopePadding));
             if (bounds.SqrDistance(eye) > drawRangeSq || !GeometryUtility.TestPlanesAABB(planes, bounds)) return;
-            var cell = new Slot { count = (end - first) / RootBytes };
+            int slot = (patch + tileIndex * (tile.offsets.Length - 1)) % scopeSlots.Length;
+            ref Slot cell = ref scopeSlots[slot];
             int start = slots.Length * PatchCapacity;
-            Fill(ref cell, start, in tile, first, end, corner);
+            start += slot * PatchCapacity;
+            bool cached = cell.tile == tileIndex + 1 && cell.patch == patch;
+            if (!cached)
+            {
+                cell.tile = tileIndex + 1;
+                cell.patch = patch;
+                cell.count = (end - first) / RootBytes;
+                Fill(ref cell, start, in tile, first, end, corner);
+            }
 #if UNITY_EDITOR
+            if (cached) ScopeReusedRoots += cell.count;
+            else ScopeDecodedRoots += cell.count;
             CandidateTufts += cell.count;
 #endif
             AppendPatch(in cell, start, eye, cell.bounds.SqrDistance(eye), inverseRangeSq);
@@ -432,7 +466,11 @@ namespace Aaris.MapReview
             else visibleBounds.Encapsulate(bounds);
         }
 
-        private static int Wrap(int value) => (value % Side + Side) % Side;
+        private int Wrap(int value)
+        {
+            int index = value % nearSide;
+            return index < 0 ? index + nearSide : index;
+        }
 
         private void Fill(ref Slot cell, int start, in Tile tile, int first, int end, Vector3 corner)
         {

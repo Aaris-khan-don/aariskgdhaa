@@ -185,6 +185,65 @@ public static class AarisDistantGrassQA
         Debug.Log($"AARIS_SCOPE_ROWS visited={visited} rejected={rejected} near={protectedNear} visible={inView}");
     }
 
+    private static Vector3 DensestPatchCentre(AarisDistantGrass.Tile tile)
+    {
+        int best = 0;
+        for (int i = 1; i < tile.offsets.Length - 1; ++i)
+            if (tile.offsets[i+1] - tile.offsets[i] > tile.offsets[best+1] - tile.offsets[best])
+                best = i;
+        return tile.terrain.transform.position + new Vector3(
+            best % tile.columns + .5f, 0f, best / tile.columns + .5f) * tile.patchSize;
+    }
+
+    // Replay the same slow pans with an empty scope cache and with reuse.
+    // Include changes of lens and tile. The near cache stays hot in both.
+    private static void CheckScopeReuse(AarisDistantGrass layer, Camera eye,
+        Action<ScriptableRenderContext, Camera> submit, Action<Camera> setScope, int matrixCount)
+    {
+        var type = typeof(AarisDistantGrass);
+        var near = (Array)type.GetField("slots", Hidden).GetValue(layer);
+        var scope = (Array)type.GetField("scopeSlots", Hidden).GetValue(layer);
+        Check(near.Length == 13 * 13 && scope.Length == 57 &&
+            matrixCount == (near.Length + scope.Length) * 64, "Unexpected island cache budget");
+        setScope(eye);
+        Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / (64f * 64f));
+        const int views = 32;
+        var reference = new Vector4[views];
+        int decoded = 0, reused = 0, samples = 0;
+        long allocated = 0;
+        foreach (var tile in Layers(layer))
+        {
+            Vector3 centre = DensestPatchCentre(tile);
+            centre.y += tile.terrain.SampleHeight(centre);
+            eye.transform.position = centre + new Vector3(0f, 8f, -140f);
+            var aim = Quaternion.LookRotation(centre - eye.transform.position);
+            for (int pass = 0; pass < 2; ++pass)
+            for (int i = 0; i < views; ++i)
+            {
+                if (pass == 0 || i == 0) Array.Clear(scope, 0, scope.Length);
+                eye.fieldOfView = i < views / 2 ? 16.43f : 8.26f;
+                eye.transform.rotation = Quaternion.Euler(0f, (i - 16) * .2f, 0f) * aim;
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                submit(default, eye);
+                allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+                var counts = new Vector4(layer.CandidateTufts, layer.SubmittedTufts,
+                    layer.OutsideViewTufts, layer.ScopeDecodedRoots + layer.ScopeReusedRoots);
+                if (pass == 0)
+                {
+                    Check(layer.ScopeReusedRoots == 0, "Unrelated patch matched the cold cache");
+                    reference[i] = counts;
+                    continue;
+                }
+                Check(counts.Equals(reference[i]), "Scope reuse changed grass coverage");
+                decoded += layer.ScopeDecodedRoots;
+                reused += layer.ScopeReusedRoots;
+                ++samples;
+            }
+        }
+        Debug.Log($"AARIS_SCOPE_REUSE samples={samples} decoded={decoded} reused={reused} managedBytes={allocated}");
+        Check(allocated == 0 && decoded > 0 && reused > 0, "Scope cache ineffective or allocating");
+    }
+
     // Exercise the real per-camera callback separately from render/readback.
     // Sample changing views and patch boundaries on every painted island tile.
     private static void CheckMovement(AarisDistantGrass layer)
@@ -209,12 +268,7 @@ public static class AarisDistantGrassQA
             eye.aspect = 16f / 9f;
             foreach (var tile in Layers(layer))
             {
-                int best = 0;
-                for (int i = 1; i < tile.offsets.Length - 1; i++)
-                    if (tile.offsets[i+1] - tile.offsets[i] > tile.offsets[best+1] - tile.offsets[best])
-                        best = i;
-                Vector3 centre = tile.terrain.transform.position + new Vector3(
-                    best % tile.columns + .5f, 0, best / tile.columns + .5f) * tile.patchSize;
+                Vector3 centre = DensestPatchCentre(tile);
                 for (int step = -8; step < 64; step++)
                 {
                     Vector3 p = centre + new Vector3((step - 32) * 1.5f, 0, (step - 32) * .5f);
@@ -272,6 +326,7 @@ public static class AarisDistantGrassQA
                 "Island traversal did not remove at least 5% collapsed roots");
             Check(splitTufts > 0 && splitTufts <= submitted, "Fully visible split path was not exercised");
             Check(allocated == 0, "Warmed camera callback allocated managed memory");
+            CheckScopeReuse(layer, eye, submit, setScope, matrices.Length);
         }
         finally
         {

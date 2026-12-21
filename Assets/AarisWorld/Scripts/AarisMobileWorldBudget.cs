@@ -118,6 +118,9 @@ namespace Aaris.MapReview
             private float slowSeconds;
             private int shareWindows, rangeDwell, targetDwell;
             private bool repeatingSlow;
+            private float lastBurst, secondBurst, thirdBurst;
+            private int burstWindows;
+            private bool repeatingBursts;
 
             private void ResetSlowShares()
             {
@@ -125,6 +128,28 @@ namespace Aaris.MapReview
                 slowSeconds = 0f;
                 shareWindows = rangeDwell = targetDwell = 0;
                 repeatingSlow = false;
+                // A refresh change can split an open window. Do not
+                // count that mixed window toward four fresh samples.
+                burstWindows = frames > 0 ? -1 : 0;
+                repeatingBursts = false;
+            }
+
+            // Two 33 ms frames and a 100 ms frame average 18 FPS. Most
+            // frames meet the deadline, but most time is spent waiting.
+            // Require repeated double presents in *each* of four windows.
+            // presentElapsed already replaces isolated 250+ ms loads with
+            // one normal interval. Sum excess seconds so a burst crossing
+            // a window boundary cannot give a short window extra weight.
+            private void ObserveGroundBursts(float budget)
+            {
+                bool uneven = longFrames >= 2 && longFrames * 2 < frames &&
+                    presentElapsed >= frames * System.Math.Max(.040f, budget * 1.10f);
+                burstWindows = uneven ? System.Math.Min(4, burstWindows + 1) : 0;
+                float excess = presentElapsed - frames * System.Math.Max(.048f, budget * 1.20f);
+                repeatingBursts = burstWindows == 4 && excess + lastBurst + secondBurst + thirdBurst >= 0f;
+                thirdBurst = secondBurst;
+                secondBurst = lastBurst;
+                lastBurst = excess;
             }
 
             private void ObserveSlowShare(bool groundProfileActive)
@@ -158,14 +183,15 @@ namespace Aaris.MapReview
                 // A timer reset during a normal GPU report is not CPU-only mode.
                 bool timingSupportsRelief = measuredGpuLoad || (cpuOnly && cpuSample);
                 if (!cpuBusy && !(cpuOnly && cpuVeto) && (HeatLimited || (slowGroundWindows >= 4 && measuredGpuLoad) ||
-                    (repeatingSlow && timingSupportsRelief) ||
+                    ((repeatingSlow || repeatingBursts) && timingSupportsRelief) ||
                     (cpuOnly && lowThroughputWindows >= 4)))
                 {
                     groundTargetHeld = true;
                     // A second reduction needs a real timing signal. A missing
                     // CPU counter is not evidence of spare CPU time.
                     if (CompactGround && timingSupportsRelief &&
-                        (groundTargetWindows == 4 || (repeatingSlow && targetDwell == 8)))
+                        (groundTargetWindows == 4 || (repeatingSlow && targetDwell == 8) ||
+                         (repeatingBursts && targetDwell >= 4)))
                         CompactTarget = true;
                 }
                 return groundTargetHeld;
@@ -393,6 +419,7 @@ namespace Aaris.MapReview
                 // Either four windows of clustered stalls or the latest
                 // overloaded window and at least two of the preceding three.
                 int prior = (severeHistory >> 1) & 7;
+                ObserveGroundBursts(budget);
                 bool clustered = HasClusteredOverload(slowWindow);
                 bool resize = clustered || (severeSamples == 4 && overloaded && (prior & (prior - 1)) != 0);
                 // Alternating 20 and 30 FPS never reaches the resize threshold
@@ -415,9 +442,10 @@ namespace Aaris.MapReview
                 // an isolated hitch cannot restart the entire cooldown.
                 if (delayRemaining > 0) delayRemaining--;
                 ObserveSlowShare(groundProfileActive);
-                bool limitDistance = resize || lowThroughputWindows >= 4 || repeatingSlow;
-                bool compact = lowThroughputWindows == 8 || (repeatingSlow && rangeDwell == 8);
-                trim |= repeatingSlow;
+                bool limitDistance = resize || lowThroughputWindows >= 4 || repeatingSlow || repeatingBursts;
+                bool compact = lowThroughputWindows == 8 || (repeatingSlow && rangeDwell == 8) ||
+                    (repeatingBursts && rangeDwell >= 4);
+                trim |= repeatingSlow || repeatingBursts;
                 if (trialWindows > 0 && ((trim && !Heavy) || (limitDistance && !LimitDistantWork) ||
                     (compact && !CompactGround) ||
                     (resize && !Severe) || (critical && !Critical)))
