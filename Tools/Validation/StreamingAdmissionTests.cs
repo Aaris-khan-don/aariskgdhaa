@@ -530,6 +530,89 @@ internal static class StreamingAdmissionTests
         Check(shots == 24 && admitted == 1, "Missed the free frame inside the burst");
     }
 
+    private static int FixedTicks(ref double remainder, float dt)
+    {
+        const double step = 2822399d / 141120000d; // TimeManager.asset
+        remainder += dt;
+        int ticks = (int)(remainder / step);
+        remainder -= ticks * step;
+        return ticks;
+    }
+
+    // Reproduce the EarlyUpdate budget, gesture preview and catch-up fence
+    // before the district stage asks for the slot. Use the project's 50 Hz
+    // fixed clock rather than assuming one physics step per presentation.
+    private static void TurnPhysicsCollisions(int hz, bool firing)
+    {
+        Configure(targetFps: 30, refreshHz: hz);
+        double remainder = .010;
+        float now = 120f, nextShot = now + .04f;
+        int first = -1, grants = 0, last = -10, shots = 0, lastShot = -10;
+        var work = AarisMobileStreamingFrameGate.Work.VisualOut;
+        for (int n = 0; n < 90; n++)
+        {
+            bool late = firing ? (n + 4) % 7 == 0 : n % 5 == 4;
+            float dt = (hz / 30) * (late ? 2 : 1) / (float)hz;
+            Frame(n + 10, dt);
+            Time.unscaledTime = now += dt;
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            int ticks = FixedTicks(ref remainder, dt);
+            bool fire = firing && now >= nextShot;
+            AarisBattleHUD.HasDueFireInput = fire;
+            ReadGesture();
+            AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(ticks);
+            if (fire)
+            {
+                lastShot = n;
+                nextShot = now + 60f / 520f;
+                shots++;
+            }
+            Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+                "Speculative work stole the turn opening");
+            bool granted = AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true);
+            Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true),
+                "Duplicate request changed the decision");
+            if (fire) AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Shot);
+            if (!granted) continue;
+            Check(ticks < 3 && n - lastShot > 1 && n - last >= 5,
+                "Retirement overlapped a reserved burst, shot, tail or previous grant");
+            if (first < 0) first = n;
+            last = n;
+            grants++;
+        }
+        AarisBattleHUD.HasDueFireInput = false;
+        Console.WriteLine("TURN_PHYSICS hz=" + hz + " shots=" + shots +
+            " first=" + first + " grants=" + grants);
+        Check(AarisMobileStreamingFrameGate.PhysicsCatchupDeferredFrames == (firing ? 13 : 18),
+            "Physics reservations changed");
+        Check(firing ? shots == 26 && grants >= 10 : first == 15 && grants == 15,
+            "Repeated physics reservations stranded district retirement");
+    }
+
+    // With 50/100 ms frames there can already be a pressure wait in
+    // progress. Counting a physics reservation as another pressure decision
+    // shifted the first eligible retirement from frame index 19 to 37.
+    private static void TurnPhysicsWithPendingPressure()
+    {
+        Configure(targetFps: 30, refreshHz: 60);
+        float now = 120f;
+        double remainder = 0;
+        for (int n = 0; n <= 19; n++)
+        {
+            float dt = n % 4 == 2 ? .100f : .050f;
+            Frame(n + 10, dt);
+            Time.unscaledTime = now += dt;
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            ReadGesture();
+            int ticks = FixedTicks(ref remainder, dt);
+            AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(ticks);
+            bool admitted = AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.VisualOut, true);
+            Check(admitted == (n == 19), "Catch-up disturbed an existing pressure wait");
+        }
+    }
+
     private static void FireDuringTurn()
     {
         var turn = AarisMobileStreamingFrameGate.FrameActivity.Turn;
@@ -541,6 +624,12 @@ internal static class StreamingAdmissionTests
         Input.touches = new[] { new Touch { phase = TouchPhase.Moved, fingerId = 8,
             position = new Vector2 { x = 940f, y = 300f } } };
         TurnPressureCollisions();
+        foreach (int hz in new[] { 60, 90, 120 })
+        {
+            TurnPhysicsCollisions(hz, false);
+            TurnPhysicsCollisions(hz, true);
+        }
+        TurnPhysicsWithPendingPressure();
         DistrictRetryDuringTurn();
         MixedPressureFireDrag(30, 90, 520, 4, 5, 5, 59, 24);
         MixedPressureFireDrag(60, 120, 660, 3, 5, 3, 87, 29);
@@ -2190,6 +2279,9 @@ internal static class StreamingAdmissionTests
         AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
         Check(AarisMobileStreamingFrameGate.SeverePhysicsCatchup, "No limit on the third physics burst");
         Frame(24);
+        AarisMobileStreamingFrameGate.ReadCompletedFrame(out int activity, out int workMask);
+        Check((activity & (int)AarisMobileStreamingFrameGate.FrameActivity.Physics) != 0 &&
+            workMask != 0, "Third burst lost its overlap with streaming");
         Check(!AarisMobileStreamingFrameGate.SeverePhysicsCatchup, "Stale physics burst before Update");
         AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(1);
         Check(!AarisMobileStreamingFrameGate.SeverePhysicsCatchup, "Ordinary physics reduced rival work");
