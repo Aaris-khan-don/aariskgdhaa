@@ -28,8 +28,8 @@ namespace Aaris.MapReview
 
         private static Task<PressureSample> pending;
         private static double sampleStartedAt, nextSampleAt, lastPressureAt = -1d;
-        private static double nextFailureWarningAt;
-        private static bool discardPending;
+        private static double nextFailureWarningAt, nextDelayWarningAt;
+        private static bool discardPending, delayReported;
 
         internal static bool RecentPressure =>
             lastPressureAt >= 0d && Time.realtimeSinceStartupAsDouble - lastPressureAt <= PollSeconds * 2d;
@@ -40,7 +40,8 @@ namespace Aaris.MapReview
             // A blocked system call can outlive a match. Drain it without
             // starting a second worker or publishing the old match's result.
             discardPending = pending != null;
-            sampleStartedAt = nextSampleAt = 0f;
+            if (!discardPending) sampleStartedAt = 0d;
+            nextSampleAt = nextDelayWarningAt = 0d;
             lastPressureAt = -1f;
             nextFailureWarningAt = 0f;
             FailureCount = 0;
@@ -53,7 +54,14 @@ namespace Aaris.MapReview
             double now = Time.realtimeSinceStartupAsDouble;
             if (pending != null)
             {
-                if (!pending.IsCompleted) return false;
+                if (!pending.IsCompleted)
+                {
+                    // Binder can't safely be cancelled. Keep the single worker
+                    // across match resets and report a prolonged wait once.
+                    if (!delayReported && now - sampleStartedAt >= RetryAfterFailureSeconds)
+                        WarnDelay("pending", now);
+                    return false;
+                }
                 PressureSample sample;
                 try { sample = pending.GetAwaiter().GetResult(); }
                 catch (Exception ex)
@@ -73,7 +81,11 @@ namespace Aaris.MapReview
                 nextSampleAt = !sample.available ? now + RetryAfterFailureSeconds :
                     fresh ? sampleStartedAt + PollSeconds : now + PollSeconds;
                 // An unknown observation cannot clear a still-recent signal.
-                if (!fresh) return false;
+                if (!fresh)
+                {
+                    if (sample.available && !delayReported) WarnDelay("stale", now);
+                    return false;
+                }
                 pressure = sample.pressure;
                 // Use the same clock as the freshness check. A delayed
                 // coroutine or frame must not extend the eviction window.
@@ -90,6 +102,7 @@ namespace Aaris.MapReview
                 if (activity != null)
                 {
                     sampleStartedAt = now;
+                    delayReported = false;
                     pending = AarisAndroidWorker.Run(activity, ReadPressure,
                         PressureSample.Unavailable("jni-attach"));
                     return false;
@@ -102,6 +115,15 @@ namespace Aaris.MapReview
             }
             nextSampleAt = now + RetryAfterFailureSeconds;
             return false;
+        }
+
+        private static void WarnDelay(string state, double now)
+        {
+            // A late reply or a paused game is not evidence of an API error.
+            if (now < nextDelayWarningAt) return;
+            nextDelayWarningAt = now + 60d;
+            delayReported = true;
+            Debug.LogWarning("Aaris Android memory sample " + state);
         }
 
         private static void RecordFailure(string code, double now)
@@ -131,11 +153,14 @@ namespace Aaris.MapReview
 
                     if (!low && available <= 0L)
                         return PressureSample.Unavailable("invalid-available-memory");
-                    if (!low && threshold < 0L)
+                    // With a missing threshold the absolute floor can still
+                    // prove pressure, but cannot establish recovery.
+                    if (!low && (threshold < 0L ||
+                        (threshold == 0L && available > MinimumSoftHeadroomBytes)))
                         return PressureSample.Unavailable("invalid-memory-threshold");
-                    // Subtract two positive values instead of adding to a
+                    // Subtract nonnegative values instead of adding to a
                     // potentially malformed, near-Int64.MaxValue threshold.
-                    bool nearThreshold = threshold > 0L && available > 0L &&
+                    bool nearThreshold = threshold >= 0L && available > 0L &&
                         available - threshold <= Math.Max(threshold / 2L, MinimumSoftHeadroomBytes);
                     return new PressureSample { available = true,
                         pressure = low || nearThreshold };

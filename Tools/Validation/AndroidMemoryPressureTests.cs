@@ -215,6 +215,8 @@ static class Tests
         AndroidJavaObject.Low = true;
         Check(!BeginAndConsume(6, false), "stale result cannot reclaim");
         Check(!AarisAndroidMemoryPressure.RecentPressure, "stale recent pressure");
+        Check(Debug.Warnings.Count == 1 && Debug.Warnings[0].Contains("stale") &&
+            AarisAndroidMemoryPressure.FailureCount == 0, "late sample diagnostics");
     }
 
     static void QueryFailure()
@@ -291,6 +293,12 @@ static class Tests
         Check(SpinWait.SpinUntil(() => AndroidJavaObject.Queries == 1, 3000), "blocked query started");
         Task original = Pending();
 
+        Time.realtimeSinceStartupAsDouble = 29;
+        Check(!AarisAndroidMemoryPressure.TrySample(out result) && Debug.Warnings.Count == 0,
+            "brief worker delay is not a stall");
+        Time.realtimeSinceStartupAsDouble = 30;
+        Check(!AarisAndroidMemoryPressure.TrySample(out result) && Debug.Warnings.Count == 1 &&
+            Debug.Warnings[0].Contains("pending"), "stalled worker must become visible");
         Time.realtimeSinceStartupAsDouble = 100;
         for (int i = 0; i < 10000; i++)
             Check(!AarisAndroidMemoryPressure.TrySample(out result), "blocked worker nonblocking");
@@ -305,6 +313,7 @@ static class Tests
         gate.Dispose();
         AndroidJavaObject.Gate = null;
         Check(AarisAndroidMemoryPressure.FailureCount == 0, "stale is not API failure");
+        Check(Debug.Warnings.Count == 1, "one warning per stalled request, including late completion");
     }
 
     static void PreviousMatchCannotPublish()
@@ -315,11 +324,17 @@ static class Tests
             AndroidJavaObject.Gate = gate;
             AndroidJavaObject.Low = true;
             bool value;
+            Time.realtimeSinceStartupAsDouble = 120;
             Check(!AarisAndroidMemoryPressure.TrySample(out value), "start prior match");
             Task old = Pending();
             typeof(AarisAndroidMemoryPressure).GetMethod("Reset", Hidden).Invoke(null, null);
+            Time.realtimeSinceStartupAsDouble = 125;
             Check(!AarisAndroidMemoryPressure.TrySample(out value) && ReferenceEquals(old, Pending()),
                 "reset started a second worker");
+            Check(Debug.Warnings.Count == 0, "reset invented a stall");
+            Time.realtimeSinceStartupAsDouble = 151;
+            Check(!AarisAndroidMemoryPressure.TrySample(out value) && Debug.Warnings.Count == 1 &&
+                ReferenceEquals(old, Pending()), "prior worker stall hidden across reset");
             gate.Set();
             Ready();
             Check(!AarisAndroidMemoryPressure.TrySample(out value) && !value &&
@@ -374,8 +389,29 @@ static class Tests
             "negative threshold incorrectly cleared pressure");
     }
 
+    static void ZeroThreshold()
+    {
+        Reset();
+        AndroidJavaObject.Threshold = 0;
+        AndroidJavaObject.Available = 64L * 1024 * 1024;
+        Check(BeginAndConsume(), "zero threshold bypassed the absolute headroom floor");
+        Time.realtimeSinceStartupAsDouble = 5;
+        AndroidJavaObject.Available = 128L * 1024 * 1024;
+        Check(BeginAndConsume(6), "absolute headroom boundary");
+        Time.realtimeSinceStartupAsDouble = 10;
+        AndroidJavaObject.Available++;
+        Check(!BeginAndConsume(11, false) && AarisAndroidMemoryPressure.RecentPressure &&
+            AarisAndroidMemoryPressure.LastFailureCode == "invalid-memory-threshold",
+            "unknown threshold cannot prove recovery");
+        Reset();
+        AndroidJavaObject.Threshold = 0;
+        AndroidJavaObject.Low = true;
+        Check(BeginAndConsume(), "zero threshold masked explicit low memory");
+    }
+
     public static int Main()
     {
+        ZeroThreshold();
         HealthyMemorySample();
         OsLowMemorySample();
         SoftHeadroomSample();
