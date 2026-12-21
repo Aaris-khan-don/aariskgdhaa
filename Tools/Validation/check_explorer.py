@@ -155,7 +155,18 @@ def check(require_native=False):
         authored_houses={(h['scene'],h['name'])
                          for h in json.loads(authoring_path.read_text())['houses']}
     for scene,name,d in lods:
-        expected=[.11,.045,.008] if (scene,name) in authored_houses else [.22,.07,.0025]
+        residential=(scene,name) in authored_houses
+        if scene.startswith('Assets/AarisWorld/Scenes/Chunks/'):
+            # Keep the two original switch points at the centers of
+            # reversible 10% bands. Only the persistent proxy can replace
+            # the last level of a loaded district building.
+            assert d['m_FadeMode']==1 and d['m_AnimateCrossFading']==0,(scene,name,'Distance fade required')
+            expected=[.1045,.04275,0] if residential else [.209,.0665,0]
+            widths=[.01228364,.07287449,0] if residential else [.0278129,.04912281,0]
+            actual_widths=[level['fadeTransitionWidth'] for level in d['m_LODs']]
+            assert actual_widths==widths,(scene,name,'Building LOD band changed',actual_widths,widths)
+        else:
+            expected=[.11,.045,.008] if residential else [.22,.07,.0025]
         actual=[level['screenRelativeHeight'] for level in d['m_LODs']]
         assert actual==expected,(scene,name,'Building LOD profile changed',actual,expected)
     check_midday_sky()
