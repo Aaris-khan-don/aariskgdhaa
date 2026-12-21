@@ -149,9 +149,26 @@ namespace Aaris.MapReview
                 bool cadenceChanged = budget != observedBudget ||
                     System.Math.Abs(observedRefresh - RefreshSeconds) > .00025f;
                 if (!continuous || cadenceChanged || !(elapsed > 0f && elapsed < 2f))
+                {
                     recentStalls = 0;
+                    lastSpeculativeStall = speculativeHoldThroughFrame = -1;
+                }
                 else
+                {
                     recentStalls = ((recentStalls << 1) | (elapsed >= 1.95f * budget ? 1u : 0u)) & 0x00FFFFFFu;
+                    // The interval belongs to the preceding frame. If two
+                    // consecutive speculative starts coincide with separate
+                    // stall onsets, space the next one six frames from the
+                    // last. A successful retry clears the streak. This is a
+                    // scheduling hint, not proof that the import was slow.
+                    if (lastSpeculativeFrame >= 0 && lastSpeculativeFrame == frame - 1)
+                    {
+                        bool onset = (recentStalls & 3u) == 1u;
+                        if (onset && lastSpeculativeStall >= 0 && frame - lastSpeculativeStall < 24)
+                            speculativeHoldThroughFrame = lastSpeculativeFrame + 5;
+                        lastSpeculativeStall = onset ? frame : -1;
+                    }
+                }
                 if (cadenceChanged || elapsed >= LongHitchThresholdSeconds)
                 {
                     observedBudget = budget;
@@ -250,6 +267,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             missedFrameDebt = 0;
             recentMisses = recentStalls = 0;
+            lastSpeculativeStall = speculativeHoldThroughFrame = -1;
             measuredRecoveryFrame = -1;
             periodicStallsThroughFrame = districtHoldThroughFrame = -1;
             severeNextFrame = false;
@@ -697,6 +715,7 @@ namespace Aaris.MapReview
         internal static bool LimitViewPrefetch => missedFrameDebt >= 16 || RecurringStalls ||
             (periodicStallsThroughFrame >= 0 && Time.frameCount <= periodicStallsThroughFrame);
         private static int lastSpeculativeFrame = -1;
+        private static int lastSpeculativeStall = -1, speculativeHoldThroughFrame = -1;
         private static int measuredRecoveryFrame = -1;
         internal static int ThermalSpacingDeferredAttempts { get; private set; }
         // One frame of native retirement after a streamed hierarchy is destroyed.
@@ -1631,6 +1650,7 @@ namespace Aaris.MapReview
                 }
                 if (!urgentScene && !due)
                 {
+                    if (frame <= speculativeHoldThroughFrame) return false;
                     // Two or more late presents in the last 24 frames, or a
                     // steady camera drag. Leave room between model builds
                     // without stopping progress during continuous movement.

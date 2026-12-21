@@ -163,6 +163,9 @@ def check_distant_grass():
     assert outer == 72 and "MaxScopeRange = 260f" in source
     assert "ReferenceEquals(camera, scopeCamera)" in source
     assert "int start = slots.Length * PatchCapacity;" in source
+    assert "scopeSlots = new Slot[Side * Side + 1 - slots.Length]" in source
+    assert "cell.tile == tileIndex + 1 && cell.patch == patch" in source
+    assert "resident = new Matrix4x4[(Side * Side + 1) * PatchCapacity]" in source
     assert "heightBands[band] = Math.Min(heightBands[band], high)" in bake
     assert "heightBands[band + 1] = Math.Max(heightBands[band + 1], high)" in bake
     for elevation in range(65536):
@@ -170,9 +173,22 @@ def check_distant_grass():
         assert low <= elevation < low + 256
     for step in (12, 1000 / 64):
         radius = math.ceil(outer / step) + 1
+        near_side = radius * 2 + 1
+        assert side**2 + 1 - near_side**2 == (1 if step == 12 else 57)
         for centre in (-64, -1, 0, 1, 63, 64):
             indices = range(centre - radius, centre + radius + 1)
             assert len({i % side for i in indices}) == len(indices)
+            for lead in (0, 1, 11, 17):
+                # A scoped row can begin before the near square. Empty
+                # patches and clipped entries must still advance the column.
+                column = (indices.start - lead) % near_side
+                occupied = set()
+                for x in range(indices.start - lead, indices.stop):
+                    if x in indices:
+                        assert column == x % near_side
+                        occupied.add(column)
+                    column = 0 if column + 1 == near_side else column + 1
+                assert len(occupied) == near_side
             assert radius * step >= outer + step
 
     def ramp(value):
