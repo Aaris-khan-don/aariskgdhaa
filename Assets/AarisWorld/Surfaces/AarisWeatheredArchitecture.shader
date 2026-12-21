@@ -20,6 +20,17 @@ Shader "Aaris/Mobile Weathered Architecture"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Packing.hlsl"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+        #if defined(LOD_FADE_CROSSFADE)
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
+        #endif
+        // Match URP Lit's complementary coverage in every pass. The two
+        // meshes keep their opaque lighting and authored material colors.
+        void ArchitectureFade(float4 positionCS)
+        {
+            #if defined(LOD_FADE_CROSSFADE)
+                LODFadeCrossFade(positionCS);
+            #endif
+        }
         CBUFFER_START(UnityPerMaterial)
             float4 _BaseMap_ST;
             half4 _BaseColor;
@@ -113,6 +124,7 @@ Shader "Aaris/Mobile Weathered Architecture"
             #pragma target 3.0
             #pragma vertex ArchitectureVertex
             #pragma fragment ArchitectureFragment
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
             #pragma multi_compile_fog
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
@@ -121,6 +133,7 @@ Shader "Aaris/Mobile Weathered Architecture"
             half4 ArchitectureFragment(Varyings input) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(input);
+                ArchitectureFade(input.positionCS);
                 half3 n = ArchitectureNormal(input);
                 half3 surface = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).rgb;
                 // Painted plaster keeps the scanned wear/roughness while its
@@ -168,14 +181,22 @@ Shader "Aaris/Mobile Weathered Architecture"
             #pragma target 3.0
             #pragma vertex ShadowVertex
             #pragma fragment ShadowFragment
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
             float3 _LightDirection;
             float3 _LightPosition;
-            float4 ShadowVertex(Attributes input) : SV_POSITION
+            struct ShadowVaryings
             {
+                float4 positionCS : SV_POSITION;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+            ShadowVaryings ShadowVertex(Attributes input)
+            {
+                ShadowVaryings output = (ShadowVaryings)0;
                 UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_TRANSFER_INSTANCE_ID(input, output);
                 float3 p = TransformObjectToWorld(input.positionOS.xyz);
                 float3 n = TransformObjectToWorldNormal(input.normalOS);
                 #if defined(_CASTING_PUNCTUAL_LIGHT_SHADOW)
@@ -189,9 +210,15 @@ Shader "Aaris/Mobile Weathered Architecture"
                 #else
                     clip.z = max(clip.z, UNITY_NEAR_CLIP_VALUE * clip.w);
                 #endif
-                return clip;
+                output.positionCS = clip;
+                return output;
             }
-            half4 ShadowFragment() : SV_Target { return 0; }
+            half4 ShadowFragment(ShadowVaryings input) : SV_Target
+            {
+                UNITY_SETUP_INSTANCE_ID(input);
+                ArchitectureFade(input.positionCS);
+                return 0;
+            }
             ENDHLSL
         }
         Pass
@@ -203,8 +230,14 @@ Shader "Aaris/Mobile Weathered Architecture"
             #pragma target 3.0
             #pragma vertex ArchitectureVertex
             #pragma fragment DepthFragment
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
-            half4 DepthFragment(Varyings input) : SV_Target { return input.positionCS.z; }
+            half4 DepthFragment(Varyings input) : SV_Target
+            {
+                UNITY_SETUP_INSTANCE_ID(input);
+                ArchitectureFade(input.positionCS);
+                return input.positionCS.z;
+            }
             ENDHLSL
         }
         Pass
@@ -216,10 +249,13 @@ Shader "Aaris/Mobile Weathered Architecture"
             #pragma target 3.0
             #pragma vertex ArchitectureVertex
             #pragma fragment NormalsFragment
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
             #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
             half4 NormalsFragment(Varyings input) : SV_Target
             {
+                UNITY_SETUP_INSTANCE_ID(input);
+                ArchitectureFade(input.positionCS);
                 half3 n = ArchitectureNormal(input);
                 #if defined(_GBUFFER_NORMALS_OCT)
                     float2 oct = PackNormalOctQuadEncode(n);

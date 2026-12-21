@@ -7,6 +7,7 @@ using System.Reflection;
 using Aaris.MapReview;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.Rendering;
 
 namespace UnityEngine
 {
@@ -21,6 +22,34 @@ namespace UnityEngine
         public RuntimeInitializeOnLoadMethodAttribute(RuntimeInitializeLoadType loadType) { }
     }
     public class MonoBehaviour { public bool isActiveAndEnabled = true; }
+    public class Transform { public Vector3 position; }
+    public class Camera
+    {
+        public Transform transform = new Transform();
+        public float fieldOfView = 60, aspect = 1.8f;
+        public bool orthographic;
+        public float facing = 1, offset;
+    }
+    public struct Plane { public Vector3 normal; public float distance; }
+    public static class Mathf { public static float Abs(float v) => Math.Abs(v); }
+    public static class GeometryUtility
+    {
+        public static int tests;
+        // A one-dimensional slice of the view. Move its near edge or
+        // reverse its normal without moving the camera.
+        public static void CalculateFrustumPlanes(Camera view, Plane[] planes)
+        {
+            for (int i = 0; i < 6; ++i)
+                planes[i] = new Plane { normal = new Vector3 { x = view.facing }, distance = view.offset };
+        }
+        public static bool TestPlanesAABB(Plane[] planes, Bounds bounds)
+        {
+            tests++;
+            foreach (Plane p in planes)
+                if (p.normal.x * bounds.nearest + p.distance < 0) return false;
+            return true;
+        }
+    }
     public struct Vector3
     {
         public float x;
@@ -46,6 +75,20 @@ namespace UnityEngine
         {
             get { reads++; return visible; }
             set { visible = value; }
+        }
+    }
+}
+
+namespace UnityEngine.Rendering
+{
+    public struct ScriptableRenderContext { }
+    public static class RenderPipelineManager
+    {
+        public static event Action<ScriptableRenderContext, Camera> beginCameraRendering;
+        public static int Subscribers => beginCameraRendering == null ? 0 : beginCameraRendering.GetInvocationList().Length;
+        public static void Render(Camera view)
+        {
+            if (beginCameraRendering != null) beginCameraRendering(new ScriptableRenderContext(), view);
         }
     }
 }
@@ -296,6 +339,49 @@ internal static class WorldChunkFallbackVisibilityTests
         AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
         AarisChunkHlodGroup.LimitDistantProxies(false, default(Vector3));
         Assert(!proxy.forceRenderingOff, "Zoom or recovery left a district hidden");
+        var lens = new Camera();
+        var otherLens = new Camera { facing = -1 };
+        AarisChunkHlodGroup.LimitOutsideView(lens);
+        AarisChunkHlodGroup.LimitOutsideView(lens);
+        Assert(RenderPipelineManager.Subscribers == 1, "Repeated pressure double-bound the camera");
+        RenderPipelineManager.Render(lens);
+        Assert(!proxy.forceRenderingOff, "Pressure deleted an on-screen building");
+        RenderPipelineManager.Render(otherLens);
+        Assert(!proxy.forceRenderingOff, "Warmup view changed the skyline");
+        lens.facing = -1;
+        RenderPipelineManager.Render(lens);
+        Assert(proxy.forceRenderingOff, "Offscreen pressure limit lost");
+        int scans = GeometryUtility.tests;
+        for (int i = 0; i < 30; ++i)
+        {
+            lens.offset = i * .5f;
+            RenderPipelineManager.Render(lens);
+        }
+        Assert(GeometryUtility.tests == scans, "Small camera jitter rescanned groups");
+        lens.offset = 750;
+        RenderPipelineManager.Render(lens);
+        Assert(!proxy.forceRenderingOff, "Approaching edge did not reveal early");
+        lens.offset = 0;
+        RenderPipelineManager.Render(lens);
+        Assert(proxy.forceRenderingOff, "Moving offscreen left a stale protected view");
+        lens.facing = 1;
+        RenderPipelineManager.Render(lens);
+        Assert(!proxy.forceRenderingOff, "Turn in place did not restore the group before culling");
+        AarisChunkHlodGroup.LimitOutsideView(otherLens);
+        RenderPipelineManager.Render(otherLens);
+        Assert(proxy.forceRenderingOff && RenderPipelineManager.Subscribers == 1, "Camera replacement failed");
+        otherLens.fieldOfView = 28;
+        RenderPipelineManager.Render(otherLens);
+        Assert(!proxy.forceRenderingOff && RenderPipelineManager.Subscribers == 0, "Late zoom kept exclusions");
+        otherLens.fieldOfView = 60;
+        AarisChunkHlodGroup.LimitOutsideView(otherLens);
+        RenderPipelineManager.Render(otherLens);
+        otherLens.offset = float.NaN;
+        RenderPipelineManager.Render(otherLens);
+        Assert(!proxy.forceRenderingOff && !AarisChunkHlodGroup.Limited, "Invalid planes did not fail open");
+        AarisChunkHlodGroup.LimitOutsideView(lens);
+        AarisChunkHlodGroup.LimitOutsideView(null);
+        Assert(RenderPipelineManager.Subscribers == 0, "Lost camera retained callback");
         proxy.forceRenderingOff = true;
         AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
         AarisChunkHlodGroup.LimitDistantProxies(false, default(Vector3));

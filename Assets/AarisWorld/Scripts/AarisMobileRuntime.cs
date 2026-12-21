@@ -1264,9 +1264,8 @@ namespace Aaris.MapReview
             Camera camera = ground ? scopedViewPlayer.AimCamera : null;
             bool wide = camera != null && camera.isActiveAndEnabled && !camera.orthographic &&
                 camera.fieldOfView >= 50f && scopedViewPlayer.AimLookScale >= .95f;
-            // A smaller target does not reduce geometry or draw submissions.
-            // Trim distant submissions even when the CPU vetoed a resize.
-            // Bring them back separately from growing the target or tree range.
+            // Keep the skyline in the final view even under sustained load.
+            // Only offscreen exclusions can wait behind other recovery work.
             // Flight, zoom and an unknown camera always restore immediately.
             bool hideDistant = worldPressure.LimitDistantWork && wide;
             bool holdGrowth = worldPressure.RecoveryBlocked || AarisMobileStreamingFrameGate.CameraTurning;
@@ -1278,7 +1277,7 @@ namespace Aaris.MapReview
                 hideDistant = true;
                 worldPressure.DeferRecovery();
             }
-            AarisChunkHlodGroup.LimitDistantProxies(hideDistant, hideDistant ? camera.transform.position : default);
+            AarisChunkHlodGroup.LimitOutsideView(hideDistant ? camera : null);
             if (!manageRange || Time.timeScale <= 0f) return;
             int tier = wide ? (worldPressure.Critical ? 2 : worldPressure.LimitDistantWork ? 1 : 0) : 0;
             // A lens change must preserve visibility immediately. Ordinary

@@ -236,20 +236,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: 0, y: 8.10007, z: 0}
   m_Size: 72.31038
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.22
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.209
+    fadeTransitionWidth: 0.0278129
     renderers:
     - renderer: {fileID: 10407}
-  - screenRelativeHeight: 0.07
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.0665
+    fadeTransitionWidth: 0.04912281
     renderers:
     - renderer: {fileID: 200395}
-  - screenRelativeHeight: 0.0025
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 200407}
   m_Enabled: 1
@@ -363,20 +363,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: 0, y: 4.2, z: 0}
   m_Size: 30.5
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.22
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.209
+    fadeTransitionWidth: 0.0278129
     renderers:
     - renderer: {fileID: 10421}
-  - screenRelativeHeight: 0.07
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.0665
+    fadeTransitionWidth: 0.04912281
     renderers:
     - renderer: {fileID: 200419}
-  - screenRelativeHeight: 0.0025
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 200431}
   m_Enabled: 1
@@ -485,20 +485,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: 0, y: 3.7306266, z: -0.11831045}
   m_Size: 10.790167
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.11
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.1045
+    fadeTransitionWidth: 0.01228364
     renderers:
     - renderer: {fileID: 10435}
-  - screenRelativeHeight: 0.045
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.04275
+    fadeTransitionWidth: 0.07287449
     renderers:
     - renderer: {fileID: 200443}
-  - screenRelativeHeight: 0.008
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 200455}
   m_Enabled: 1

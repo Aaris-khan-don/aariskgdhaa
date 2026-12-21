@@ -231,20 +231,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: 0, y: 4.2328787, z: 0}
   m_Size: 9.910001
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.22
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.209
+    fadeTransitionWidth: 0.0278129
     renderers:
     - renderer: {fileID: 10267}
-  - screenRelativeHeight: 0.07
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.0665
+    fadeTransitionWidth: 0.04912281
     renderers:
     - renderer: {fileID: 200155}
-  - screenRelativeHeight: 0.0025
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 200167}
   m_Enabled: 1
@@ -353,20 +353,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: 0, y: 2.1718202, z: -0.09684706}
   m_Size: 14.586529
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.11
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.1045
+    fadeTransitionWidth: 0.01228364
     renderers:
     - renderer: {fileID: 10281}
-  - screenRelativeHeight: 0.045
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.04275
+    fadeTransitionWidth: 0.07287449
     renderers:
     - renderer: {fileID: 200179}
-  - screenRelativeHeight: 0.008
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 200191}
   m_Enabled: 1
@@ -475,20 +475,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: 0, y: 3.889637, z: -0.118309975}
   m_Size: 16.504456
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.11
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.1045
+    fadeTransitionWidth: 0.01228364
     renderers:
     - renderer: {fileID: 10295}
-  - screenRelativeHeight: 0.045
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.04275
+    fadeTransitionWidth: 0.07287449
     renderers:
     - renderer: {fileID: 200203}
-  - screenRelativeHeight: 0.008
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 200215}
   m_Enabled: 1
@@ -597,20 +597,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: 0, y: 2.8482149, z: -0.11831045}
   m_Size: 10.790167
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.11
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.1045
+    fadeTransitionWidth: 0.01228364
     renderers:
     - renderer: {fileID: 10309}
-  - screenRelativeHeight: 0.045
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.04275
+    fadeTransitionWidth: 0.07287449
     renderers:
     - renderer: {fileID: 200227}
-  - screenRelativeHeight: 0.008
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 200239}
   m_Enabled: 1
@@ -719,20 +719,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: -0.13914013, y: 1.6055863, z: -0.11312866}
   m_Size: 15.900438
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.11
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.1045
+    fadeTransitionWidth: 0.01228364
     renderers:
     - renderer: {fileID: 10323}
-  - screenRelativeHeight: 0.045
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.04275
+    fadeTransitionWidth: 0.07287449
     renderers:
     - renderer: {fileID: 200251}
-  - screenRelativeHeight: 0.008
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 200263}
   m_Enabled: 1
@@ -1774,20 +1774,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: 0, y: 1.6399999, z: 0}
   m_Size: 18.51997
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.11
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.1045
+    fadeTransitionWidth: 0.01228364
     renderers:
     - renderer: {fileID: 920203}
-  - screenRelativeHeight: 0.045
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.04275
+    fadeTransitionWidth: 0.07287449
     renderers:
     - renderer: {fileID: 920209}
-  - screenRelativeHeight: 0.008
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 920213}
   m_Enabled: 1
@@ -2078,20 +2078,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: 0, y: 3.049874, z: -0.18250656}
   m_Size: 18.884987
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.11
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.1045
+    fadeTransitionWidth: 0.01228364
     renderers:
     - renderer: {fileID: 930303}
-  - screenRelativeHeight: 0.045
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.04275
+    fadeTransitionWidth: 0.07287449
     renderers:
     - renderer: {fileID: 930309}
-  - screenRelativeHeight: 0.008
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 930313}
   m_Enabled: 1
@@ -2384,20 +2384,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: -0.15374994, y: 3.1899993, z: -0.13250732}
   m_Size: 18.784992
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.11
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.1045
+    fadeTransitionWidth: 0.01228364
     renderers:
     - renderer: {fileID: 930403}
-  - screenRelativeHeight: 0.045
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.04275
+    fadeTransitionWidth: 0.07287449
     renderers:
     - renderer: {fileID: 930409}
-  - screenRelativeHeight: 0.008
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 930413}
   m_Enabled: 1
@@ -2690,20 +2690,20 @@ LODGroup:
   serializedVersion: 2
   m_LocalReferencePoint: {x: -0.15374994, y: 1.7741728, z: -0.12500763}
   m_Size: 18.769985
-  m_FadeMode: 0
+  m_FadeMode: 1
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
   m_LODs:
-  - screenRelativeHeight: 0.11
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.1045
+    fadeTransitionWidth: 0.01228364
     renderers:
     - renderer: {fileID: 930503}
-  - screenRelativeHeight: 0.045
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0.04275
+    fadeTransitionWidth: 0.07287449
     renderers:
     - renderer: {fileID: 930509}
-  - screenRelativeHeight: 0.008
-    fadeTransitionWidth: 0.12
+  - screenRelativeHeight: 0
+    fadeTransitionWidth: 0
     renderers:
     - renderer: {fileID: 930513}
   m_Enabled: 1

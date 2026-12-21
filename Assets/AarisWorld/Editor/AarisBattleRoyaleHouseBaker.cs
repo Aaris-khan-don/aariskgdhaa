@@ -613,7 +613,17 @@ namespace Aaris.MapReview.Editor
                         traversal.SetRoutes(geometry.traversalRoutes.Select(r => new AarisArchitecturalTraversal.Route { kind = r.kind, points = r.points, clearWidth = r.clearWidth }).ToArray());
                         traversal.SetVaultLinks(entry.row.vaultLinks);
                         var lod = entry.root.GetComponent<LODGroup>();
-                        LOD[] levels = lod.GetLODs(); levels[0].screenRelativeTransitionHeight = .11f; levels[1].screenRelativeTransitionHeight = .045f; levels[2].screenRelativeTransitionHeight = .008f;
+                        // Match the saved district bands. Width is a fraction
+                        // of the interval from the previous lower threshold.
+                        LOD[] levels = lod.GetLODs();
+                        lod.fadeMode = LODFadeMode.CrossFade;
+                        lod.animateCrossFading = false;
+                        levels[0].screenRelativeTransitionHeight = .1045f;
+                        levels[0].fadeTransitionWidth = .01228364f;
+                        levels[1].screenRelativeTransitionHeight = .04275f;
+                        levels[1].fadeTransitionWidth = .07287449f;
+                        levels[2].screenRelativeTransitionHeight = 0f;
+                        levels[2].fadeTransitionWidth = 0f;
                         lod.SetLODs(levels); lod.RecalculateBounds();
                         Require(GlobalObjectId.GetGlobalObjectIdSlow(entry.collider).ToString() == entry.row.colliderId,"collider identity changed");
                         Require(SamePose(entry.root.transform,entry.collider.transform) && SamePose(entry.farRenderer.transform,entry.renderers[2].transform),"authored world pose changed");
