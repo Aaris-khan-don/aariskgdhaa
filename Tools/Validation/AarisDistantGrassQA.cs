@@ -42,13 +42,18 @@ public static class AarisDistantGrassQA
     // The same instance transform selects a silhouette in both GPU passes.
     // Check the actual stream, including slots that were occupied by a
     // different kind of plant before the camera crossed a patch boundary.
+    private delegate bool PlaneTest(in Matrix4x4 matrix, in Plane plane);
+
     private static void CheckResidentBounds(AarisDistantGrass layer, Matrix4x4[] matrices)
     {
         var mesh = (Mesh)typeof(AarisDistantGrass).GetField("tuft", Hidden).GetValue(layer);
         Check(mesh.vertexCount == 48, "Unexpected distant vertex budget");
         var slots = (Array)typeof(AarisDistantGrass).GetField("slots", Hidden).GetValue(layer);
         var type = slots.GetType().GetElementType();
-        int slot = 0;
+        var outside = (PlaneTest)typeof(AarisDistantGrass)
+            .GetMethod("OutsidePlane", BindingFlags.Static | BindingFlags.NonPublic)
+            .CreateDelegate(typeof(PlaneTest));
+        int slot = 0, tested = 0;
         foreach (var cell in slots)
         {
             int count = (int)type.GetField("count").GetValue(cell);
@@ -63,9 +68,21 @@ public static class AarisDistantGrassQA
                     "Degenerate or stale silhouette rotation");
                 Check(envelope <= radius && bounds.Contains(new Vector3(m.m03, m.m13, m.m23)),
                     "Foreground silhouette can cross the rejection plane");
+                // Rotate the plane through each real plant's enclosing sphere.
+                // Even a grazing tip must survive. Beyond the guard the
+                // neighbour's larger radius must no longer keep it alive.
+                Vector3 n = Quaternion.Euler(i * 17f, slot * 23f, 0f) * Vector3.forward;
+                float offset = -Vector3.Dot(n, new Vector3(m.m03, m.m13, m.m23)) - envelope;
+                var touching = new Plane(n, offset);
+                var beyond = new Plane(n, offset - .04f);
+                Check(!outside(in m, in touching) && outside(in m, in beyond),
+                    "Root bound did not preserve grazing coverage");
+                ++tested;
             }
             slot++;
         }
+        Check(tested > 0, "No real instance bounds tested");
+        Debug.Log($"AARIS_GRASS_PLANES roots={tested}");
     }
 
     // Verify the actual runtime predicate in both normal and scoped views.

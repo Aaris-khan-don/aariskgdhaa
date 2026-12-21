@@ -316,7 +316,7 @@ namespace Aaris.MapReview
             float farthestSq = x * x + y * y + z * z;
             // Leave a small rounding margin at both shader cutoffs.
             if (farthestSq * inverseRangeSq < .2499f) return;
-            int edge = CuttingPlane(cell.bounds);
+            int edge = CuttingPlane(cell.bounds, out int other);
             if (edge < 0 && nearestSq * inverseRangeSq >= .25f && farthestSq <= drawRangeSq)
             {
                 // Every root is already known to be eligible. Even when the
@@ -329,8 +329,7 @@ namespace Aaris.MapReview
             // Filter boundary patches and use the remaining room in each
             // batch, including when one patch straddles two draw calls.
             Plane plane = edge < 0 ? default : planes[edge];
-            Vector3 normal = plane.normal;
-            float limit = -plane.distance - cell.radius;
+            Plane second = other < 0 ? default : planes[other];
             bool included = false;
             for (int k = start; k < start + cell.count; ++k)
             {
@@ -338,7 +337,8 @@ namespace Aaris.MapReview
                 float dx = m.m03 - eye.x, dy = m.m13 - eye.y, dz = m.m23 - eye.z;
                 float d2 = dx * dx + dy * dy + dz * dz;
                 if (IsCollapsed(d2, inverseRangeSq, drawRangeSq)) continue;
-                if (edge >= 0 && m.m03 * normal.x + m.m13 * normal.y + m.m23 * normal.z < limit)
+                if ((edge >= 0 && OutsidePlane(in m, in plane)) ||
+                    (other >= 0 && OutsidePlane(in m, in second)))
                 {
 #if UNITY_EDITOR
                     OutsideViewTufts++;
@@ -359,23 +359,45 @@ namespace Aaris.MapReview
             }
         }
 
-        // A cluster crossing one edge used to submit even the roots on the
-        // other side of that edge. Only test the most restrictive side plane.
-        // At corners this can leave extra work, but cannot discard a visible
-        // blade. Use the largest enclosing sphere of the patch's plants.
-        private int CuttingPlane(Bounds bounds)
+        // At narrow FOV a patch often crosses two sides. Bound the work
+        // to those two, retaining the bulk copy for wholly interior patches.
+        private int CuttingPlane(Bounds bounds, out int other)
         {
             Vector3 centre = bounds.center;
-            float closest = float.PositiveInfinity;
-            int edge = -1;
+            float closest = float.PositiveInfinity, next = float.PositiveInfinity;
+            int edge = other = -1;
             for (int i = 0; i < 4; ++i)
             {
                 float distance = planes[i].GetDistanceToPoint(centre);
-                if (distance >= closest) continue;
-                closest = distance;
-                edge = i;
+                if (distance >= next) continue;
+                if (distance < closest)
+                {
+                    next = closest;
+                    other = edge;
+                    closest = distance;
+                    edge = i;
+                }
+                else
+                {
+                    next = distance;
+                    other = i;
+                }
             }
-            return closest >= 0f && closest * closest >= bounds.extents.sqrMagnitude ? -1 : edge;
+            float radiusSq = bounds.extents.sqrMagnitude;
+            if (next >= 0f && next * next >= radiusSq) other = -1;
+            return closest >= 0f && closest * closest >= radiusSq ? -1 : edge;
+        }
+
+        // A tall shrub must not give every short tuft in the patch its
+        // radius. Test the root first, then its own conservative envelope.
+        // Both rotations and the entire width fade fit this cylinder.
+        private static bool OutsidePlane(in Matrix4x4 m, in Plane plane)
+        {
+            Vector3 n = plane.normal;
+            float d = m.m03 * n.x + m.m13 * n.y + m.m23 * n.z + plane.distance + .02f;
+            if (d >= 0f) return false;
+            float widthSq = m.m00 * m.m00 + m.m02 * m.m02;
+            return d * d > widthSq * (.55f * .55f) + m.m11 * m.m11;
         }
 
         private static bool IsCollapsed(float distanceSquared, float inverseRangeSq, float outerSq) =>
