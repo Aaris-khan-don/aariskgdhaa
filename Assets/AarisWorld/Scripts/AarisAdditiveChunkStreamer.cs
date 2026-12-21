@@ -183,6 +183,13 @@ namespace Aaris.MapReview
             previousViewCamera = null;
             lastViewSteady = false;
             nextReconcileIndex = 0;
+            // Keep ownership and pending operations. Their completion may
+            // have gone unobserved while disabled, so discard only timing.
+            inFlightStartedAt = -1f;
+#if UNITY_6000_0_OR_NEWER
+            for (int slot = 0; slot < trackedResidentCount; slot++)
+                states[trackedResidentIndices[slot]].readinessStartedAt = -1f;
+#endif
         }
 
         private void Update()
@@ -211,7 +218,6 @@ namespace Aaris.MapReview
                         if (AarisChunkVisualStage.TryGet(scene.handle, out AarisChunkVisualStage stage))
                         {
                             states[finished].stage = stage;
-                            states[finished].readinessStartedAt = inFlightStartedAt;
                             Chunk loaded = chunks[finished];
                             Vector3 focus = player.position;
                             float distance = AarisChunkStreamingPolicy.OutsideDistanceSquared(
@@ -221,12 +227,15 @@ namespace Aaris.MapReview
                             // activating buildings throughout the cooldown
                             // just to put their proxies back next poll.
                             float retention = Mathf.Max(unloadMargin, loadMargin + 1f);
-                            if (distance > retention * retention) stage.BeginRetirement();
+                            bool outside = distance > retention * retention;
+                            states[finished].readinessStartedAt = outside ? -1f : inFlightStartedAt;
+                            if (outside) stage.BeginRetirement();
                             else stage.SetFocus(focus, distance <= loadMargin * loadMargin);
                             staged = true;
                         }
 #endif
-                        if (!staged) ObserveReadiness(finished, now - inFlightStartedAt);
+                        if (!staged && inFlightStartedAt >= 0f)
+                            ObserveReadiness(finished, now - inFlightStartedAt);
                     }
                     else
                     {
@@ -393,7 +402,13 @@ namespace Aaris.MapReview
                         states[i].readinessStartedAt = -1f;
                     }
                     bool refreshFocus = distance <= exitSquared;
-                    if (!refreshFocus) stage.BeginRetirement();
+                    if (!refreshFocus)
+                    {
+                        // A later return can resume this stage. Time spent away
+                        // is not scene IO or uninterrupted activation latency.
+                        states[i].readinessStartedAt = -1f;
+                        stage.BeginRetirement();
+                    }
 #if UNITY_ANDROID && !UNITY_EDITOR
                     // Resume interrupted retirement unless this poll still needs the slot.
                     if (refreshFocus && i == yieldingPrefetchCell && stage.IsRetiring && distance > entrySquared)
@@ -405,8 +420,9 @@ namespace Aaris.MapReview
                     if (refreshFocus) stage.SetFocus(current, distance <= entrySquared);
                 }
 #endif
-                if (distance > entrySquared && distance <= exitSquared)
-                    speculativeResidentCount++;
+                // Even beyond the exit margin, a scene awaiting an unload
+                // retry still uses memory and may own the single camera slot.
+                if (distance > entrySquared) speculativeResidentCount++;
 #if UNITY_ANDROID && !UNITY_EDITOR
                 if (i == cameraWarmCell)
                 {
@@ -448,8 +464,8 @@ namespace Aaris.MapReview
                 { unloadCell = i; farthestUnload = distance; }
             }
 
-            // Use one spare speculative slot for the view only when the band
-            // has no owned detail already. Leave the other slot for movement.
+            // Warm the view only when no other optional detail is resident.
+            // Leave the other slot for movement.
             bool considerView = steadyView && maxSpeculativeResidentCells >= 2 &&
                                 speculativeResidentCount == 0;
             float prefetchSlope = Mathf.Min(0.60f, viewSlope);
@@ -539,11 +555,12 @@ namespace Aaris.MapReview
                 speculativeLimit = Math.Min(speculativeLimit, 1);
             bool speculativeLoadBlocked = !loadIsUrgent &&
                 (deferSpeculative || speculativeResidentCount >= speculativeLimit);
-            // Only make room if retiring this one held view would admit the
-            // next travel load. Never recycle a cell the route still crosses.
-            if (loadCell >= 0 && loadCell != viewCell && speculativeLoadBlocked && unloadCell < 0 &&
-                cameraWarmCanYield && speculativeResidentCount == speculativeLimit &&
-                !deferSpeculative)
+            // A stale, offscreen view can yield to memory pressure without a
+            // new load. Otherwise only make room for a blocked travel request.
+            // Never recycle a cell the route still crosses.
+            if (cameraWarmCanYield && unloadCell < 0 && !loadIsUrgent &&
+                (memoryPressure || (loadCell >= 0 && loadCell != viewCell && speculativeLoadBlocked &&
+                    speculativeResidentCount == speculativeLimit && !deferSpeculative)))
             {
                 Chunk warm = chunks[cameraWarmCell];
                 if (float.IsPositiveInfinity(AarisChunkStreamingPolicy.FirstApproach(
@@ -579,6 +596,8 @@ namespace Aaris.MapReview
             {
                 if (!NeedsTransition(unloadCell, false)) return;
 #if UNITY_6000_0_OR_NEWER
+                // In-band prefetch retirement can also interrupt activation.
+                states[unloadCell].readinessStartedAt = -1f;
                 AarisChunkVisualStage stage = states[unloadCell].stage;
                 if (stage != null && !stage.PrepareForUnload())
                 {
@@ -591,7 +610,7 @@ namespace Aaris.MapReview
                 }
 #endif
 #if UNITY_ANDROID && !UNITY_EDITOR
-                bool optionalRetirement = retiringCameraPrefetch || (retiringTravelPrefetch && !memoryPressure);
+                bool optionalRetirement = (retiringCameraPrefetch || retiringTravelPrefetch) && !memoryPressure;
                 bool admitted = optionalRetirement
                     ? AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()
                     : AarisMobileStreamingFrameGate.TryClaimSceneRetirement();
@@ -857,7 +876,8 @@ namespace Aaris.MapReview
                 return false;
             }
             bool resident = existing.IsValid() && existing.isLoaded;
-            if (resident && existing.handle == states[index].ownedHandle) return true;
+            if (resident && states[index].loadedByThisStreamer &&
+                existing.handle == states[index].ownedHandle) return true;
             ReleaseOwnership(index, resident);
             return false;
         }
@@ -891,6 +911,7 @@ namespace Aaris.MapReview
             long startedAt = AarisMobileStreamingFrameGate.Timestamp();
 #endif
             AsyncOperation operation;
+            Exception failure = null;
             try
             {
                 operation = load
@@ -899,8 +920,8 @@ namespace Aaris.MapReview
             }
             catch (Exception ex)
             {
-                DelayRetry(index, ex);
-                return;
+                operation = null;
+                failure = ex;
             }
             finally
             {
@@ -914,7 +935,8 @@ namespace Aaris.MapReview
             }
             if (operation == null)
             {
-                DelayRetry(index);
+                // Keep retry bookkeeping and logging outside the native sample.
+                DelayRetry(index, failure);
                 return;
             }
 

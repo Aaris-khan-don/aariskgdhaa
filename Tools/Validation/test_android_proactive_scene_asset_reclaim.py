@@ -41,7 +41,10 @@ class AndroidProactiveSceneAssetReclaimTests(unittest.TestCase):
         decision = STREAMER.split("bool retiringTravelPrefetch = ", 1)[1].split(";", 1)[0]
         self.assertIn("staleTravelCell >= 0 && unloadCell < 0 && !loadIsUrgent", decision)
         self.assertIn("memoryPressure ||", decision)
-        self.assertIn("retiringTravelPrefetch && !memoryPressure", STREAMER)
+        camera = STREAMER.split("if (cameraWarmCanYield &&", 1)[1].split("Chunk warm =", 1)[0]
+        self.assertIn("unloadCell < 0 && !loadIsUrgent", camera)
+        self.assertIn("memoryPressure ||", camera)
+        self.assertIn("(retiringCameraPrefetch || retiringTravelPrefetch) && !memoryPressure", STREAMER)
 
     def test_failed_queries_remain_visible_without_retry_or_warning_storms(self):
         self.assertIn("internal static int FailureCount", PRESSURE)

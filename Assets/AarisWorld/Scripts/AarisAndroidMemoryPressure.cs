@@ -75,7 +75,9 @@ namespace Aaris.MapReview
                 // An unknown observation cannot clear a still-recent signal.
                 if (!fresh) return false;
                 pressure = sample.pressure;
-                lastPressureAt = pressure ? now : -1f;
+                // Use the same clock as the freshness check. A delayed
+                // coroutine or frame must not extend the eviction window.
+                lastPressureAt = pressure ? sampleStartedAt : -1d;
                 return true;
             }
 
@@ -129,6 +131,8 @@ namespace Aaris.MapReview
 
                     if (!low && available <= 0L)
                         return PressureSample.Unavailable("invalid-available-memory");
+                    if (!low && threshold < 0L)
+                        return PressureSample.Unavailable("invalid-memory-threshold");
                     // Subtract two positive values instead of adding to a
                     // potentially malformed, near-Int64.MaxValue threshold.
                     bool nearThreshold = threshold > 0L && available > 0L &&

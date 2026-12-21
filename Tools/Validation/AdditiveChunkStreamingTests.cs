@@ -174,7 +174,7 @@ namespace Aaris.MapReview
         internal void BeginRetirement() { IsRetiring = true; }
         internal bool PrepareForUnload() { BeginRetirement(); return ++steps >= 3; }
     }
-    internal static class AarisAndroidMemoryPressure { internal static bool RecentPressure => false; }
+    internal static class AarisAndroidMemoryPressure { internal static bool RecentPressure; }
     internal sealed class AarisOfflineDrop
     {
         public bool WaitingForAircraftVisual => false;
@@ -203,7 +203,12 @@ namespace Aaris.MapReview
         internal static bool PaceOptionalWork => true;
         internal static long Timestamp() { return 1; }
         internal static int measuredWork;
-        internal static void RecordMeasuredWork(Work work, long start) { measuredWork++; }
+        internal static int warningsAtMeasurement;
+        internal static void RecordMeasuredWork(Work work, long start)
+        {
+            warningsAtMeasurement = Debug.warnings.Count;
+            measuredWork++;
+        }
         internal static bool TryClaimMeasuredWork(Work work, bool due = false) { return allowOptionalBuild; }
         internal static int requiredClaims;
         internal static int physicsClaims, teardownClaims, trackedSceneLoads;
@@ -292,6 +297,7 @@ internal static class AdditiveChunkStreamingTests
         SceneManager.Reset();
 #if UNITY_6000_0_OR_NEWER
         AarisChunkVisualStage.current = null;
+        AarisAndroidMemoryPressure.RecentPressure = false;
 #endif
         AarisMobileStreamingFrameGate.requiredClaims = 0;
         Time.frameCount = 0;
@@ -471,6 +477,14 @@ internal static class AdditiveChunkStreamingTests
             State<bool>(manager, 0, "externallyOwned"),
             "a same-path replacement cannot be unloaded by a stale owner");
 
+        ResetScene();
+        SceneManager.loaded[Path] = true;
+        SceneManager.handle = 0;
+        manager = Make(target);
+        Check(!(bool)Invoke(manager, "NeedsTransition", 0, false) &&
+            State<bool>(manager, 0, "externallyOwned") && ResidentCount(manager) == 1,
+            "matching the default handle is not proof of ownership");
+
 #if UNITY_6000_0_OR_NEWER
         ResetScene();
         manager = Make(target);
@@ -482,9 +496,13 @@ internal static class AdditiveChunkStreamingTests
         ResetScene();
         manager = Make(target);
         SceneManager.throwNext = true;
+        int priorWarnings = Debug.warnings.Count;
         Invoke(manager, "StartOperation", 0, true);
         Check(AarisMobileStreamingFrameGate.measuredWork == 1,
             "a thrown load still consumes measured frame work");
+        Check(AarisMobileStreamingFrameGate.warningsAtMeasurement == priorWarnings &&
+            Debug.warnings.Count == priorWarnings + 1 && State<float>(manager, 0, "retryDelay") > 0f,
+            "measure the failed load before logging its retry");
 
         ResetScene();
         manager = Make(target);
@@ -493,9 +511,13 @@ internal static class AdditiveChunkStreamingTests
         Frame(manager, target, 1.1f, 0f);
         AarisMobileStreamingFrameGate.measuredWork = 0;
         SceneManager.throwNext = true;
+        priorWarnings = Debug.warnings.Count;
         Invoke(manager, "StartOperation", 0, false);
         Check(AarisMobileStreamingFrameGate.measuredWork == 1,
             "a thrown unload still consumes measured frame work");
+        Check(AarisMobileStreamingFrameGate.warningsAtMeasurement == priorWarnings &&
+            Debug.warnings.Count == priorWarnings + 1 && State<float>(manager, 0, "retryDelay") > 0f,
+            "measure the failed unload before logging its retry");
 #endif
     }
 
@@ -768,6 +790,71 @@ internal static class AdditiveChunkStreamingTests
         }), "steep camera whose projected view can reach behind must keep its warm cell");
     }
 
+    private static void CheckCameraUnloadRetry()
+    {
+        ResetScene();
+        var camera = new Camera();
+        camera.transform.forward = new Vector3 { x = 1f };
+        var target = new Transform { component = new AarisThirdPersonPlayer { AimCamera = camera } };
+        var manager = MakeMultiple(target,
+            new AarisAdditiveChunkStreamer.Chunk {
+                scenePath = Path, center = new Vector2(150, 0), halfExtents = new Vector2(20, 20)
+            },
+            new AarisAdditiveChunkStreamer.Chunk {
+                scenePath = "Assets/CellOpposite.unity", center = new Vector2(-205, 0),
+                halfExtents = new Vector2(20, 20)
+            });
+        Frame(manager, target, 1f, 0f);
+        Frame(manager, target, 1.3f, 0f);
+        SceneManager.Finish();
+        Frame(manager, target, 1.4f, 0f);
+        camera.transform.forward = new Vector3 { x = -1f };
+        SceneManager.refuseNext = true;
+        Frame(manager, target, 1.7f, -55f);
+        Check(SceneManager.unloadCount == 1 && SceneManager.pending == null, "first unload refused");
+        Frame(manager, target, 2f, -55f);
+        Check(SceneManager.loadCount == 1, "an unload retry must retain the single camera slot");
+        Frame(manager, target, 2.3f, -55f);
+        Check(SceneManager.unloadCount == 2 && SceneManager.pendingPath == Path, "retry retires original view");
+        SceneManager.Finish();
+        Frame(manager, target, 2.4f, -55f);
+        Frame(manager, target, 2.7f, -55f);
+        Check(SceneManager.loadCount == 2 && SceneManager.pendingPath == "Assets/CellOpposite.unity",
+            "completed retirement frees the camera slot");
+    }
+
+#if UNITY_6000_0_OR_NEWER
+    private static void CheckCameraPressure()
+    {
+        ResetScene();
+        var camera = new Camera();
+        camera.transform.forward = new Vector3 { x = 1f };
+        var target = new Transform { component = new AarisThirdPersonPlayer { AimCamera = camera } };
+        var manager = MakeMultiple(target, new AarisAdditiveChunkStreamer.Chunk {
+            scenePath = Path, center = new Vector2(150, 0), halfExtents = new Vector2(20, 20)
+        });
+        Frame(manager, target, 1f, 0f);
+        Frame(manager, target, 1.3f, 0f);
+        SceneManager.Finish();
+        Frame(manager, target, 1.4f, 0f);
+        AarisAndroidMemoryPressure.RecentPressure = true;
+        Frame(manager, target, 2.6f, 0f);
+        Check(SceneManager.unloadCount == 0, "memory pressure cannot evict visible detail");
+        camera.transform.forward = new Vector3 { x = -1f };
+        Frame(manager, target, 2.9f, 0f);
+        Frame(manager, target, 3.2f, 0f);
+        Check(SceneManager.unloadCount == 0, "camera grace still applies during memory pressure");
+        AarisMobileStreamingFrameGate.allowRetirement = false;
+        Frame(manager, target, 4f, 0f);
+        Check(SceneManager.unloadCount == 0, "memory retirement must respect native admission");
+        AarisMobileStreamingFrameGate.allowRetirement = true;
+        AarisMobileStreamingFrameGate.allowOptionalBuild = false;
+        Frame(manager, target, 4.1f, 0f);
+        Check(SceneManager.unloadCount == 1 && SceneManager.pendingPath == Path,
+            "memory pressure frees stale offscreen camera detail without another travel request");
+    }
+#endif
+
     private static void CheckTravelPrefetchYield(bool reachedRequired)
     {
         ResetScene();
@@ -898,9 +985,77 @@ internal static class AdditiveChunkStreamingTests
             "fresh driving samples warm the next scene at the end of cooldown after a long native load");
     }
 
+    private static void CheckInterruptedLoadTiming()
+    {
+        ResetScene();
+        var target = new Transform();
+        var manager = Make(target);
+        Frame(manager, target, 1f, 0f);
+        SceneManager.Finish();
+        // Completion happened with Update disabled, so the first observation
+        // after resuming must settle ownership without estimating IO duration.
+        Time.unscaledTime = 8f;
+        Invoke(manager, "OnEnable");
+        Frame(manager, target, 8f, 0f);
+        Check(ResidentCount(manager) == 1 && State<float>(manager, 0, "readyTailSeconds") == 0f,
+            "disabled time must not enter measured load latency");
+        Frame(manager, target, 8.4f, 300f);
+        SceneManager.Finish();
+        Frame(manager, target, 8.5f, 300f);
+        Frame(manager, target, 9f, 0f);
+        SceneManager.Finish();
+        Frame(manager, target, 9.5f, 0f);
+        Check(State<float>(manager, 0, "readyTailSeconds") == .5f,
+            "the next uninterrupted load is still timed");
+    }
+
+#if UNITY_6000_0_OR_NEWER
+    private static void CheckInterruptedReadiness(bool leftDuringLoad)
+    {
+        ResetScene();
+        var target = new Transform();
+        var manager = Make(target);
+        Frame(manager, target, 1f, 0f);
+        var stage = AarisChunkVisualStage.current = new AarisChunkVisualStage { Ready = false };
+        SceneManager.Finish();
+        Frame(manager, target, 1.2f, leftDuringLoad ? 300f : 0f);
+        if (!leftDuringLoad) Frame(manager, target, 1.5f, 300f);
+        Check(stage.IsRetiring, "stage paused for retirement");
+        Frame(manager, target, 9f, 0f);
+        stage.Ready = true;
+        Frame(manager, target, 9.3f, 0f);
+        Check(!stage.IsRetiring && State<float>(manager, 0, "readyTailSeconds") == 0f,
+            "abandoned activation must not add time away to the measured load tail");
+    }
+
+    private static void CheckStagedLoadTiming(bool reenabled)
+    {
+        ResetScene();
+        var target = new Transform();
+        var manager = Make(target);
+        Frame(manager, target, 1f, 0f);
+        var stage = AarisChunkVisualStage.current = new AarisChunkVisualStage { Ready = false };
+        SceneManager.Finish();
+        Frame(manager, target, 1.2f, 0f);
+        if (reenabled) Invoke(manager, "OnEnable");
+        stage.Ready = true;
+        Frame(manager, target, 2f, 0f);
+        Check(State<float>(manager, 0, "readyTailSeconds") == (reenabled ? 0f : 1f),
+            "only continuously observed staged loads should train the predictor");
+    }
+#endif
+
     public static int Main()
     {
+        CheckInterruptedLoadTiming();
+#if UNITY_6000_0_OR_NEWER
+        CheckInterruptedReadiness(true);
+        CheckInterruptedReadiness(false);
+        CheckStagedLoadTiming(true);
+        CheckStagedLoadTiming(false);
+#endif
 #if UNITY_ANDROID && !UNITY_EDITOR && UNITY_6000_0_OR_NEWER
+        CheckCameraPressure();
         foreach (int hz in new[] { 30, 45, 60, 90, 120 })
         {
             CheckCameraWarmYield(false, hz);
@@ -917,6 +1072,7 @@ internal static class AdditiveChunkStreamingTests
         CheckOverloadedDistrict();
         CheckRequiredTransitionRetries();
         CheckViewBoundaryChurn();
+        CheckCameraUnloadRetry();
         CheckCameraWarmYield(false);
         CheckCameraWarmYield(true);
         CheckTravelPrefetchYield(false);
