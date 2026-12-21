@@ -1083,6 +1083,12 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
         AarisLeafSky(n, sky, indirect);
     half3 lit = (0.96h * albedo) * (sky * indirect + sunlight) +
         AarisLeafTransmissionColor(albedo) * transmission;
+    // Keep the mobile environment reflection without a probe or packed
+    // surface lookup. At smoothness .20 the two-sided leaf cards average
+    // (1 + 1/15) / 2 for (1 - saturate(N.V))^4 over projected area.
+    // (.04 + .20 * 8/15) / (1 + .8^4) = .104. The atlas represents that
+    // same canopy, so its reflection must not follow the rotating quad.
+    lit += _GlossyEnvironmentColor.rgb * (0.104h * indirect);
     half fog = InitializeInputDataFog(float4(input.interpolated.positionWS, 1.0),
         input.interpolated.fogFactorAndVertexLight.x);
     return half4(MixFog(lit, fog), OutputAlpha(alpha, _Surface));

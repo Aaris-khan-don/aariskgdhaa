@@ -907,6 +907,14 @@ def check_fastest_leaf_lighting_budget():
                  "AarisLeafSky(", "AarisLeafTransmissionColor(", "MixFog(lit, fog)"):
         assert term in far
     assert not any(term in far for term in ("SampleNormal(", "tex2D(", "BRDF", "SAMPLE_TEXTURE2D("))
+    # Integrate the angular contribution of double-sided leaves. Losing the
+    # neutral sky term turns distant pine needles dark saturated green.
+    cosines = [(i + .5) / 1024 for i in range(1024)]
+    front = sum(2 * u * (1 - u) ** 4 for u in cosines) / len(cosines)
+    response = (.04 + .20 * (1 + front) / 2) / (1 + .8 ** 4)
+    match = re.search(r"lit \+= _GlossyEnvironmentColor\.rgb \* \(([.0-9]+)h \* indirect\);", far)
+    assert match and abs(float(match[1]) - response) < .0001
+    assert far.index("_GlossyEnvironmentColor") < far.index("MixFog(lit, fog)")
 
     names = ("Pines/Pine_A/Materials/Pine_A", "Pines/Pine_B/Materials/Pine_B",
              "Pines/Pine_C/Materials/Pine_C", "Pines/Pine_D/Materials/Pine_D",
