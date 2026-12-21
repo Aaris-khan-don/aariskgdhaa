@@ -30,6 +30,7 @@ namespace Aaris.MapReview
         private const float Outer = 72f;
         private const int Side = 15;
         private const float MaxScopeRange = 260f;
+        private const float ScopePadding = 4f;
         private static readonly int FadeId = Shader.PropertyToID("_AarisGrassFarFade");
         private Camera scopeCamera;
         private float drawRange, drawRangeSq;
@@ -62,6 +63,7 @@ namespace Aaris.MapReview
         private Mesh tuft;
         private Matrix4x4[] resident, batch;
         private Plane[] planes;
+        private RowPlane[] scopeEdges;
         private Slot[] slots;
         private int visibleCount;
         public int SubmittedTufts { get; private set; }
@@ -69,6 +71,8 @@ namespace Aaris.MapReview
         private Bounds visibleBounds;
         private RenderParams draw;
 #if UNITY_EDITOR
+        public int ScopeCandidates { get; private set; }
+        public int ScopeSkipped { get; private set; }
         public int CandidateTufts { get; private set; }
         public int BulkSplitTufts { get; private set; }
         public int OutsideViewTufts { get; private set; }
@@ -98,6 +102,7 @@ namespace Aaris.MapReview
                 resident = new Matrix4x4[(slots.Length + 1) * PatchCapacity];
                 batch = new Matrix4x4[BatchSize];
                 planes = new Plane[6];
+                scopeEdges = new RowPlane[4];
                 tuft = CreateTuft();
             }
             drawRange = 0f;
@@ -132,6 +137,7 @@ namespace Aaris.MapReview
         private void Submit(ScriptableRenderContext context, Camera camera)
         {
 #if UNITY_EDITOR
+            ScopeCandidates = ScopeSkipped = 0;
             CandidateTufts = BulkSplitTufts = OutsideViewTufts = 0;
 #endif
             SubmittedTufts = SubmittedBatches = 0;
@@ -169,42 +175,108 @@ namespace Aaris.MapReview
                 int z0 = Mathf.Max(0, cz - radius), z1 = Mathf.Min(tile.columns - 1, cz + radius);
                 if (x1 < x0 || z1 < z0 || local.y > tile.height + range || local.y < -range) continue;
                 int baseX = Mathf.RoundToInt(origin.x / step), baseZ = Mathf.RoundToInt(origin.z / step);
+                bool scoped = radius > nearRadius;
+                if (scoped) PrepareRows(planes, scopeEdges, origin, step, tile.height);
                 for (int z = z0; z <= z1; ++z)
-                for (int x = x0; x <= x1; ++x)
                 {
-                    int patch = z * tile.columns + x;
-                    int first = tile.offsets[patch], end = tile.offsets[patch + 1];
-                    if (first == end) continue;
-                    if (radius > nearRadius && (Math.Abs(x - cx) > nearRadius || Math.Abs(z - cz) > nearRadius))
+                    int firstX = x0, lastX = x1;
+                    if (scoped)
                     {
-                        AppendScopePatch(in tile, patch, first, end, origin + new Vector3(x * step, 0f, z * step),
-                            eye, inverseRangeSq);
-                        continue;
-                    }
-                    // Adjacent island tiles share one rolling cache. A turn
-                    // only changes submission, never which roots are prepared.
-                    int slot = Wrap(baseZ + z) * Side + Wrap(baseX + x);
-                    ref Slot cell = ref slots[slot];
-                    int start = slot * PatchCapacity;
-                    if (cell.tile != i + 1 || cell.patch != patch)
-                    {
-                        cell.tile = i + 1;
-                        cell.patch = patch;
-                        cell.count = (end - first) / RootBytes;
-                        Fill(ref cell, start, in tile, first, end, origin + new Vector3(x * step, 0f, z * step));
-                    }
-                    float nearestSq = cell.bounds.SqrDistance(eye);
-                    if (nearestSq > drawRangeSq ||
-                        !GeometryUtility.TestPlanesAABB(planes, cell.bounds)) continue;
+                        ClipRow(scopeEdges, z, cx, cz, nearRadius, ref firstX, ref lastX);
 #if UNITY_EDITOR
-                    CandidateTufts += cell.count;
+                        ScopeCandidates += x1 - x0 + 1;
+                        ScopeSkipped += x1 - x0 + 1 - Math.Max(0, lastX - firstX + 1);
 #endif
-                    AppendPatch(in cell, start, eye, nearestSq, inverseRangeSq);
+                    }
+                    for (int x = firstX; x <= lastX; ++x)
+                    {
+                        int patch = z * tile.columns + x;
+                        int first = tile.offsets[patch], end = tile.offsets[patch + 1];
+                        if (first == end) continue;
+                        if (scoped && (Math.Abs(x - cx) > nearRadius || Math.Abs(z - cz) > nearRadius))
+                        {
+                            AppendScopePatch(in tile, patch, first, end, origin + new Vector3(x * step, 0f, z * step),
+                                eye, inverseRangeSq);
+                            continue;
+                        }
+                        // Adjacent island tiles share one rolling cache. A turn
+                        // only changes submission, never which roots are prepared.
+                        int slot = Wrap(baseZ + z) * Side + Wrap(baseX + x);
+                        ref Slot cell = ref slots[slot];
+                        int start = slot * PatchCapacity;
+                        if (cell.tile != i + 1 || cell.patch != patch)
+                        {
+                            cell.tile = i + 1;
+                            cell.patch = patch;
+                            cell.count = (end - first) / RootBytes;
+                            Fill(ref cell, start, in tile, first, end, origin + new Vector3(x * step, 0f, z * step));
+                        }
+                        float nearestSq = cell.bounds.SqrDistance(eye);
+                        if (nearestSq > drawRangeSq ||
+                            !GeometryUtility.TestPlanesAABB(planes, cell.bounds)) continue;
+#if UNITY_EDITOR
+                        CandidateTufts += cell.count;
+#endif
+                        AppendPatch(in cell, start, eye, nearestSq, inverseRangeSq);
+                    }
                 }
             }
             if (visibleCount > 0) Flush();
             AarisMobilePerfOverlay.EndSection(started, AarisMobilePerfOverlay.Section.Grass,
                 SubmittedTufts, SubmittedBatches, range);
+        }
+
+        // A zoomed camera can reach across 2,209 patches at the smallest
+        // supported step. Project the four side planes onto that tile once.
+        // For a patch (x,z), a*x + b*z + c bounds the greatest signed
+        // distance of ANY point of its padded elevation band. Only negative
+        // maxima can be rejected. This also works for pitch, roll and seams.
+        private struct RowPlane
+        {
+            internal float a, b, c;
+        }
+
+        private static void PrepareRows(Plane[] source, RowPlane[] edges, Vector3 origin,
+            float step, float height)
+        {
+            // Maximum possible end of the inclusive high-byte band.
+            float top = height * (65536f / 65535f);
+            for (int i = 0; i < edges.Length; ++i)
+            {
+                Vector3 n = source[i].normal;
+                float support = step * (Mathf.Max(n.x, 0f) + Mathf.Max(n.z, 0f)) +
+                    top * Mathf.Max(n.y, 0f) +
+                    ScopePadding * (Mathf.Abs(n.x) + Mathf.Abs(n.y) + Mathf.Abs(n.z));
+                edges[i] = new RowPlane { a = n.x * step, b = n.z * step,
+                    c = source[i].GetDistanceToPoint(origin) + support + .02f };
+            }
+        }
+
+        private static void ClipRow(RowPlane[] edges, int z, int cx, int cz, int nearRadius,
+            ref int first, ref int last)
+        {
+            int left = first, right = last;
+            for (int i = 0; i < edges.Length; ++i)
+            {
+                ref readonly RowPlane edge = ref edges[i];
+                float offset = edge.b * z + edge.c;
+                // Divide only when the line crosses this interval. Constant
+                // and near-parallel planes never produce an unbounded index.
+                bool outsideLeft = edge.a * left + offset < 0f;
+                bool outsideRight = edge.a * right + offset < 0f;
+                if (outsideLeft && outsideRight) { left = last + 1; right = first - 1; break; }
+                if (outsideLeft) left = Mathf.FloorToInt(-offset / edge.a);
+                if (outsideRight) right = Mathf.CeilToInt(-offset / edge.a);
+            }
+            // Keep all nearby patches resident even behind the lens. A flick
+            // or ADS release must not trigger a second round of decoding.
+            if (Math.Abs(z - cz) <= nearRadius)
+            {
+                left = Math.Min(left, cx - nearRadius);
+                right = Math.Max(right, cx + nearRadius);
+            }
+            first = Math.Max(first, left);
+            last = Math.Min(last, right);
         }
 
         // The narrow cone can cross a different terrain or an unloaded
@@ -220,7 +292,8 @@ namespace Aaris.MapReview
             // Both tuft profiles fit .55 * 6.4 m horizontally and 3.15 m
             // vertically, including the roots that dip below the terrain.
             var bounds = new Bounds(corner + new Vector3(half, (low + high) * .5f, half),
-                new Vector3(tile.patchSize + 8f, high - low + 8f, tile.patchSize + 8f));
+                new Vector3(tile.patchSize + 2f * ScopePadding, high - low + 2f * ScopePadding,
+                    tile.patchSize + 2f * ScopePadding));
             if (bounds.SqrDistance(eye) > drawRangeSq || !GeometryUtility.TestPlanesAABB(planes, bounds)) return;
             var cell = new Slot { count = (end - first) / RootBytes };
             int start = slots.Length * PatchCapacity;

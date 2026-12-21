@@ -481,6 +481,7 @@ namespace Aaris.MapReview
         private const float TargetSettleSeconds = .25f;
         private float msaaSettleRemaining;
         private float appliedLod, appliedShadows, appliedScale, baseScale;
+        private float sprintScale = 1f;
         private bool heavy, criticalTerrain, vegetationLimited;
         private bool ownsTemporaryGround, releasingVegetation, groundRangePending;
         internal bool TerrainRecoveryPending { get; private set; }
@@ -882,6 +883,22 @@ namespace Aaris.MapReview
             }
         }
 
+        // Relative screen height varies as 1/tan(vertical FOV / 2).
+        // Only the walking motor's three-degree cosmetic kick is eligible.
+        internal static float SprintScale(float baseline, float tangent, float rendered)
+        {
+            if (!(baseline >= 30f && baseline <= 100f && tangent > 0f &&
+                rendered > baseline && rendered <= baseline + 3.01f)) return 1f;
+            return Mathf.Tan(rendered * (.5f * Mathf.Deg2Rad)) / tangent;
+        }
+
+        internal void SetSprintScale(float scale)
+        {
+            if (scale == sprintScale || !Mathf.Approximately(QualitySettings.lodBias, appliedLod)) return;
+            sprintScale = scale;
+            ApplyTreeLod(appliedLod, false);
+        }
+
         // SpeedTree selects its mesh using screen size multiplied by BOTH
         // biases. Dropping .68 to .50 and then multiplying by .75 moved
         // every tree boundary almost halfway towards the camera. Pair the
@@ -892,8 +909,13 @@ namespace Aaris.MapReview
             if (Mathf.Approximately(QualitySettings.lodBias, appliedLod))
                 QualitySettings.lodBias = appliedLod = target;
             else if (!restoring) return;
+            ApplyTreeLod(target, restoring);
+        }
 
+        private void ApplyTreeLod(float target, bool restoring)
+        {
             float factor = restoring || target <= 0f ? 1f : Mathf.Min(savedLod, GroundLod) / target;
+            if (!restoring) factor *= sprintScale;
             for (int i = 0; i < tiles.Length; ++i)
             {
                 ref Tile tile = ref tiles[i];
