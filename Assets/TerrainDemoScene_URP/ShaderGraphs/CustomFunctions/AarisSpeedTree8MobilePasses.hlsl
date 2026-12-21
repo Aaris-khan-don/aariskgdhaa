@@ -23,6 +23,9 @@ half _WindQuality;
 // Keep this available to shadow and depth variants without EFFECT_SUBSURFACE.
 half _AarisLeafCoverage;
 #endif
+#if defined(EFFECT_BILLBOARD) && defined(AARIS_FAR_CANOPY)
+    half4 _AarisMobileAtlasGain;
+#endif
 
 struct SpeedTreeVertexInput
 {
@@ -1047,6 +1050,11 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
             // Only the atlas contains both crown and trunk. Leave brown
             // stem texels alone using the colour we already fetched.
             half foliage = saturate(.90h + 12.0h * (albedo.g - .94h * albedo.r));
+            #if defined(AARIS_FAR_CANOPY) && defined(EFFECT_BILLBOARD)
+                // Match the mobile mesh without changing the bark mask, cutout,
+                // ambient reflection or the full material lighting path.
+                canopy *= _AarisMobileAtlasGain.rgb;
+            #endif
             albedo = lerp(albedo, canopy, foliage);
         #else
             // The mesh uses separate bark and leaf materials. Bring

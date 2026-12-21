@@ -901,6 +901,13 @@ def check_fastest_leaf_lighting_budget():
     assert "#pragma shader_feature_local_vertex _WINDQUALITY_NONE" in shader
     assert "#pragma shader_feature_local_fragment _WINDQUALITY_FASTEST" not in shader
     assert "#define AARIS_FAR_CANOPY 1" in shader
+    # Only the mobile billboard's needle colour is calibrated. Keep every
+    # uncalibrated atlas neutral, and classify bark before applying the gain.
+    assert '_AarisMobileAtlasGain ("Mobile canopy RGB gain", Vector) = (1,1,1,1)' in shader
+    gain = source.index("canopy *= _AarisMobileAtlasGain.rgb;")
+    assert source.index("half foliage = saturate(") < gain < source.index("albedo = lerp(albedo, canopy, foliage);")
+    assert "#if defined(AARIS_FAR_CANOPY) && defined(EFFECT_BILLBOARD)" in source[gain-320:gain]
+    assert source.count("_AarisMobileAtlasGain") == 2
     assert "half3 vertexLight = SampleSH(normalWS);" in source
     far = source.split("#if defined(AARIS_FAR_CANOPY)\n", 1)[1].split("// normal", 1)[0]
     for term in ("GetMainLight(shadow)", "sun.shadowAttenuation", "AarisLeafSun(",
@@ -923,6 +930,10 @@ def check_fastest_leaf_lighting_budget():
         near = (TREE / (name + ".mat")).read_text()
         far = (TREE / (name + "_Distant.mat")).read_text()
         billboard = (TREE / (name.removesuffix("_Branches") + "_Billboard.mat")).read_text()
+        if name == "Pines/Pine_B/Materials/Pine_B":
+            tint = re.search(r"_AarisMobileAtlasGain: \{r: ([.0-9]+), g: ([.0-9]+), b: ([.0-9]+), a: 1\}", billboard)
+            assert tint and all(0.0 < float(v) <= 1.0 for v in tint.groups())
+            assert float(tint[2]) < float(tint[1])
         for quality, material in ((2, near), (1, far), (0, billboard)):
             assert re.search(rf"(?m)^    - _WindQuality: {quality}$", material), name
             assert "- EFFECT_SUBSURFACE" in material and "- EFFECT_HUE_VARIATION" in material
