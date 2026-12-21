@@ -1,3 +1,9 @@
+## 2026-12-22 — Building cover rays
+
+[PR #440](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/440) merged as 57ccc02c16edd1f20738c4537a6c3d24f926bcaf from b9d087c0288cc1571570755b64125d86eb14c6a6 on b6d087019ad4bdb4438bfa9dc92013c3e5eb3bbf. Verified clean detached checkout, origin/main and canonical main at the merge, with 2,020 hydrated Codespace LFS paths.
+
+AarisArchitecturalCover.MayCross now rejects disjoint nearly parallel slabs before entering the exact box test. Existing search queue already limits paced cover searches. No bot reaction changes. New regression failed before and passed after. 853,588 C# fixture checks, 168 Python tests, mobile hotpath checks and all four PR workflows passed. Compiled 119 runtime files for Android and Editor with Unity Roslyn. Managed Mono comparison of old/new/exhaustive methods using 4,558 serialized shapes in 83 houses and saved local transforms matched all 212,480 synthetic rays. Across 42,496 rays per set, detailed box tests changed from 1,751,357 to 40,045 for upward footstep probes and 237,037 to 46,613 for horizontal patrol probes. Angled controls stayed at 53,101. No live PlayMode or phone measurement. Next, check scene retirement and memory cleanup overlap while crossing district boundaries. Android p95/p99 and recording overhead remain open.
+
 ## 2026-12-21 — Aim and firing hit lookups
 
 [PR #438](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/438) merged as ed00ac09f48fa3e55ddfd9f66c5440545c0f94e6 from 2ae91c8a6ca7fd74d55c8fbdfb304b749eb08fb2 on 2d73f34383b30f6402e44b45225cc59490b36dd4. Clean detached Codespace fast-forwarded. Confirmed ancestry after #437 at 95d5dfa2880a21c14b8284494fa95aaf271cd64b with 2,020 hydrated LFS paths. No outstanding changes. Four nearest-hit loops now check the existing distance bound before collider and ancestry access. The bound still advances only on eligible external hits.
