@@ -1155,28 +1155,36 @@ namespace Aaris.MapReview
             }
             float muzzleHeight = cachedActions != null
                 ? Mathf.Max(0.28f, cachedActions.CameraEyeHeight - 0.15f) : 1.3f;
-            Vector3 muzzleAnchor = owner.transform.position + Vector3.up * muzzleHeight;
-            Vector3 muzzle = muzzleAnchor + owner.transform.forward * 0.24f;
+            Transform shooter = owner.transform;
+            Vector3 barrelForward = shooter.forward;
+            Vector3 muzzleAnchor = shooter.position + Vector3.up * muzzleHeight;
+            Vector3 muzzle = muzzleAnchor + barrelForward * 0.24f;
             // PhysX rays do not hit a collider containing their origin. Check
             // the short receiver-to-muzzle segment first so a thin wall cannot
             // be bypassed when the barrel starts inside or just beyond it.
             // Shared by all shotgun pellets; no per-frame query or new buffer.
             bool muzzleBlocked = FirstExternalHit(
-                new Ray(muzzleAnchor, owner.transform.forward), 0.24f,
-                owner.transform, out RaycastHit closeCover);
+                new Ray(muzzleAnchor, barrelForward), 0.24f,
+                shooter, out RaycastHit closeCover);
             // Sensory events follow actual discharge, even when game audio is muted.
-            var hunt = AarisOfflineBRDirector.ForPlayer(owner.transform);
+            var hunt = AarisOfflineBRDirector.ForPlayer(shooter);
             if (hunt != null) hunt.ReportPlayerNoise(muzzle, 65f);
             AarisAudioDirector.GunShot(spec.category, spec.id, muzzle);
 
             // Bounded sight-assist is shared with the red HUD reticle; never
             // aim through cover. Actual bullets still use the muzzle obstruction ray.
-            Vector3 shotForward = camera.transform.forward;
+            // All pellets leave on one trigger event. Sample the camera after
+            // this frame's drag once, then use the same pose for every ray.
+            Transform view = camera.transform;
+            Vector3 shotForward = view.forward;
+            Vector3 shotOrigin = view.position;
+            Vector3 shotUp = view.up;
+            Vector3 shotRight = view.right;
             int activeScope = cachedInventory != null && cachedInventory.Current == this
                 ? cachedInventory.ActiveScopePower : 0;
             float assistCone = AimAssistCone(activeScope);
             bool assistedLock = AarisOfflineBRDirector.TryAcquireAimTarget(
-                camera, owner.transform, spec.rangeMetres, assistCone,
+                camera, shooter, spec.rangeMetres, assistCone,
                 out Vector3 assisted);
             if (assistedLock)
             {
@@ -1213,12 +1221,12 @@ namespace Aaris.MapReview
                 Vector2 spread = new Vector2(AarisWeaponRandom.Next01(ref spreadSeed) * 2f - 1f,
                     AarisWeaponRandom.Next01(ref spreadSeed) * 2f - 1f);
                 spread = Vector2.ClampMagnitude(spread, 1f) * shotSpreadDegrees;
-                Vector3 look = Quaternion.AngleAxis(spread.x, camera.transform.up) *
-                    Quaternion.AngleAxis(-spread.y, camera.transform.right) * shotForward;
-                Ray aim = new Ray(camera.transform.position, look);
+                Vector3 look = Quaternion.AngleAxis(spread.x, shotUp) *
+                    Quaternion.AngleAxis(-spread.y, shotRight) * shotForward;
+                Ray aim = new Ray(shotOrigin, look);
                 RaycastHit target = closeCover;
                 bool targetFound = muzzleBlocked || FirstExternalHit(aim, spec.rangeMetres,
-                    owner.transform, out target);
+                    shooter, out target);
                 // A rear camera-only hit cannot be a convergence point for a
                 // forward round. Continue down the sight line and still trace
                 // the entire physical muzzle path, including inactive cover.
@@ -1237,7 +1245,7 @@ namespace Aaris.MapReview
                     Ray muzzleRay = new Ray(muzzle, path / distance);
                     bool muzzleHitFound = FirstExternalHit(
                         muzzleRay, distance + 0.05f,
-                        owner.transform, out RaycastHit muzzleHit);
+                        shooter, out RaycastHit muzzleHit);
                     // A camera-only ray hit must never award physical damage.
                     targetFound = muzzleHitFound;
                     if (muzzleHitFound)
