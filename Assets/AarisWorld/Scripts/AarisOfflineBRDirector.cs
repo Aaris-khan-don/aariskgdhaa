@@ -6615,11 +6615,15 @@ namespace Aaris.MapReview
             // support and full standing capsule must both be valid. These
             // queries run only for an improved candidate on the 1.5s search.
             if (!Physics.Raycast(candidate + Vector3.up * .6f, Vector3.down,
-                out RaycastHit support, 1.4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
-                support.collider == null || support.collider is CharacterController ||
-                AarisRivalHitReceiver.IsQueryReceiver(support.collider) ||
-                support.normal.y < .731354f || support.point.y <= AarisOfflineBRDirector.OceanCutoff ||
-                support.rigidbody != null && !support.rigidbody.isKinematic) return false;
+                out RaycastHit support, 1.4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                return false;
+            Collider floor = support.collider;
+            if (floor == null || floor is CharacterController ||
+                AarisRivalHitReceiver.IsQueryReceiver(floor) ||
+                support.normal.y < .731354f || support.point.y <= AarisOfflineBRDirector.OceanCutoff)
+                return false;
+            Rigidbody body = support.rigidbody;
+            if (body != null && !body.isKinematic) return false;
             const float radius = .31f;
             // On a slope the centre-line ground point is lower than the
             // capsule's actual contact. Lift the probe by the sphere/plane
@@ -6669,8 +6673,7 @@ namespace Aaris.MapReview
                     obstacle is CharacterController || AarisRivalHitReceiver.IsQueryReceiver(obstacle)) continue;
                 Bounds bounds = obstacle.bounds;
                 if (bounds.size.y < .9f || bounds.size.y > 18f) continue;
-                if (!CanBlockCoverRay(bounds, coverFrom.y, selfPosition.y) ||
-                    obstacle.transform.IsChildOf(selfTransform)) continue;
+                if (!CanBlockCoverRay(bounds, coverFrom.y, selfPosition.y)) continue;
                 // Only the far side relative to the sampled shooter is valid.
                 if (!TryTacticalCoverPoint(bounds, attackerPosition, selfPosition, out Vector3 candidate))
                     continue;
@@ -6689,6 +6692,9 @@ namespace Aaris.MapReview
                 var option = AarisOfflineBRDirector.CoverOption.Pop(options, --optionCount);
                 if (option.cost > best || (option.cost == best && option.index >= bestIndex)) break;
                 Collider obstacle = candidates[option.index];
+                // A self collider can never win. Check its hierarchy only when
+                // the lower bound still permits a win, before any ground probe.
+                if (obstacle.transform.IsChildOf(selfTransform)) continue;
                 Vector3 candidate = option.point;
                 if (!TryGroundedCoverPoint(candidate, out candidate)) continue;
                 float cost = (candidate - selfPosition).sqrMagnitude;

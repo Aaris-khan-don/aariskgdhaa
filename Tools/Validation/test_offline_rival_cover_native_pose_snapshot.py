@@ -69,6 +69,26 @@ class CoverNativePose(unittest.TestCase):
         self.assertLess(query.index("obstacle.Raycast("), query.index("owner.IsRivalCoverAvailable("))
         self.assertNotIn("Mathf.Max(bounds.extents.x, bounds.extents.z)", query)
 
+    def test_only_competitive_options_walk_the_hierarchy(self):
+        query = C.split("internal void ResolveTacticalCover(", 1)[1]
+        self.assertEqual(query.count("obstacle.transform.IsChildOf("), 1)
+        stages = ["CoverOption.Pop(", "option.cost > best",
+                  "Collider obstacle = candidates[option.index];",
+                  "if (obstacle.transform.IsChildOf(selfTransform)) continue;",
+                  "TryGroundedCoverPoint(candidate", "obstacle.Raycast("]
+        offsets = [query.index(stage) for stage in stages]
+        self.assertEqual(offsets, sorted(offsets))
+
+    def test_ground_hit_lookups_are_not_repeated(self):
+        probe = C.split("private bool TryGroundedCoverPoint(", 1)[1].split(
+            "internal void ResolveTacticalCover(", 1)[0]
+        self.assertEqual(probe.count("support.collider"), 1)
+        self.assertEqual(probe.count("support.rigidbody"), 1)
+        for guard in ("floor == null", "floor is CharacterController",
+                      "AarisRivalHitReceiver.IsQueryReceiver(floor)",
+                      "body != null && !body.isKinematic"):
+            self.assertIn(guard, probe)
+
     def test_100_rivals_snapshot_cost_parity(self):
         rng=random.Random(20261123)
         for tick in range(70):
