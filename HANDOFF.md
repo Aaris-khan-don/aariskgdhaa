@@ -1,3 +1,11 @@
+## 2026-12-21 — Android memory threshold and delayed samples
+
+[PR #417](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/417) merged as 33bf1518ce28ef7544f6226852d52295ea9aad86 from 85556bc22c56bac5bd112ac4dbd9c59d7dcc4588 on ff611be4578787644ada32290de0e34511e95bd7. The selected checkout fast-forwarded to that exact SHA. Local HEAD, origin/main and canonical main agreed. The working tree was clean and the nine files from #415 through #417 matched the tested versions. Two PR, one branch push and four main push workflows passed.
+
+When the OS reports zero threshold, the absolute 128 MiB floor still identifies pressure. A higher value with no usable threshold is inconclusive. The sampler reports an outstanding request after 30 seconds and distinguishes stale replies from API failures. It retains one outstanding request across match resets. It does not cancel Android system calls or start a parallel replacement.
+
+The added cases reproduced on the previous source. The updated sampler passed 20,144 assertions in each of 12 controlled runs and again after merging. The final checkout also passed all four scene fixtures, 61 reclamation checks, the shared admission suite, 337,513 diagnostics checks, 740 visual policy checks, and targeted source and frame-callback checks. This does not establish native Editor or handset behavior. No APK, build configuration or release changes. Use the current main and recheck local changes before further work.
+
 ## 2026-12-21 — Mobile shadow restoration and crouch interpolation
 
 [PR #416](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/416) merged as ff611be4578787644ada32290de0e34511e95bd7 from e3f2a538be0a3eff5e11045101fa36adb06839be on 8706a0427142b9b2a882cb92a29f060d461840bc. The selected checkout was fast-forwarded. Local HEAD, origin/main and canonical main matched, and all nine files from #415 and #416 matched the tested sources. The working tree was clean. Three PR, one branch push and five main push workflows passed.
