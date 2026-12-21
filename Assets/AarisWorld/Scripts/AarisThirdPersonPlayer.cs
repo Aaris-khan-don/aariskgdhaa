@@ -257,6 +257,7 @@ namespace Aaris.MapReview
         public float LastJumpStartedTime => lastJumpStarted;
         internal bool HasBufferedJump => Time.unscaledTime <= jumpUntil;
         public Camera AimCamera => followCamera;
+        internal float SprintTreeScale { get; private set; } = 1f;
         internal float AimPresentation => weaponCameraBlend;
         internal AarisNearbyColliders CombatCover => nearbyColliders;
         internal float AimLookScale
@@ -1109,6 +1110,10 @@ namespace Aaris.MapReview
                 float currentFov = followCamera.fieldOfView;
                 float nextFov = StepLens(currentFov, targetFov, weaponAimFov > 0f, dt, ref lensVelocity);
                 if (nextFov != currentFov) followCamera.fieldOfView = nextFov;
+                // Use this frame's actual lens, including the return from sprint
+                // into ADS. Never compensate the magnified part of that move.
+                SprintTreeScale = AarisMobileWorldBudget.SprintScale(
+                    normalCameraFov, normalCameraFovTangent, nextFov);
             }
         }
 
@@ -1465,6 +1470,7 @@ namespace Aaris.MapReview
 
         private void OnDisable()
         {
+            SprintTreeScale = 1f;
             // Flight, vehicles, scene transitions and unexpected component
             // deactivation all relinquish the same movement/touch authority.
             // Otherwise a held jump or old joystick finger can survive while
@@ -1735,6 +1741,7 @@ namespace Aaris.MapReview
             controller.stepOffset = battle != null ? battle.GroundStepOffset : savedGroundStepOffset;
             cameraVelocity = Vector3.zero;
             if (followCamera != null) followCamera.fieldOfView = normalCameraFov;
+            SprintTreeScale = 1f;
             weaponAimFov = -1f;
             weaponCameraBlend = 0f;
             usingOptic = false;
@@ -1754,6 +1761,7 @@ namespace Aaris.MapReview
         /// </summary>
         public void PrepareVehicleCameraHandoff()
         {
+            SprintTreeScale = 1f;
             ResetWeaponPresentation();
             weaponAimFov = -1f;
             weaponCameraBlend = 0f;
@@ -1809,6 +1817,7 @@ namespace Aaris.MapReview
             lastJumpStarted = lastLanding = -10f;
             lastLandingImpactSpeed = 0f;
             if (followCamera != null) followCamera.fieldOfView = normalCameraFov;
+            SprintTreeScale = 1f;
             weaponAimFov = -1f;
             weaponCameraBlend = 0f;
             usingOptic = false;

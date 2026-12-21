@@ -481,6 +481,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             AarisChunkHlodGroup.LimitDistantProxies(false, default);
             AarisDistantGrass.SetScopeCamera(null);
+            (worldBudget ?? temporaryWorldBudget)?.SetSprintScale(1f);
             DisposeCpuOnlyFrameRecorder(ref cpuOnlyFrameRecorder);
             latestCpuOnlyFrameMs = -1f;
 #endif
@@ -1315,6 +1316,10 @@ namespace Aaris.MapReview
             frameInterval.PresentedPhase = startupDrop != null && startupDrop.RouteReady
                 ? startupDrop.Phase : (AarisOfflineDrop.DropPhase?)null;
             UpdateGroundView();
+            // Run before the idle, turn and scope polling gates. A paused or
+            // stationary camera needs no repeated terrain property writes.
+            (worldBudget ?? temporaryWorldBudget)?.SetSprintScale(
+                !highView && scopedViewPlayer != null ? scopedViewPlayer.SprintTreeScale : 1f);
             // The scope can use baked silhouettes immediately, even when
             // a swipe or shot temporarily defers native terrain expansion.
             if (AarisDistantGrass.Available)

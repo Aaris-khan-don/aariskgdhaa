@@ -42,13 +42,18 @@ public static class AarisDistantGrassQA
     // The same instance transform selects a silhouette in both GPU passes.
     // Check the actual stream, including slots that were occupied by a
     // different kind of plant before the camera crossed a patch boundary.
+    private delegate bool PlaneTest(in Matrix4x4 matrix, in Plane plane);
+
     private static void CheckResidentBounds(AarisDistantGrass layer, Matrix4x4[] matrices)
     {
         var mesh = (Mesh)typeof(AarisDistantGrass).GetField("tuft", Hidden).GetValue(layer);
         Check(mesh.vertexCount == 48, "Unexpected distant vertex budget");
         var slots = (Array)typeof(AarisDistantGrass).GetField("slots", Hidden).GetValue(layer);
         var type = slots.GetType().GetElementType();
-        int slot = 0;
+        var outside = (PlaneTest)typeof(AarisDistantGrass)
+            .GetMethod("OutsidePlane", BindingFlags.Static | BindingFlags.NonPublic)
+            .CreateDelegate(typeof(PlaneTest));
+        int slot = 0, tested = 0;
         foreach (var cell in slots)
         {
             int count = (int)type.GetField("count").GetValue(cell);
@@ -63,9 +68,21 @@ public static class AarisDistantGrassQA
                     "Degenerate or stale silhouette rotation");
                 Check(envelope <= radius && bounds.Contains(new Vector3(m.m03, m.m13, m.m23)),
                     "Foreground silhouette can cross the rejection plane");
+                // Rotate the plane through each real plant's enclosing sphere.
+                // Even a grazing tip must survive. Beyond the guard the
+                // neighbour's larger radius must no longer keep it alive.
+                Vector3 n = Quaternion.Euler(i * 17f, slot * 23f, 0f) * Vector3.forward;
+                float offset = -Vector3.Dot(n, new Vector3(m.m03, m.m13, m.m23)) - envelope;
+                var touching = new Plane(n, offset);
+                var beyond = new Plane(n, offset - .04f);
+                Check(!outside(in m, in touching) && outside(in m, in beyond),
+                    "Root bound did not preserve grazing coverage");
+                ++tested;
             }
             slot++;
         }
+        Check(tested > 0, "No real instance bounds tested");
+        Debug.Log($"AARIS_GRASS_PLANES roots={tested}");
     }
 
     // Verify the actual runtime predicate in both normal and scoped views.
@@ -107,6 +124,67 @@ public static class AarisDistantGrassQA
         Debug.Log($"AARIS_GRASS_BOUNDARY kept={kept} collapsed={culled}");
     }
 
+    // Compare the actual row clipper against the old exhaustive frustum
+    // walk. Use the outermost legal heights and all four terrain seams.
+    private static void CheckScopeRows(Camera eye)
+    {
+        var flags = BindingFlags.NonPublic | BindingFlags.Static;
+        var prepare = typeof(AarisDistantGrass).GetMethod("PrepareRows", flags);
+        var clip = typeof(AarisDistantGrass).GetMethod("ClipRow", flags);
+        Array edges = Array.CreateInstance(typeof(AarisDistantGrass).GetNestedType("RowPlane",
+            BindingFlags.NonPublic), 4);
+        var planes = new Plane[6];
+        var random = new System.Random(610);
+        int visited = 0, rejected = 0, protectedNear = 0, inView = 0;
+        for (int i = 0; i < 512; ++i)
+        {
+            float step = (i & 1) == 0 ? 12f : 15.625f;
+            float height = (i & 2) == 0 ? 80f : 600f;
+            Vector3 origin = new Vector3((i & 4) == 0 ? -64 * step : 0, -35f,
+                (i & 8) == 0 ? -64 * step : 0);
+            int cx = random.Next(-15, 79), cz = random.Next(-15, 79);
+            float pitch = (i % 11 == 0) ? 89.9f : random.Next(-70, 71);
+            float yaw = (i % 5 == 0) ? (i % 4) * 90f : (float)random.NextDouble() * 360f;
+            eye.transform.SetPositionAndRotation(origin + new Vector3(cx * step,
+                height * (float)random.NextDouble(), cz * step), Quaternion.Euler(
+                pitch, yaw, i % 3 == 0 ? random.Next(-30, 31) : 0));
+            eye.fieldOfView = (i & 16) == 0 ? 8.26f : 23.5f;
+            eye.aspect = (i & 32) == 0 ? 2.4f : 1.25f;
+            GeometryUtility.CalculateFrustumPlanes(eye, planes);
+            prepare.Invoke(null, new object[] { planes, edges, origin, step, height });
+            int near = Mathf.CeilToInt(72f / step) + 1;
+            int radius = Mathf.CeilToInt(260f / step) + 1;
+            int x0 = Math.Max(0, cx - radius), x1 = Math.Min(63, cx + radius);
+            for (int z = Math.Max(0, cz - radius); z <= Math.Min(63, cz + radius); z++)
+            {
+                object[] args = { edges, z, cx, cz, near, x0, x1 };
+                clip.Invoke(null, args);
+                int first = (int)args[5], last = (int)args[6];
+                for (int x = x0; x <= x1; x++)
+                {
+                    ++visited;
+                    bool kept = x >= first && x <= last;
+                    if (!kept) ++rejected;
+                    if (Math.Abs(x - cx) <= near && Math.Abs(z - cz) <= near)
+                    {
+                        ++protectedNear;
+                        Check(kept, "A turn could evict a nearby patch");
+                    }
+                    // This box encloses every legal precomputed band, including
+                    // the last quantisation bin above the nominal tile height.
+                    float span = height * 65536f / 65535f;
+                    var bounds = new Bounds(origin + new Vector3((x + .5f) * step,
+                        span * .5f, (z + .5f) * step), new Vector3(step + 8f, span + 8f, step + 8f));
+                    if (!GeometryUtility.TestPlanesAABB(planes, bounds)) continue;
+                    ++inView;
+                    Check(kept, "Row rejection lost a potentially visible patch");
+                }
+            }
+        }
+        Check(inView > 1000 && protectedNear > 1000 && rejected > visited / 3, "Insufficient row coverage");
+        Debug.Log($"AARIS_SCOPE_ROWS visited={visited} rejected={rejected} near={protectedNear} visible={inView}");
+    }
+
     // Exercise the real per-camera callback separately from render/readback.
     // Sample changing views and patch boundaries on every painted island tile.
     private static void CheckMovement(AarisDistantGrass layer)
@@ -124,9 +202,11 @@ public static class AarisDistantGrassQA
             .CreateDelegate(typeof(Action<Camera>));
         int samples = 0, scoped = 0, maxScoped = 0;
         long candidates = 0, submitted = 0, batches = 0, splitTufts = 0, outside = 0;
-        long allocated = 0, ticks = 0;
+        long allocated = 0, ticks = 0, scopeCandidates = 0, scopeSkipped = 0;
         try
         {
+            CheckScopeRows(eye);
+            eye.aspect = 16f / 9f;
             foreach (var tile in Layers(layer))
             {
                 int best = 0;
@@ -161,6 +241,8 @@ public static class AarisDistantGrassQA
                         if (aiming)
                         {
                             scoped++;
+                            scopeCandidates += layer.ScopeCandidates;
+                            scopeSkipped += layer.ScopeSkipped;
                             maxScoped = Math.Max(maxScoped, layer.SubmittedTufts);
                         }
                         candidates += layer.CandidateTufts;
@@ -182,6 +264,8 @@ public static class AarisDistantGrassQA
             Debug.Log($"AARIS_GRASS_SUBMISSION candidates={candidates} submitted={submitted} " +
                 $"batches={batches} fullPatchSplitTufts={splitTufts} outside={outside}");
             Debug.Log($"AARIS_SCOPE_TRAVEL samples={scoped} maxSubmitted={maxScoped}");
+            Debug.Log($"AARIS_SCOPE_PATCHES total={scopeCandidates} skipped={scopeSkipped}");
+            Check(scopeCandidates > 0 && scopeSkipped > scopeCandidates / 3, "Scope clipping ineffective");
             Check(scoped > 0 && maxScoped > 0, "No scoped travel samples");
             Check(outside > 0, "No partially visible patch was trimmed");
             Check(submitted > 0 && submitted * 100 < candidates * 95,

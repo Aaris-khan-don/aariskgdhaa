@@ -25,6 +25,7 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
 
         [Toggle(EFFECT_BILLBOARD)] _BillboardKwToggle("Billboard", Float) = 0
         _BillboardShadowFade ("Billboard Shadow Fade", Range(0.0, 1.0)) = 0.5
+        [HideInInspector] _AarisMobileAtlasGain ("Mobile canopy RGB gain", Vector) = (1,1,1,1)
 
         [Enum(No,2,Yes,0)] _TwoSided ("Two Sided", Int) = 2 // enum matches cull mode
         _AarisLeafCoverage ("Filtered leaf coverage", Range(1,2)) = 1.12

@@ -23,6 +23,9 @@ half _WindQuality;
 // Keep this available to shadow and depth variants without EFFECT_SUBSURFACE.
 half _AarisLeafCoverage;
 #endif
+#if defined(EFFECT_BILLBOARD) && defined(AARIS_FAR_CANOPY)
+    half4 _AarisMobileAtlasGain;
+#endif
 
 struct SpeedTreeVertexInput
 {
@@ -78,7 +81,6 @@ struct SpeedTreeVertexDepthOutput
 {
     float2 uv                       : TEXCOORD0;
     half4 color                     : TEXCOORD1;
-    half3 viewDirWS                 : TEXCOORD2;
     float4 clipPos                  : SV_POSITION;
     UNITY_VERTEX_INPUT_INSTANCE_ID
     UNITY_VERTEX_OUTPUT_STEREO
@@ -90,12 +92,11 @@ struct SpeedTreeVertexDepthNormalOutput
     half4 color                     : TEXCOORD1;
 
     #ifdef EFFECT_BUMP
-        half4 normalWS              : TEXCOORD2;    // xyz: normal, w: viewDir.x
-        half4 tangentWS             : TEXCOORD3;    // xyz: tangent, w: viewDir.y
-        half4 bitangentWS           : TEXCOORD4;    // xyz: bitangent, w: viewDir.z
+        half3 normalWS              : TEXCOORD2;
+        half3 tangentWS             : TEXCOORD3;
+        half3 bitangentWS           : TEXCOORD4;
     #else
         half3 normalWS              : TEXCOORD2;
-        half3 viewDirWS             : TEXCOORD3;
     #endif
 
     float4 clipPos                  : SV_POSITION;
@@ -659,6 +660,16 @@ SpeedTreeVertexOutput SpeedTree8Vert(SpeedTreeVertexInput input)
     output.uv = input.texcoord.xy;
     output.color = input.color;
 
+    #if defined(EFFECT_BILLBOARD)
+        // InitializeData collapsed every corner of the rejected atlas face.
+        // Keep its pivot position and skip the remaining lighting inputs.
+        UNITY_BRANCH if (input.color.a == 0.0)
+        {
+            output.clipPos = TransformObjectToHClip(input.vertex.xyz);
+            return output;
+        }
+    #endif
+
     // The canopy and its atlas share the same per-instance hue and forest
     // palette. The blue channel carries either that palette or bark contact.
     #if defined(EFFECT_HUE_VARIATION) || defined(EFFECT_SUBSURFACE)
@@ -752,8 +763,6 @@ SpeedTreeVertexDepthOutput SpeedTree8VertDepth(SpeedTreeVertexInput input)
     output.color = input.color;
 
     VertexPositionInputs vertexInput = GetVertexPositionInputs(input.vertex.xyz);
-
-    output.viewDirWS = GetWorldSpaceNormalizeViewDir(vertexInput.positionWS);
 
 #ifdef SHADOW_CASTER
     half3 normalWS = TransformObjectToWorldNormal(input.normal);
@@ -1041,6 +1050,11 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
             // Only the atlas contains both crown and trunk. Leave brown
             // stem texels alone using the colour we already fetched.
             half foliage = saturate(.90h + 12.0h * (albedo.g - .94h * albedo.r));
+            #if defined(AARIS_FAR_CANOPY) && defined(EFFECT_BILLBOARD)
+                // Match the mobile mesh without changing the bark mask, cutout,
+                // ambient reflection or the full material lighting path.
+                canopy *= _AarisMobileAtlasGain.rgb;
+            #endif
             albedo = lerp(albedo, canopy, foliage);
         #else
             // The mesh uses separate bark and leaf materials. Bring
@@ -1248,26 +1262,29 @@ SpeedTreeVertexDepthNormalOutput SpeedTree8VertDepthNormal(SpeedTreeVertexInput 
     AarisInitializeLitGeometry(input);
     output.uv = input.texcoord.xy;
     output.color = input.color;
+
+    #if defined(EFFECT_BILLBOARD)
+        // InitializeData collapsed every corner of the rejected atlas face.
+        // Keep its pivot position and skip the remaining lighting inputs.
+        UNITY_BRANCH if (input.color.a == 0.0)
+        {
+            output.clipPos = TransformObjectToHClip(input.vertex.xyz);
+            return output;
+        }
+    #endif
     #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
         output.color.b = rootContact;
     #endif
 
     VertexPositionInputs vertexInput = GetVertexPositionInputs(input.vertex.xyz);
     half3 normalWS = TransformObjectToWorldNormal(input.normal);
-    half3 viewDirWS = GetWorldSpaceNormalizeViewDir(vertexInput.positionWS);
     #ifdef EFFECT_BUMP
         real sign = input.tangent.w * GetOddNegativeScale();
         output.normalWS.xyz = normalWS;
         output.tangentWS.xyz = TransformObjectToWorldDir(input.tangent.xyz);
         output.bitangentWS.xyz = cross(output.normalWS.xyz, output.tangentWS.xyz) * sign;
-
-        // View dir packed in w.
-        output.normalWS.w = viewDirWS.x;
-        output.tangentWS.w = viewDirWS.y;
-        output.bitangentWS.w = viewDirWS.z;
     #else
         output.normalWS = normalWS;
-        output.viewDirWS = viewDirWS;
     #endif
 
     output.clipPos = vertexInput.positionCS;

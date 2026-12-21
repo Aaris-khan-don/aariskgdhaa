@@ -144,7 +144,7 @@ static class AarisChunkHlodGroup
     public static void LimitDistantProxies(bool value, Vector3 eye) { Limited = value; }
 }
 sealed class Camera { public Transform transform = new Transform(); public bool isActiveAndEnabled = true, orthographic; public float fieldOfView = 60f, aspect = 1.8f; }
-sealed class AarisThirdPersonPlayer { public Camera AimCamera; public float AimLookScale = 1f, AimPresentation; }
+sealed class AarisThirdPersonPlayer { public Camera AimCamera; public float AimLookScale = 1f, AimPresentation, SprintTreeScale = 1f; }
 sealed class AarisOfflineDrop
 {
     public enum DropPhase { InPlane, Freefall, Opening, Gliding, Landing, Landed }
@@ -1284,6 +1284,62 @@ static class MobileDiagnosticsTests
             Shader.GrassRange = 0f;
         }
 
+        private static void TestSprintLens()
+        {
+            int cases = 0;
+            foreach (bool temporary in new[] { false, true })
+            foreach (float baseline in new[] { 45f, 58f, 60f, 75f })
+            {
+                var f = new WorldFrameFixture(temporary: temporary, tileCount: 4);
+                var budget = f.worldBudget ?? f.temporaryWorldBudget;
+                var player = f.scopedViewPlayer = new AarisThirdPersonPlayer { AimCamera = new Camera() };
+                float tan = Mathf.Tan(baseline * .5f * Mathf.Deg2Rad);
+                AarisMobileStreamingFrameGate.CameraTurning = true;
+                // Cross pressure transitions on the outgoing and returning ramp.
+                for (int step = 0; step <= 120; ++step)
+                {
+                    float fov = baseline + (60 - Math.Abs(step - 60)) * .05f;
+                    player.SprintTreeScale = AarisMobileWorldBudget.SprintScale(baseline, tan, fov);
+                    player.AimCamera.fieldOfView = fov;
+                    if (step == 24 || step == 92) budget.SetPressure(step == 24);
+                    f.LateUpdate();
+                    float screen = tan / Mathf.Tan(fov * .5f * Mathf.Deg2Rad);
+                    foreach (Terrain t in f.terrains)
+                    {
+                        Require(Math.Abs(t.treeLODBiasMultiplier * QualitySettings.lodBias * screen - .68f) < 2e-6f,
+                            "A sprint/pressure combination moved the tree mesh boundary");
+                        ++cases;
+                    }
+                }
+                var first = f.terrains[0];
+                player.SprintTreeScale = AarisMobileWorldBudget.SprintScale(baseline, tan, baseline + 3f);
+                f.LateUpdate();
+                int writes = first.lodWrites;
+                for (int i = 0; i < 100; i++) f.LateUpdate();
+                Require(first.lodWrites == writes, "Steady sprint rewrote terrain LOD");
+                f.terrains[1].treeLODBiasMultiplier = .77f;
+                f.highView = true;
+                f.LateUpdate();
+                Require(Mathf.Approximately(first.treeLODBiasMultiplier * QualitySettings.lodBias, .68f),
+                    "Sprint correction leaked into an aerial lens");
+                f.highView = false;
+                f.LateUpdate();
+                f.scopedViewPlayer = null;
+                f.LateUpdate();
+                Require(Mathf.Approximately(first.treeLODBiasMultiplier * QualitySettings.lodBias, .68f),
+                    "Missing player retained sprint correction");
+                foreach (float lens in new[] { 8.26f, 16.43f, baseline, baseline + 8f, float.NaN })
+                    Require(AarisMobileWorldBudget.SprintScale(baseline, tan, lens) == 1f,
+                        "Compensated a scope or unrelated lens");
+                budget.SetSprintScale(player.SprintTreeScale);
+                budget.Restore();
+                Require(first.treeLODBiasMultiplier == 1f && f.terrains[1].treeLODBiasMultiplier == .77f,
+                    "Sprint teardown lost authored or externally owned LOD");
+                AarisMobileStreamingFrameGate.CameraTurning = false;
+            }
+            Console.WriteLine("AARIS_SPRINT_LOD_PASS samples=" + cases);
+        }
+
         private static void TestTreeDetail()
         {
             var pipeline = new UniversalRenderPipelineAsset();
@@ -1705,6 +1761,7 @@ static class MobileDiagnosticsTests
             TestSustainedGroundLoad();
             TestTerrainProfile();
             TestTreeDetail();
+            TestSprintLens();
             TestGrassContinuity();
             TestLandingAndForestRecovery();
             TestIslandDescent();
