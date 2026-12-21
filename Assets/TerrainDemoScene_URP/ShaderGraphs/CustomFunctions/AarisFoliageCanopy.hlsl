@@ -57,11 +57,12 @@ void AarisDetailCanopyFrame_float(float3 BasePositionOS, float3 OriginalNormalOS
     TangentOS = OriginalTangentOS;
     UNITY_BRANCH if (Profile.x > 0.001)
     {
-        // Reuse the existing continuous wind-distance interpolation. After
-        // the authored motion cutoff, skip crown/tangent reconstruction.
+        // Wind stops much earlier than the material's lighting fade.
+        // Ease out the card normals at the motion cutoff, keeping the
+        // rounded crown until the authored distance fade takes over.
         float far = saturate((MotionFade - 0.64) * 2.7777778);
         far = far * far * (3.0 - 2.0 * far);
-        float fade = max(saturate(DistanceFade), far);
+        float fade = saturate(DistanceFade);
         UNITY_BRANCH if (fade >= 0.999)
         {
             NormalOS = float3(0.0, 1.0, 0.0);
@@ -74,7 +75,11 @@ void AarisDetailCanopyFrame_float(float3 BasePositionOS, float3 OriginalNormalOS
         // The base remains shaded, but no nearly vertical downward card
         // creates a black underside in the mobile canopy.
         gradient.y = max(gradient.y, -0.55 * max(abs(gradient.x), abs(gradient.z)));
-        float3 volume = AarisVolumeNormalOS(OriginalNormalOS, gradient, Profile.x);
+        float3 volume;
+        UNITY_BRANCH if (far >= 0.999)
+            volume = AarisUnitOr(gradient, float3(0.0, 1.0, 0.0));
+        else
+            volume = AarisVolumeNormalOS(OriginalNormalOS, gradient, lerp(Profile.x, 1.0, far));
         // The contact offset is quadratic in rest height. Apply its local
         // shear to the tangent and its inverse transpose to the normal.
         UNITY_BRANCH if (dot(BendSlopeOS, BendSlopeOS) > 1e-8)

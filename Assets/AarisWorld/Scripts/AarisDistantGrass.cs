@@ -280,15 +280,16 @@ namespace Aaris.MapReview
                 float y = corner.y + (data[k + 2] | data[k + 3] << 8) * dy;
                 ref Matrix4x4 m = ref resident[start++];
                 // Encode the palette as proper rotations about Y. Grass uses
-                // 0/180 degrees, bushes +/-90 and red bushes 45. No extra
+                // 0/180 degrees, bush/twig +/-90 and red/heather 45/135. No extra
                 // property arrays or draw per material. Reset both axes when
                 // a rolling slot changes between grass and shrubs.
                 int w = data[k + 4], h = data[k + 5];
-                bool shrub = h >= 128, red = h >= 192;
+                bool shrub = h >= 128, diagonal = h >= 192;
                 float width = (w & 127) * (shrub ? 6.4f / 127f : 1.6f / 127f);
-                float axis = red ? .70710678f * width : w >= 128 ? -width : width;
-                m.m00 = m.m22 = shrub && !red ? 0f : axis;
-                m.m02 = shrub ? axis : 0f;
+                float axis = diagonal ? .70710678f * width : width;
+                float signedAxis = w >= 128 ? -axis : axis;
+                m.m00 = m.m22 = shrub && !diagonal ? 0f : signedAxis;
+                m.m02 = diagonal ? axis : shrub ? signedAxis : 0f;
                 m.m20 = -m.m02;
                 m.m11 = shrub ? (h & 63) * .05f : h * (.72f / 127f);
                 // Both mesh profiles lie inside a cylinder of radius .55

@@ -47,7 +47,12 @@ def audit():
     # instance renderer once at startup without touching TerrainData quality.
     mobile_runtime = (SRC / "AarisMobileRuntime.cs").read_text(encoding="utf-8")
     assert "ConfigureTerrainInstanceRenderer();" in mobile_runtime
-    assert "if (!SystemInfo.supportsInstancing) return;" in mobile_runtime
+    setup = mobile_runtime.split("private void ConfigureTerrainInstanceRenderer()", 1)[1].split(
+        "private void AuditNativeTerrain()", 1)[0]
+    assert setup.index("terrains = Terrain.activeTerrains;") < setup.index(
+        "if (!SystemInfo.supportsInstancing) return;") < setup.index("tile.drawInstanced = true;")
+    assert "if (tile.drawInstanced) instancedTiles++;" in mobile_runtime
+    assert 'auditedTiles == 0 ? "none" : instancedTiles == 0 ? "disabled"' in mobile_runtime
     assert "if (tile != null && !tile.drawInstanced)" in mobile_runtime
     assert "tile.drawInstanced = true;" in mobile_runtime
     assert mobile_runtime.index("ConfigureTerrainInstanceRenderer();") < mobile_runtime.index(

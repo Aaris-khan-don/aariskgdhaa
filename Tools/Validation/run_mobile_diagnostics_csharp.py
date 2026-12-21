@@ -54,7 +54,11 @@ def fixture_source():
     timing = "private void SampleMobileFrameTiming(){" + braced(runtime, "private void SampleMobileFrameTiming()") + "}"
     # Compile the Android branch of the real keyboard/touch handler here.
     controls = braced(overlay, "private void HandleControls()")
-    controls = controls.replace("#if UNITY_ANDROID && !UNITY_EDITOR", "#if true")
+    # Let the compiler select the production path. A moved or missing
+    # guard must fail fixture generation instead of silently testing desktop.
+    directives = [line.strip() for line in controls.splitlines() if line.lstrip().startswith("#")]
+    if directives != ["#if UNITY_ANDROID && !UNITY_EDITOR", "#endif"]:
+        raise ValueError("Review the mobile HandleControls guard before compiling this fixture")
     fixture = (ROOT / "Tools/Validation/MobileDiagnosticsTests.cs").read_text()
     for marker, production in (("/* CONTROLS */", controls),
                                ("/* MEMORY_GUARD */", memory_guard),
@@ -68,7 +72,7 @@ def fixture_source():
                                ("/* BYTE_READER */", reader)):
         assert fixture.count(marker) == 1
         fixture = fixture.replace(marker, production)
-    return fixture
+    return "#define UNITY_ANDROID\n" + fixture
 
 
 def main():

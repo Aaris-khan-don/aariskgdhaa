@@ -594,9 +594,11 @@ namespace Aaris.MapReview
             // built-in instance renderer preserves authored heightmaps/layers
             // while moving the four native tiles onto the instanced terrain
             // path. This is runtime-only and never dirties TerrainData assets.
-            if (!SystemInfo.supportsInstancing) return;
+            // The first flight budget also needs the active tiles on
+            // devices that must keep the non-instanced terrain renderer.
             if (terrains == null || terrains.Length == 0)
                 terrains = Terrain.activeTerrains;
+            if (!SystemInfo.supportsInstancing) return;
             if (terrains == null) return;
             for (int i = 0; i < terrains.Length; i++)
             {
@@ -612,6 +614,7 @@ namespace Aaris.MapReview
                 terrains = Terrain.activeTerrains;
             auditedTiles = visibleHeightmaps = paintedTiles = alphamapCount =
                 invalidTerrainMaterials = 0;
+            int instancedTiles = 0;
             Shader lit = AarisShaderCache.Find("Universal Render Pipeline/Terrain/Lit");
             terrainLitAvailable = lit != null && lit.isSupported;
             if (terrains != null)
@@ -621,6 +624,7 @@ namespace Aaris.MapReview
                     Terrain tile = terrains[i];
                     if (tile == null || tile.terrainData == null) continue;
                     auditedTiles++;
+                    if (tile.drawInstanced) instancedTiles++;
                     if (tile.gameObject.activeInHierarchy && tile.enabled && tile.drawHeightmap)
                         visibleHeightmaps++;
                     // Diagnostics need counts, not Unity's texture objects.
@@ -644,8 +648,8 @@ namespace Aaris.MapReview
                 " alphamaps=" + alphamapCount +
                 " invalid_materials=" + invalidTerrainMaterials +
                 " urp_terrain_lit=" + (terrainLitAvailable ? "supported" : "missing") +
-                " instancing=" + (terrains != null && Array.TrueForAll(terrains,
-                    t => t == null || t.drawInstanced) ? "enabled" : "partial") +
+                " instancing=" + (auditedTiles == 0 ? "none" : instancedTiles == 0 ? "disabled" :
+                    instancedTiles == auditedTiles ? "enabled" : "partial") +
                 " api=" + SystemInfo.graphicsDeviceType);
         }
 
@@ -1064,7 +1068,13 @@ namespace Aaris.MapReview
             gpuFrameTimeTotalMs += timing.gpuFrameTime;
             cpuMainTimeTotalMs += cpuMain;
             cpuRenderTimeTotalMs += cpuRender;
-            if (timing.gpuFrameTime >= cpuWork * 1.1d)
+            // A zero counter is normal on single-threaded backends. A
+            // corrupt or out-of-range counter could conceal a CPU stall.
+            // Preserve the usable timings and any positive CPU evidence,
+            // but do not lower resolution on that incomplete comparison.
+            bool cpuCountersValid = (cpuMain > 0d || timing.cpuMainThreadFrameTime == 0d) &&
+                (cpuRender > 0d || timing.cpuRenderThreadFrameTime == 0d);
+            if (cpuCountersValid && timing.gpuFrameTime >= cpuWork * 1.1d)
                 gpuLimitedSamples++;
             else if (cpuWork >= timing.gpuFrameTime * 1.2d)
                 cpuLimitedSamples++;
