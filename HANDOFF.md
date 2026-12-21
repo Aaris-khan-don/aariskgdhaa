@@ -1,3 +1,11 @@
+## 2026-12-22 — Required district retries during sustained firing turns
+
+[PR #448](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/448) merged as b507e778fc1294fa7dd9716be0da31f749cefe66 on 40b624b5b593bf6b866ae3f790c1bb2bf0090f91 from fc7ae7d74f6fe7f5d7e0247f39a71e8c01132ef3. All seven PR runs passed. Verified identical tested and merged trees, fast-forwarded the selected checkout, and matched clean before/after status and hydrated LFS.
+
+A fixed 50 ms retry missed available turn frames at the 90 m entry or 170 m retirement boundaries. Denied required transitions now rescan priorities on an unused turn opening. Preserve shot/tail, native, cooldown and measured gates. The old guard failed at 60 Hz. The fixed production guard and gate passed 30/45/60 Hz load and retirement tests. In three deterministic paired C# replays of 7,200 cases each, polls through first admission fell from 30,228 to 17,540. For 300 60 Hz / 520 RPM load cases, p95 wait fell from 44 to 9 frames. Editor source compile, conditional C# compile, streaming fixtures and mobile diagnostics passed.
+
+Next check actual admission through scene integration and visual stage readiness under competing native work. Correlate real Android held-fire turn samples with scene completion, input and frame times. No device timing, full scene playthrough, APK or release in this run.
+
 ## 2026-12-22 — Optional cleanup polling
 
 [PR #447](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/447) merged as 40b624b5b593bf6b866ae3f790c1bb2bf0090f91 from 565a4f4572d6494d1f46c66feae791dee3a2c0d5 on 6f820eae57bc981a274976fc1831900727cbca42. Verified remote ancestry, tested tree and clean selected checkout fast-forward. AarisMobileStreamingFrameGate now shares a pending unused-asset cleanup observation across optional callers within a frame and expires idle markers. Critical recovery still reads the live handle. Preserve notification, completion and constrained-device settle guards. No scene, fidelity or budget changes.
