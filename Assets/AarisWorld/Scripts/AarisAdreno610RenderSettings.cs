@@ -12,21 +12,27 @@ namespace Aaris.MapReview
         private const float MaximumShadowDistance = 80f;
         private const int MaximumShadowmapResolution = 1024;
 
-        private readonly UniversalRenderPipelineAsset pipeline;
-        private readonly Light mainLight;
-        private readonly LightShadows originalLightShadows;
+        // Copies of this value must consume the same restoration once.
+        // Created only when the profile is installed, never per frame.
+        private sealed class RestoreTargets
+        {
+            internal UniversalRenderPipelineAsset pipeline;
+            internal Light softLight;
+        }
+
+        private readonly RestoreTargets targets;
         private readonly float originalRenderScale, originalShadowDistance;
         private readonly int originalMsaa, originalCascades, originalShadowmapResolution;
         private readonly bool originalHdr;
 
-        internal bool Applied => pipeline != null;
+        internal bool Applied => targets != null && (targets.pipeline != null ||
+            (targets.softLight != null && targets.softLight.shadows == LightShadows.Hard));
 
         internal AarisAdreno610RenderSettings(UniversalRenderPipelineAsset pipeline)
         {
             if (pipeline == null) { this = default; return; }
-            this.pipeline = pipeline;
-            mainLight = FindMainLight();
-            originalLightShadows = mainLight != null ? mainLight.shadows : LightShadows.None;
+            Light mainLight = FindMainLight();
+            targets = new RestoreTargets { pipeline = pipeline };
             originalRenderScale = pipeline.renderScale;
             originalMsaa = pipeline.msaaSampleCount;
             originalShadowDistance = pipeline.shadowDistance;
@@ -40,23 +46,30 @@ namespace Aaris.MapReview
             pipeline.shadowCascadeCount = 1;
             pipeline.mainLightShadowmapResolution = Mathf.Min(originalShadowmapResolution, MaximumShadowmapResolution);
             pipeline.supportsHDR = false;
-            if (originalLightShadows == LightShadows.Soft)
+            if (mainLight != null && mainLight.shadows == LightShadows.Soft)
+            {
+                targets.softLight = mainLight;
                 mainLight.shadows = LightShadows.Hard;
+            }
         }
 
         internal void Restore()
         {
+            if (targets == null) return;
+            var pipeline = targets.pipeline;
+            Light mainLight = targets.softLight;
+            targets.pipeline = null;
+            targets.softLight = null;
             // The scene light can outlive the pipeline asset.
-            if (mainLight != null && originalLightShadows == LightShadows.Soft &&
-                mainLight.shadows == LightShadows.Hard)
-                mainLight.shadows = originalLightShadows;
+            if (mainLight != null && mainLight.shadows == LightShadows.Hard)
+                mainLight.shadows = LightShadows.Soft;
             if (pipeline == null) return;
-            // A pipeline asset can survive match reloads. Keep any later
-            // settings written by another controller.
-            if (Mathf.Approximately(pipeline.renderScale, Mathf.Min(originalRenderScale, MaximumRenderScale)))
+            // URP exposes values, not writer identities. Only restore exact
+            // caps, leaving even small later adjustments in place.
+            if (pipeline.renderScale == Mathf.Min(originalRenderScale, MaximumRenderScale))
                 pipeline.renderScale = originalRenderScale;
             if (pipeline.msaaSampleCount == 1) pipeline.msaaSampleCount = originalMsaa;
-            if (Mathf.Approximately(pipeline.shadowDistance, Mathf.Min(originalShadowDistance, MaximumShadowDistance)))
+            if (pipeline.shadowDistance == Mathf.Min(originalShadowDistance, MaximumShadowDistance))
                 pipeline.shadowDistance = originalShadowDistance;
             if (pipeline.shadowCascadeCount == 1) pipeline.shadowCascadeCount = originalCascades;
             if (pipeline.mainLightShadowmapResolution == Mathf.Min(originalShadowmapResolution, MaximumShadowmapResolution))
@@ -64,17 +77,24 @@ namespace Aaris.MapReview
             if (!pipeline.supportsHDR) pipeline.supportsHDR = originalHdr;
         }
 
+        private static bool CanCastRealtimeShadows(Light light)
+        {
+            if (light == null || !light.isActiveAndEnabled || light.type != LightType.Directional)
+                return false;
+            LightBakingOutput output = light.bakingOutput;
+            return !output.isBaked || output.lightmapBakeType != LightmapBakeType.Baked;
+        }
+
         private static Light FindMainLight()
         {
             Light sun = RenderSettings.sun;
-            if (sun != null && sun.isActiveAndEnabled && sun.type == LightType.Directional)
-                return sun;
+            if (CanCastRealtimeShadows(sun)) return sun;
 
-            // URP falls back to the brightest visible directional light
-            // when the scene doesn't assign RenderSettings.sun.
+            // Before camera culling, use the brightest eligible directional
+            // light. Stable ordering breaks equal-intensity ties in this scene.
             Light brightest = null;
-            foreach (Light light in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
-                if (light.isActiveAndEnabled && light.type == LightType.Directional &&
+            foreach (Light light in Object.FindObjectsByType<Light>(FindObjectsSortMode.InstanceID))
+                if (CanCastRealtimeShadows(light) &&
                     (brightest == null || light.intensity > brightest.intensity))
                     brightest = light;
             return brightest;
