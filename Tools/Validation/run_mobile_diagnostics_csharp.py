@@ -97,6 +97,13 @@ def main():
         subprocess.run(compiler + ["-nologo", "-langversion:latest", "-optimize+",
                        "-out:" + str(executable), str(code)], check=True, timeout=60)
         subprocess.run([str(mono), str(executable)], check=True, timeout=60)
+        visuals = work / "visuals.exe"
+        subprocess.run(compiler + ["-nologo", "-langversion:latest", "-optimize+",
+                       "-out:" + str(visuals), str(SCRIPTS / "AarisAdreno610RenderSettings.cs"),
+                       str(SCRIPTS / "AarisAlsCrouchBlend.cs"),
+                       str(ROOT / "Tools/Validation/MobileVisualPolicyTests.cs")],
+                       check=True, timeout=60)
+        subprocess.run([str(mono), str(visuals)], check=True, timeout=60)
 
 
 if __name__ == "__main__":

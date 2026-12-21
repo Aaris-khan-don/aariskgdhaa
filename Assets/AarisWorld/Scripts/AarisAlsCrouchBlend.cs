@@ -28,7 +28,19 @@ namespace Aaris.MapReview
             // same blend as several short frames instead of snapping at 100 ms.
             const float referenceHz = 60f;
             float remaining = 1f - Mathf.Clamp01(speed / referenceHz);
-            return current + dist * (1f - Mathf.Pow(remaining, deltaTime * referenceHz));
+            if (remaining == 1f)
+            {
+                // A very small speed rounded away during subtraction. Use
+                // the exponential limit, preserving even sub-epsilon steps.
+                double elapsed = (double)speed * deltaTime;
+                double step = elapsed < 1e-7 ? elapsed : 1d - System.Math.Exp(-elapsed);
+                return step >= 1d ? target : (float)(current + ((double)target - current) * step);
+            }
+            float weight = 1f - Mathf.Pow(remaining, deltaTime * referenceHz);
+            if (weight >= 1f) return target;
+            if (float.IsInfinity(dist))
+                return (float)(current + ((double)target - current) * weight);
+            return current + dist * weight;
         }
 
         internal static float MovingWeight(float previous, float horizontalSpeed, float deltaTime)
