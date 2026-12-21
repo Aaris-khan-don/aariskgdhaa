@@ -109,6 +109,28 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("shot.renderer.SetPosition(1, shot.start + segment * head)", update)
         self.assertNotIn("new GameObject(", update)
 
+    def test_idle_player_effects_skip_renderer_reads_without_starving_ejections(self):
+        update = GUN.split("private void Update()", 1)[1].split("private void OnDisable()", 1)[0]
+        tracer = GUN.split("private void TickTracer()", 1)[1].split("private void Update()", 1)[0]
+        reset = GUN.split("private void ResetShotVisuals()", 1)[1].split("private void OnDestroy()", 1)[0]
+        hide = GUN.split("private void HideAllCasings()", 1)[1].split("private void EnsureTracer()", 1)[0]
+        # The first delayed ejection must wake an empty pool in this same tick.
+        self.assertLess(update.index("RefreshReload();"), update.index("TickCasingEjections();"))
+        self.assertIn("if (liveCasings == 0) return;", update)
+        self.assertLess(update.index("TickCasingEjections();"), update.index("return;"))
+        self.assertLess(update.index("muzzleFlashUntil > 0f"), update.index("muzzleFlashRenderer.enabled"))
+        self.assertIn("muzzleFlashUntil = 0f;", reset)
+        for tick, mask, primary, trail, clear in (
+                (update, "liveCasings", "casingRenderer", "shellTrail", hide),
+                (tracer, "liveTracers", "tracerRenderer", "tracerTrail", reset)):
+            self.assertIn(f"{mask} |= 1 << index;", GUN)
+            self.assertLess(tick.index(f"if ({mask} == 0) return;"), tick.index(primary))
+            self.assertLess(tick.index(f"({mask} & 1)"), tick.index(primary))
+            self.assertLess(tick.index(f"({mask} & bit)"), tick.index(trail + "[i]"))
+            self.assertIn(f"{mask} &= ~1;", GUN)
+            self.assertIn(f"{mask} &= ~bit;", tick)
+            self.assertIn(f"{mask} = 0;", clear)
+
     def test_full_range_streaks_and_cosmetic_rng_isolation(self):
         flash = GUN.split("private void TriggerMuzzleFlash()", 1)[1].split(
             "private static Material CasingMaterial", 1)[0]

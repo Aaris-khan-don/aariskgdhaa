@@ -91,6 +91,10 @@ namespace Aaris.MapReview
         }
         private readonly ShellState[] shellTrail = new ShellState[ExtraShellSlots];
         private int shellCursor;
+        // Bit zero is the primary visual. Bit i + 1 owns trail[i].
+        // Only probe Unity renderers for slots activated by an actual shot.
+        private int liveCasings;
+        private int liveTracers;
         private Renderer casingRenderer;
         private Transform casingTransform;
         private Vector3 casingVelocity, casingAngularVelocity;
@@ -750,11 +754,13 @@ namespace Aaris.MapReview
                 shellTrail[index - 1] = slot;
             }
             visual.enabled = true;
+            liveCasings |= 1 << index;
         }
 
         private void HideCasing()
         {
             // Only expire the oldest primary slot; other shots keep flying.
+            liveCasings &= ~1;
             if (casingRenderer != null) casingRenderer.enabled = false;
             casingRested = false;
             if (casingTransform != null && casingTransform.parent != transform)
@@ -767,6 +773,7 @@ namespace Aaris.MapReview
 
         private void HideAllCasings()
         {
+            liveCasings = 0;
             pendingCasingEjections = 0;
             casingDeadlineHead = 0;
             // OnDisable can run while Unity is deactivating this hierarchy.
@@ -903,17 +910,22 @@ namespace Aaris.MapReview
                 shot.renderer.enabled = true;
                 tracerTrail[index - 1] = shot;
             }
+            liveTracers |= 1 << index;
         }
 
         private void TickTracer()
         {
+            if (liveTracers == 0) return;
             // Each slot advances independently while a held automatic weapon
             // sends another shot. There is no per-frame allocation or physics.
-            if (tracerRenderer != null && tracerRenderer.enabled)
+            if ((liveTracers & 1) != 0 && tracerRenderer != null && tracerRenderer.enabled)
             {
                 float elapsed = Time.time - tracerStartedAt;
                 if (elapsed >= tracerDuration)
+                {
                     tracerRenderer.enabled = false;
+                    liveTracers &= ~1;
+                }
                 else
                 {
                     float head = Mathf.Clamp01((elapsed +
@@ -926,12 +938,15 @@ namespace Aaris.MapReview
             }
             for (int i = 0; i < tracerTrail.Length; i++)
             {
+                int bit = 1 << (i + 1);
+                if ((liveTracers & bit) == 0) continue;
                 TracerState shot = tracerTrail[i];
                 if (shot.renderer == null || !shot.renderer.enabled) continue;
                 float elapsed = Time.time - shot.startedAt;
                 if (elapsed >= shot.duration)
                 {
                     shot.renderer.enabled = false;
+                    liveTracers &= ~bit;
                     continue;
                 }
                 float head = Mathf.Clamp01((elapsed +
@@ -947,14 +962,18 @@ namespace Aaris.MapReview
         {
             RefreshReload();
             TickTracer();
-            if (muzzleFlashRenderer != null && muzzleFlashRenderer.enabled &&
-                Time.time >= muzzleFlashUntil)
+            if (muzzleFlashUntil > 0f && Time.time >= muzzleFlashUntil &&
+                muzzleFlashRenderer != null && muzzleFlashRenderer.enabled)
             {
+                muzzleFlashUntil = 0f;
                 muzzleFlashRenderer.enabled = false;
                 if (muzzleLight != null) muzzleLight.enabled = false;
             }
+            // A delayed ejection can activate the first casing on this frame.
             TickCasingEjections();
-            if (casingRenderer != null && casingRenderer.enabled &&
+            if (liveCasings == 0) return;
+            float now = Time.time;
+            if ((liveCasings & 1) != 0 && casingRenderer != null && casingRenderer.enabled &&
                 casingTransform != null)
             {
                 // Visual ballistic motion must not run at half speed on
@@ -982,18 +1001,21 @@ namespace Aaris.MapReview
                     casingTransform.position = next;
                     casingTransform.Rotate(casingAngularVelocity * dt, Space.World);
                 }
-                if (Time.time >= casingUntil) HideCasing();
+                if (now >= casingUntil) HideCasing();
             }
             // All shells share one budgeted Update: ten tiny transforms,
             // zero native physics bodies and zero per-frame ray queries.
             for (int i = 0; i < shellTrail.Length; i++)
             {
+                int bit = 1 << (i + 1);
+                if ((liveCasings & bit) == 0) continue;
                 ShellState slot = shellTrail[i];
                 if (slot.renderer == null || !slot.renderer.enabled ||
                     slot.pose == null) continue;
-                if (Time.time >= slot.until)
+                if (now >= slot.until)
                 {
                     slot.renderer.enabled = false;
+                    liveCasings &= ~bit;
                     if (slot.pose.parent != transform)
                         slot.pose.SetParent(transform, false);
                     slot.rested = false;
@@ -1035,6 +1057,8 @@ namespace Aaris.MapReview
 
         private void ResetShotVisuals()
         {
+            muzzleFlashUntil = 0f;
+            liveTracers = 0;
             if (muzzleFlashRenderer != null)
                 muzzleFlashRenderer.enabled = false;
             if (muzzleLight != null) muzzleLight.enabled = false;
