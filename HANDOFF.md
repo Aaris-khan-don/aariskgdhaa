@@ -1,3 +1,15 @@
+## 2026-12-21 — Mobile foliage, repeating frame dips and pre-hitch capture
+
+[PR #424](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/424) merged as 0a6043b78d9ce80d232d2e0f29989a2a2211089c from dd0eec85b99e474627a377cff85f2c3fa42d0d7b on 1fe722cf9d27bc25031cfd36291614b70d186ecd. The existing detached checkout fast-forwarded cleanly. Its HEAD, origin/main and canonical main matched. Verified tree 3192136737ba7965d123b499d02993e08e4775fc, all 16 changed files and 2,020 hydrated LFS digests. Ten PR workflows passed, one branch-specific gunplay gate skipped and all 13 main push workflows passed.
+
+Added a rolling eight-window slow-time vote alongside sustained pressure, deterministic grass thinning at fixed height, conservative scope culling out to 260 m, reduced redundant tree faces, mobile distant leaf lighting and an opt-in 30-frame lead-in to the worst captured interval. The new context CSV records CPU section times. It cannot measure GPU pass times.
+
+All 43 local suites passed including 1,800 cadence cases, 341,844 diagnostics assertions and 740 visual policy checks. Android-defined release and development C# compiled with the imported Editor references. Unity 6000.3.26f1 compiled 216 SpeedTree and 36 terrain variant requests across GLCore, GLES3x and Vulkan plus 10 Android grass variants. Four tiles retained 179,962 roots. The warmed submit callback allocated zero managed bytes over 256 camera samples including 88 zoomed views. Controlled readbacks passed at 140, 220 and 275 m. The 3,000-interval recorder test passed.
+
+In controlled GLCore draws with mobile lighting switches, the mean absolute difference in foreground RGB channel means between near and billboard levels decreased from 18.28 to 9.11 out of 255 across six trees. Five improved, Pine B got worse. The compact-HUD headless fixture spawned all 100 rivals. All 10,800 loaded rows over 180 s had the director enabled. It observed 180 shots and 93 damage popups. The fixture replenishes player health. Unity exited 0, and the PASS report and raw CSV were independently verified after a shell failure. Raw GC averaged 158.9 B/frame.
+
+Pending a real handset build and trace, compare forest turns and Pine B at multiple light angles, scope transitions, missed presents, thermal drift and GPU cost on GLES3 and Vulkan. The Editor results cannot establish Android FPS. No APK build or release was requested or started.
+
 ## 2026-12-21 — Painted vegetation, camera replacement and resolution stability
 
 [PR #421](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/421) merged as 1fe722cf9d27bc25031cfd36291614b70d186ecd from b6a2071d28f5eb5d7c89e9f58643f2fcf877d113 on a072778016dc4f99e96064edb2c41075873f827d. The selected checkout fast-forwarded cleanly. HEAD, origin/main and canonical main matched the reviewed tree 234547ffdba6ec9e9d4f44b3b063434ceac8ab43. All 13 changed files matched. Eight PR, two branch push and eleven main push workflows succeeded.
