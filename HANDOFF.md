@@ -1,3 +1,9 @@
+## 2026-12-22 — District activation work
+
+[PR #446](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/446) merged as 6f820eae57bc981a274976fc1831900727cbca42 from b3806369f092ac1fcc8b268aad706ef8901d2f36 on 24a3c6d3c84c22a3c8065b30bcc7b588fceee708. Clean local and hydrated Codespace checkouts matched canonical main and merged tree. 2,020 LFS payloads present.
+
+AarisChunkVisualStage keeps static district positions in the scene-owned name array and tests activeSelf only for possible winners. Focus stays live. The 11-root fixture failed before and passed after. Using the 94 root coordinates from all 13 saved chunks, moving focus and interrupted retirement, controlled position reads went from 570 to 94 and activeSelf reads from 1,436 to 907. All 552 activation/proxy/retirement events matched. Two PR workflows passed. 42 Python checks passed with hydrated assets. Streamer assertions 164,779 Android and 164,712 Editor policy. Memory tests 20,144 checks. Gate tests 51,917 Android, 606 each other variant. Compiled 119 sources with Editor references and Android defines separately. No PlayMode or phone result. Next check repeated pending asset cleanup observations against #262, which overlaps substantially with current main and is not directly mergeable. Preserve critical fresh reads and avoid duplicate work. Measure device frame tails and recording when available.
+
 ## 2026-12-22 — Streaming during held fire and camera turns
 
 [PR #444](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/444) merged as edda0b5cefc02984254688bea168dd0b2955d6a8 from 9f7a370a14d3aa9337bdda0d58944d61cb18a546 on b3dfbbe99ab5f660d0383a2c97901d5c40d34a3b. Clean detached checkout, origin/main and GitHub main verified at the merge, both blob hashes matched and all 2,020 LFS files hydrated. Five PR and seven push workflows passed.
