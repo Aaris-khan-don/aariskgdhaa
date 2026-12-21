@@ -39,7 +39,11 @@ namespace Aaris.MapReview
         private static long frameStartTicks;
         private static int timingFrame = -1;
         private static int protectedThroughFrame = -1;
-        private static int turnStart = -1, lastTurn = -1, turnProgressFrame = -1;
+        private const int TurnPeriod = 5;
+        private static int turnStart = -1, lastTurn = -1;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static int turnProgressFrame = -1, lastInteractionBlock = -1;
+#endif
         private static FrameActivity protectedActivity;
         private static FrameActivity activity, priorActivity;
         private static int currentWorkMask, priorWorkMask;
@@ -108,6 +112,23 @@ namespace Aaris.MapReview
             int frame = Time.frameCount;
             if (timingFrame == frame) return;
             bool continuous = timingFrame == frame - 1;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // The same shot cadence can occupy every opening during a pan.
+            // Check at rollover, before new input or duplicate turn reports.
+            if (continuous && turnProgressFrame >= 0 && turnProgressFrame == frame - 1 &&
+                currentWorkMask == 0)
+            {
+                bool interaction = protectedThroughFrame >= turnProgressFrame;
+                bool pressure = pressureDecisionFrame == turnProgressFrame && pressureBlockedThisFrame;
+                // Retry only after an interaction and another blocked opening
+                // within two cycles. Pressure alone keeps its normal cadence.
+                // Restart the cycle at the retry, never bank missed slots.
+                if ((interaction || pressure) && lastInteractionBlock >= 0 &&
+                    turnProgressFrame - lastInteractionBlock <= 2 * TurnPeriod)
+                    turnStart = frame - (TurnPeriod - 1);
+                if (interaction) lastInteractionBlock = turnProgressFrame;
+            }
+#endif
             timingFrame = frame;
             // A denied site cannot keep winning the oldest wait indefinitely.
             // Its turn lasts through the final claim in this frame only.
@@ -213,15 +234,23 @@ namespace Aaris.MapReview
             if (cause == FrameActivity.Turn)
             {
                 int frame = Time.frameCount;
-                if (turnStart < 0 || frame < lastTurn || frame - lastTurn > 3) turnStart = frame;
-                lastTurn = frame;
-                int phase = (frame - turnStart) % 5;
-                if (phase == 4)
+                if (turnStart < 0 || frame < lastTurn || frame - lastTurn > 3)
                 {
+                    turnStart = frame;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    lastInteractionBlock = -1;
+#endif
+                }
+                lastTurn = frame;
+                int phase = (frame - turnStart) % TurnPeriod;
+                if (phase == TurnPeriod - 1)
+                {
+#if UNITY_ANDROID && !UNITY_EDITOR
                     turnProgressFrame = frame;
+#endif
                     return;
                 }
-                tailFrames = System.Math.Min(tailFrames, 3 - phase);
+                tailFrames = System.Math.Min(tailFrames, TurnPeriod - 2 - phase);
             }
             if (Time.frameCount > protectedThroughFrame) protectedActivity = FrameActivity.None;
             protectedActivity |= cause;
@@ -1211,7 +1240,7 @@ namespace Aaris.MapReview
             nativeReservationFrame = -1;
             frameStartTicks = 0;
             timingFrame = protectedThroughFrame = -1;
-            turnStart = lastTurn = turnProgressFrame = -1;
+            turnStart = lastTurn = turnProgressFrame = lastInteractionBlock = -1;
             protectedActivity = activity = priorActivity = FrameActivity.None;
             currentWorkMask = priorWorkMask = 0;
             peakWork = PreviousPeakWork = default;

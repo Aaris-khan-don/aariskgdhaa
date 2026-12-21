@@ -313,6 +313,61 @@ internal static class StreamingAdmissionTests
         }
     }
 
+    // A 660 RPM rifle at 55 delivered frames/s fires every fifth frame.
+    // Include a six-frame period to catch retries that collide with frame pressure.
+    private static void FireDuringTurn()
+    {
+        var turn = AarisMobileStreamingFrameGate.FrameActivity.Turn;
+        var shot = AarisMobileStreamingFrameGate.FrameActivity.Shot;
+        var work = AarisMobileStreamingFrameGate.Work.GroundLoot;
+        AarisBattleHUD.InputPlayer = new AarisThirdPersonPlayer();
+        AarisBattleHUD.fireDrag = 8;
+        AarisBattleHUD.fireOrigin = new Vector2 { x = 900f, y = 300f };
+        Input.touches = new[] { new Touch { phase = TouchPhase.Moved, fingerId = 8,
+            position = new Vector2 { x = 940f, y = 300f } } };
+        // 110 Hz presents every second tick. A 60 Hz target with the same
+        // supplied intervals also exercises the pressure deferral.
+        foreach (int period in new[] { 5, 6 })
+        foreach (int refresh in new[] { 110, 60 })
+        for (int phase = 0; phase < period; phase++)
+        {
+            Configure(targetFps: 60, refreshHz: refresh);
+            int last = -1, progress = 0, longest = 0;
+            for (int n = 0; n < 150; n++)
+            {
+                Frame(n + 10, 1f / 55f);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                bool fire = n % period == phase;
+                bool tail = n > 0 && (n - 1) % period == phase;
+                AarisBattleHUD.HasDueFireInput = fire;
+                ReadGesture();
+                Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+                    "Speculation escaped a firing turn");
+                bool admitted = AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true);
+                if (fire) AarisMobileStreamingFrameGate.ProtectInteraction(shot);
+                AarisMobileStreamingFrameGate.ProtectInteraction(turn, 2);
+                Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true),
+                    "Duplicate turn report opened another slot");
+                if (!admitted) continue;
+                Check(!fire && !tail, "Turn retry took a shot or its recovery frame");
+                Check(n - last >= 5, "Turn retry banked missed slots");
+                longest = Math.Max(longest, n - last);
+                last = n;
+                progress++;
+            }
+            longest = Math.Max(longest, 149 - last);
+            Console.WriteLine("FIRE_TURN period=" + period + " hz=" + refresh +
+                " phase=" + phase + " progress=" + progress + " maxGap=" + longest);
+            Check(progress >= (refresh == 110 ? 23 : 12) && longest <= (refresh == 110 ? 12 : 18),
+                "Held fire stranded due work during a turn");
+        }
+        AarisBattleHUD.HasDueFireInput = false;
+        AarisBattleHUD.InputPlayer = null;
+        AarisBattleHUD.fireDrag = -1;
+        AarisBattleHUD.fireOrigin = default;
+        Input.touches = Array.Empty<Touch>();
+    }
+
     private static void SustainedTurn()
     {
         Configure();
@@ -3464,6 +3519,7 @@ internal static class StreamingAdmissionTests
         RoomArtOnApproach();
         CompletedFrameMarkers();
         SustainedTurn();
+        FireDuringTurn();
         GroundStreamProgress();
         IntermittentWaiterProgress();
         MixedCostProgress();
