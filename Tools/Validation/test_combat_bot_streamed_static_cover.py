@@ -24,7 +24,7 @@ class RivalPhysicalCoverAuthority(unittest.TestCase):
         self.assertEqual(sight.count("!owner.HasInactiveRivalShotCover(ray,"), 2)
         self.assertIn("nearestHit.distance", sight)
         self.assertIn("shotHit.distance", sight)
-        self.assertIn("return firstCollider.transform.IsChildOf(victim) &&", sight)
+        self.assertIn("return firstContact.IsChildOf(victim) &&", sight)
         self.assertIn("return closest != null && closest.transform.IsChildOf(victim) &&", sight)
 
     def test_short_muzzle_segment_rejects_disabled_cover_too(self):

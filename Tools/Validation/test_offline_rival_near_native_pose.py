@@ -59,8 +59,9 @@ class NativeNearPose(unittest.TestCase):
             "private bool MuzzlePathClear(", 1)[0]
         self.assertIn("shotOrigin = eye;", sight)
         self.assertIn("Ray ray = new Ray(eye, to / distance);", sight)
-        self.assertEqual(sight.count("transform.position"), 1)
-        self.assertEqual(sight.count("transform.forward"), 1)
+        self.assertEqual(sight.count("Transform shooter = transform;"), 1)
+        self.assertEqual(sight.count("shooter.position"), 1)
+        self.assertEqual(sight.count("shooter.forward"), 1)
 
     def test_100_bot_steering_and_post_collision_parity(self):
         rng=random.Random(20261123)
