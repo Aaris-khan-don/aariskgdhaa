@@ -126,6 +126,12 @@ namespace Aaris.MapReview
             matchEnd = GetComponent<AarisOfflineMatchEnd>();
             Build();
             ResetForNewMatch();
+            if (!AarisMobileHudStyle.DetailedHud)
+            {
+                canvas.gameObject.SetActive(true);
+                // Read the restored CanvasScaler scale for off-centre cutouts.
+                RefreshSafeArea();
+            }
             BindHealth();
         }
 
@@ -685,6 +691,10 @@ namespace Aaris.MapReview
             CanvasScaler scaler = root.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(960f, 540f); scaler.matchWidthOrHeight = .5f;
+            // Build the compact pool off-screen. ResetForNewMatch hides unused
+            // cues before their graphics can register with the canvas. Keep
+            // the detailed HUD active for its explicit text mesh warmup.
+            if (!AarisMobileHudStyle.DetailedHud) root.SetActive(false);
             safeRoot = Rect(root.transform, "Tactical safe area", Vector2.zero, Vector2.zero, Vector2.zero);
             safeRoot.anchorMax = Vector2.one; safeRoot.offsetMin = safeRoot.offsetMax = Vector2.zero;
             compassRoot = Rect(safeRoot, "Compass", new Vector2(.5f, 1f), new Vector2(380f, 60f), new Vector2(0f, -14f));
@@ -788,8 +798,8 @@ namespace Aaris.MapReview
             BuildScore();
             SetActive(compassRoot.gameObject, AarisMobileHudStyle.DetailedHud);
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
-            RefreshSafeArea();
             if (!AarisMobileHudStyle.DetailedHud) return;
+            RefreshSafeArea();
             // Warm every cached confirmation/feed string's glyph repertoire
             // and longest mesh while loading, before Reset hides the pool.
             WarmCombatText(bountyMarkerLabel, "0123456789m");

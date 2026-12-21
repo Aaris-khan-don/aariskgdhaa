@@ -56,6 +56,24 @@ class AndroidFlightTacticalHud(unittest.TestCase):
         self.assertIn("Application.lowMemory -= OnLowMemory;", disable)
         self.assertIn("CancelTacticalInput();", disable)
 
+    def test_compact_awareness_registers_only_the_reset_pool(self):
+        scripts = ROOT / "Assets/AarisWorld/Scripts"
+        hud = (scripts / "AarisTacticalAwareness.cs").read_text()
+        build = hud.split("private void Build()", 1)[1].split("private static void WarmCombatText", 1)[0]
+        self.assertIn("if (!AarisMobileHudStyle.DetailedHud) root.SetActive(false);", build)
+        self.assertLess(build.index("root.SetActive(false)"), build.index("safeRoot = Rect("))
+        self.assertIn("Canvas.ForceUpdateCanvases();", build)
+        awake = hud.split("private void Awake()", 1)[1].split("private void BindHealth()", 1)[0]
+        self.assertLess(awake.index("Build();"), awake.index("ResetForNewMatch();"))
+        self.assertLess(awake.index("ResetForNewMatch();"), awake.index("canvas.gameObject.SetActive(true)"))
+        self.assertLess(awake.index("canvas.gameObject.SetActive(true)"), awake.index("RefreshSafeArea();"))
+
+    def test_match_panels_are_inactive_before_content_is_attached(self):
+        panels = (ROOT / "Assets/AarisWorld/Scripts/AarisTacticalAwareness.Map.cs").read_text()
+        build = panels.split("private void BuildMapsAndBag()", 1)[1].split("private void BuildLeaveControls()", 1)[0]
+        self.assertLess(build.index("overlayObject.SetActive(false)"), build.index("overlaySafe = Rect("))
+        self.assertIn("SetActive(overlayCanvas.gameObject, panel != Panel.None);", panels)
+
     def test_weapon_hud_cached_by_flight_unchanged(self):
         self.assertIn("weaponCanvas = weaponHud != null ? weaponHud.GetComponentInChildren<Canvas>(true) : null;", DROP)
         self.assertIn("ui.Create(inv);", WEAPON)
