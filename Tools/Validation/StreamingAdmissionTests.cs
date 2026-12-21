@@ -351,6 +351,67 @@ internal static class StreamingAdmissionTests
 
     // A 660 RPM rifle at 55 delivered frames/s fires every fifth frame.
     // Include a six-frame period to catch retries that collide with frame pressure.
+    // Run the streamer's actual poll guard with a continuously required cell.
+    // The spatial scan and scene API are replaced by counting poll attempts.
+    private sealed class DistrictRetry
+    {
+        public bool requiredTransitionPending;
+        public float nextPollAt;
+        public int polls;
+        private void BuildSpatialIndexSlice() { }
+        public void Poll(float now)
+        {
+            /* DISTRICT_POLL */
+            polls++;
+        }
+    }
+
+    private static void DistrictRetryDuringTurn()
+    {
+        foreach (int fps in new[] { 30, 45, 60 })
+        foreach (bool load in new[] { false, true })
+        for (int start = 10; start < 40; start++)
+        {
+            Configure(targetFps: fps == 45 ? 60 : fps, refreshHz: fps == 45 ? 90 : 60);
+            var retry = new DistrictRetry();
+            var regular = new DistrictRetry { nextPollAt = 10f };
+            int lastShot = -10;
+            bool admitted = false;
+            for (int n = 0; n <= start + 12; n++)
+            {
+                Frame(n + 10, 1f / fps);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                bool fire = n == 0 || n * 520 / (60 * fps) != (n - 1) * 520 / (60 * fps);
+                if (fire) lastShot = n;
+                AarisBattleHUD.HasDueFireInput = fire;
+                ReadGesture();
+                regular.Poll(Time.unscaledTime);
+                Check(regular.polls == 0, "Pan advanced an ordinary district poll");
+                if (n >= start)
+                {
+                    int before = retry.polls;
+                    retry.Poll(Time.unscaledTime);
+                    if (retry.polls != before)
+                    {
+                        admitted = load ? AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad()
+                            : AarisMobileStreamingFrameGate.TryClaimSceneRetirement();
+                        if (admitted)
+                        {
+                            Check(n - lastShot > 1,
+                                "District retry took a shot frame");
+                            break;
+                        }
+                        retry.requiredTransitionPending = true;
+                        retry.nextPollAt = Time.unscaledTime + .05f;
+                    }
+                }
+                if (fire) AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Shot);
+            }
+            Check(admitted, "50 ms district retry missed available turn frames at " + fps);
+        }
+    }
+
     private static void FireDuringTurn()
     {
         var turn = AarisMobileStreamingFrameGate.FrameActivity.Turn;
@@ -361,6 +422,7 @@ internal static class StreamingAdmissionTests
         AarisBattleHUD.fireOrigin = new Vector2 { x = 900f, y = 300f };
         Input.touches = new[] { new Touch { phase = TouchPhase.Moved, fingerId = 8,
             position = new Vector2 { x = 940f, y = 300f } } };
+        DistrictRetryDuringTurn();
         // 110 Hz presents every second tick. A 60 Hz target with the same
         // supplied intervals also exercises the pressure deferral.
         foreach (int period in new[] { 5, 6 })
