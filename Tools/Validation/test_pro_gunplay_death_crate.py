@@ -51,6 +51,23 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertNotIn("new LineRenderer()",firing)
         self.assertNotIn("GameObject.CreatePrimitive",firing)
 
+    def test_pellets_use_one_pose_per_accepted_shot(self):
+        firing = GUN.split("public bool TryFire(Camera camera, GameObject owner)", 1)[1]
+        before, pellets = firing.split("for (int pellet = 0;", 1)
+        pellets = pellets.split("float recoilMultiplier =", 1)[0]
+        self.assertLess(before.index("magazine--;"), before.index("Transform view = camera.transform;"))
+        self.assertIn("Transform shooter = owner.transform;", before)
+        for field in ("forward", "up", "right", "position"):
+            self.assertEqual(before.count("= view." + field + ";"), 1)
+        for token in ("camera.transform", "owner.transform", "view.", "shooter."):
+            self.assertNotIn(token, pellets)
+        self.assertIn("Quaternion.AngleAxis(spread.x, shotUp)", pellets)
+        self.assertIn("Quaternion.AngleAxis(-spread.y, shotRight)", pellets)
+        self.assertIn("new Ray(shotOrigin, look)", pellets)
+        self.assertEqual(pellets.count("AarisWeaponRandom.Next01(ref spreadSeed)"), 2)
+        self.assertIn("shooter, out target)", pellets)
+        self.assertIn("shooter, out RaycastHit muzzleHit)", pellets)
+
     def test_shell_ground_ignores_other_living_bots_and_physics_vehicles(self):
         casing = GUN.split("internal static bool TryFindCasingGround(", 1)[1].split(
             "private static Mesh MuzzleFlameMesh()", 1)[0]
