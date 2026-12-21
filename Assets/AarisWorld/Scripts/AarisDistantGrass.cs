@@ -64,12 +64,12 @@ namespace Aaris.MapReview
         private Plane[] planes;
         private Slot[] slots;
         private int visibleCount;
+        public int SubmittedTufts { get; private set; }
+        public int SubmittedBatches { get; private set; }
         private Bounds visibleBounds;
         private RenderParams draw;
 #if UNITY_EDITOR
         public int CandidateTufts { get; private set; }
-        public int SubmittedTufts { get; private set; }
-        public int SubmittedBatches { get; private set; }
         public int BulkSplitTufts { get; private set; }
         public int OutsideViewTufts { get; private set; }
 #endif
@@ -132,13 +132,15 @@ namespace Aaris.MapReview
         private void Submit(ScriptableRenderContext context, Camera camera)
         {
 #if UNITY_EDITOR
-            CandidateTufts = SubmittedTufts = SubmittedBatches = BulkSplitTufts = OutsideViewTufts = 0;
+            CandidateTufts = BulkSplitTufts = OutsideViewTufts = 0;
 #endif
+            SubmittedTufts = SubmittedBatches = 0;
             if (!camera || camera.cameraType != CameraType.Game || camera.orthographic ||
                 (camera.cullingMask & (1 << draw.layer)) == 0) return;
             float inverseRangeSq = Shader.GetGlobalFloat(RangeId);
             if (!(inverseRangeSq > 0f)) return;
 
+            long started = AarisMobilePerfOverlay.BeginSection();
             float range = ReferenceEquals(camera, scopeCamera)
                 ? ScopeRange(camera.fieldOfView, camera.aspect) : Outer;
             if (range != drawRange)
@@ -201,6 +203,8 @@ namespace Aaris.MapReview
                 }
             }
             if (visibleCount > 0) Flush();
+            AarisMobilePerfOverlay.EndSection(started, AarisMobilePerfOverlay.Section.Grass,
+                SubmittedTufts, SubmittedBatches, range);
         }
 
         // The narrow cone can cross a different terrain or an unloaded
@@ -377,10 +381,8 @@ namespace Aaris.MapReview
 
         private void Flush()
         {
-#if UNITY_EDITOR
             SubmittedTufts += visibleCount;
             SubmittedBatches++;
-#endif
             draw.worldBounds = visibleBounds;
             Graphics.RenderMeshInstanced(draw, tuft, 0, batch, visibleCount);
             visibleCount = 0;

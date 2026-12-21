@@ -527,6 +527,7 @@ namespace Aaris.MapReview
 
         private void RefreshWithVehicleBounds(bool forcePhysicsSync)
         {
+            long started = AarisMobilePerfOverlay.BeginSection();
             // FixedUpdate has already collected the current vehicle bounds.
             // Forced startup/teleport refreshes can invoke Physics.SyncTransforms:
             // keep their original native-frame reservation. Routine movement
@@ -649,6 +650,7 @@ namespace Aaris.MapReview
             // regular 2-metre / 0.25-second streaming checks non-blocking.
             // Renderer visibility, terrain and native tree collisions are unchanged.
             if (forcePhysicsSync) Physics.SyncTransforms();
+            AarisMobilePerfOverlay.EndSection(started, AarisMobilePerfOverlay.Section.Colliders);
         }
         private void FlushPendingColliderReleases()
         {

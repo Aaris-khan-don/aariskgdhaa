@@ -9,6 +9,7 @@ using Aaris.MapReview;
 using Aaris.MapReview.Editor;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.Rendering;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -196,6 +197,38 @@ public static class AarisDistantGrassQA
         }
     }
 
+    // Unity compiles the linked vertex/fragment pair on both Android APIs.
+    // A desktop readback alone would miss a mobile instancing regression.
+    private static void CheckMobileVariants()
+    {
+        Shader shader = AssetDatabase.LoadAssetAtPath<Shader>(
+            "Assets/TerrainDemoScene_URP/ShaderGraphs/AarisDistantGrass.shader");
+        Check(shader, "Missing distant grass shader");
+        var sub = ShaderUtil.GetShaderData(shader).GetSubshader(0);
+        Check(sub.PassCount == 2, "Expected distant grass forward and depth passes");
+        foreach (var platform in new[] { ShaderCompilerPlatform.GLES3x, ShaderCompilerPlatform.Vulkan })
+        {
+            int compiled = 0;
+            for (int pass = 0; pass < sub.PassCount; ++pass)
+            foreach (var fog in new[] { "", "FOG_LINEAR", "FOG_EXP", "FOG_EXP2" })
+            {
+                if (pass != 0 && fog.Length != 0) continue;
+                string[] keywords = fog.Length == 0 ?
+                    new[] { "INSTANCING_ON" } : new[] { "INSTANCING_ON", fog };
+                var variant = sub.GetPass(pass).CompileVariant(ShaderType.Vertex,
+                    keywords, platform, BuildTarget.Android);
+                string label = platform + "/" + pass + "/" + fog;
+                if (variant.Messages != null)
+                    foreach (var message in variant.Messages)
+                        throw new InvalidDataException(label + " " + message.message);
+                Check(variant.Success && variant.ShaderData != null && variant.ShaderData.Length > 0,
+                    "Missing distant grass bytecode " + label);
+                compiled++;
+            }
+            Debug.Log($"AARIS_DISTANT_GRASS_VARIANTS platform={platform} compiled={compiled}");
+        }
+    }
+
     private static void Inspect()
     {
         int exit = 1;
@@ -212,6 +245,7 @@ public static class AarisDistantGrassQA
             Check(!string.IsNullOrEmpty(dir) && !Directory.Exists(dir), "Use a fresh output directory");
             Directory.CreateDirectory(dir);
             ShaderUtil.allowAsyncCompilation = false;
+            CheckMobileVariants();
             var world = AarisDistantGrassBake.Prepare(EditorSceneManager.GetActiveScene());
             Check(world && Layers(world).Length == 4, "Missing island tile");
             int roots = 0, bytes = 0;

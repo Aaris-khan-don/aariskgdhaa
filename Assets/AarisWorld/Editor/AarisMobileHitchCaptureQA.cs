@@ -84,6 +84,15 @@ namespace Aaris.MapReview.Editor
                     "INVALID_WORK_TIMING_OR_CAMERA_EXPORT");
                 for (int i = 1; i < lines.Length; i++)
                     Require(lines[i].Split(',').Length == 18, "INVALID_CAPTURE_COLUMN_COUNT");
+                string[] context = File.ReadAllLines(Path.ChangeExtension(path, "context.csv"));
+                Require(context.Length == 32 && context[0].EndsWith(",grass_roots,grass_batches,grass_range_m",
+                    StringComparison.Ordinal), "MISSING_WORST_INTERVAL_HISTORY");
+                for (int i = 1; i < context.Length; ++i)
+                {
+                    string[] fields = context[i].Split(',');
+                    Require(fields.Length == 14 && int.Parse(fields[0]) == i && fields[2] == "21.000",
+                        "CORRUPT_WORST_INTERVAL_HISTORY");
+                }
                 Finish(true, "COMPLETE_20MS_INTERVAL_CAPTURE");
             }
             catch (Exception ex) { Finish(false, ex.GetBaseException().ToString()); }
@@ -126,6 +135,25 @@ namespace Aaris.MapReview.Editor
             var pause = Bind<Action<bool>>("OnApplicationPause");
             pause(true); pause(false);
             Require((int)Read("stallRun") == 0, "PAUSE_JOINED_UNRELATED_STALL_RUNS");
+            // Force a wrap. Include sub-20ms frames in the lead-in and
+            // make sure subsequent draws cannot replace the worst evidence.
+            start(120);
+            for (int i = 0; i < 47; i++) record(16f);
+            record(90f);
+            for (int i = 0; i < 40; i++) record(17f);
+            Array context = (Array)Read("worst");
+            Type contextType = context.GetType().GetElementType();
+            var number = contextType.GetField("sample");
+            var interval = contextType.GetField("intervalMs");
+            Require((int)Read("worstCount") == 31, "INCORRECT_PRE_HITCH_LENGTH");
+            for (int i = 0; i < 31; i++)
+                Require((int)number.GetValue(context.GetValue(i)) == 18 + i &&
+                    (float)interval.GetValue(context.GetValue(i)) == (i == 30 ? 90f : 16f),
+                    "LOST_PRE_HITCH_FRAMES");
+            pause(true); pause(false);
+            record(16f); record(95f);
+            Require((int)Read("worstCount") == 2 && (int)number.GetValue(context.GetValue(0)) == 89,
+                "PAUSE_JOINED_UNRELATED_CONTEXT");
             // Warm delegates/counter access before the allocation measurement.
             for (int i = 0; i < 32; i++) record(21f);
             start(120);
