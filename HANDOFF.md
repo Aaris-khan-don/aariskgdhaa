@@ -1,3 +1,15 @@
+## 2026-12-22 — Android tree range admission order
+
+[PR #461](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/461) merged as 37ec4e11cff297ca61336e63c6b3b5ab10f90346 from 7b6a7366d3afe555d33b888ee66b1130a3e491aa on a3010eba9ed1396fba2175a14519c6fee2e149fb. Verified remote main, all three blobs and tree cf3413c44a956f2acb663f186629beab8c26b6e7. Five PR workflows, branch backup and seven post-merge workflows passed.
+
+AarisMobileRuntime.LateUpdate formerly visited the saved SW/NW/SE/NE terrain order during all staged growth. A camera looking toward NE could wait three eligible growth opportunities after pressure or zoom. Cache each fixed footprint at setup and promote one terrain using the last presented camera pose on allowed normal wide recovery (70 m) or at scope expansion (new tree band's midpoint). Other tiles keep relative order. No change to the number of tiles, pressure caps, aim, collision, material, transition widths, shader or grass fade. The target is a heuristic. Some other depths across a seam may wait an additional grant.
+
+Actual LateUpdate in the Android-defined Mono fixture passed eight new cross-seam cases with a pan, denied slot, ten blocked continuations and final recovery. 349,960 diagnostics assertions including 3,872 sprint LOD samples passed. Local source tests covered four tree range and five telemetry contracts and the previous grass checks. No native Unity compile, Editor render, APK or device result.
+
+Synthetic flat grid from saved footprints, x,z each in ±30, ±350, ±700 m, horizontal yaw 0..345 by 15 degrees. Among on-map midpoints, first grant 216/864 to 864/864 wide and 175/700 to 700/700 for 360–510 m. At 17 equally spaced depths within those intervals, mean preceding grants 1.50 to 0.020 and 0.061. Respectively 72/14688 and 180/11900 depth samples waited one additional grant. These are scheduling counts, not first-visible times.
+
+Selected terminal still has an unresolved flight command past its deadline and a stale heartbeat after #454. Reconcile before recovery, check status, fast-forward when safe and verify LFS. Next compare actual camera, terrain and rendered first-visible frames during pressure release at ClockTowerTown west (104.6,220) and north (350.5,463.4), including 180/360 turns, rapid ADS cancellation and split terrain views. Profile the cost of prioritizing a dense tile and attribute any remaining branch or colour changes separately.
+
 ## 2026-12-22 — District retirement scene lookups
 
 [PR #460](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/460) from 22722a48b8da58179e3d0841f1c6f32b8e0d2c31 on d6df20e30486003d13818d4256183de8c16a2627 merged as a3010eba9ed1396fba2175a14519c6fee2e149fb. Verified GitHub main and clean audit checkout with tested tree dcbddb0eac3ab5b4339e47492b1717f08435c8a0. Four PR and two branch workflows passed. All six post-merge workflows passed. Native compile and photography skipped. 101 local unit tests and additive source contracts passed with the checked URP High LFS object. Mono-only thermal coroutine skipped.
