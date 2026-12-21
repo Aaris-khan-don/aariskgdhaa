@@ -1,3 +1,13 @@
+## 2026-12-21 — Rival cover during combat
+
+[PR #437](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/437) merged as 95d5dfa2880a21c14b8284494fa95aaf271cd64b from aa88a76eec08fcd6b045e05e6fcc03faba91ff2d on ed00ac09f48fa3e55ddfd9f66c5440545c0f94e6 after integrating #438. Defer the self hierarchy check until the cover option can win. Read the ground collider and rigidbody once per eligible hit. Preserve the 24/128 fallback, original index tie break, floor checks and reservations.
+
+Remote main and the clean detached Codespace match the tested tree and merged revision, with 2,020 hydrated LFS paths. The collider job passed after retrying an upstream package index HTTP 403. The same production probe passed 3,375 checks locally along with 13 grid tests.
+
+Both new checks exposed the old repeated reads or early hierarchy walk. 259 focused tests and 6 physics integration checks passed. Unity 6000.3.26f1 Roslyn compiled 119 scripts with Android and Editor response files (three unrelated Editor warnings). Isolated script project RunCover passed 70 native checks on the combined revision. No GC.Alloc events recorded for 100 warmed dense queries, byte counter unavailable. Five PR workflows and two push workflows passed. Branch-specific gunplay gate skipped.
+
+Before integrating #438, 10,000 synthetic Mono comparisons matched destination, expiry and probe trace. Hierarchy calls fell from 306960 to 25927. In isolated Unity Editor A/B runs (250 warmups + 2000 alternating pairs per layout, 70 short decoys plus 44 extra walls), median search time in microseconds was 57.7 to 53.8 and 83.7 to 74.3. No consistent tail improvement. Without extra walls median was roughly flat. No handset, PlayMode or full-frame result. Next measure rival self-hit line-of-sight fallback after the first hit is a child, and look for Android traces of dense combat and forest turns with and without recording.
+
 ## 2026-12-21 — Rival hearing and blocked shots
 
 [PR #436](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/436) merged as 2d73f34383b30f6402e44b45225cc59490b36dd4 from 27378e536f890e81d1e94da059e3f4a844af5d8d on ec5348bfcce684c23e18ae12ecb89c140bfe3841. Verified remote main and the clean detached Codespace at that SHA, with 2,020 hydrated LFS paths.
