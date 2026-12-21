@@ -1,3 +1,11 @@
+## 2026-12-22 — Android district activation under pressure
+
+[PR #452](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/452) merged as de09789ba76b0a3a4571cfb65038476e4e3d80ce from 2944a1cc5343e2cc9a62fccae86c09fb643e738b on 6c2f5211201460063cd19e3647a8ca9345e35162. Verified remote main, tested tree f1c6c2b6950f14094c019bcd5522b6d4c923e64a and clean local audit checkout. Four PR, two branch and six post-merge workflows passed. Native compile and photography skipped. 101 local tests passed across pressure, streaming, serialized scenes, manifests, pacing and diagnostics. One Mono thermal fixture skipped. URP High LFS asset hash verified.
+
+The streamer already held new requests. AarisChunkVisualStage now pauses distant VisualIn on severe heat or recent RAM pressure and marks interrupted readiness for exclusion from load prediction. The Android C# fixture observed zero claims and activations across each of four 60-update holds, then resumed on entry or recovery. Reproduce the separate guard model using the old and new Update conditions with ClockTowerTown's 11 roots, one active, 60 expired updates, valid focus 100 m outside bounds, no district frame hold and every fourth slot free. Either pressure signal changes 10 extra activations to 0. At 90 m both admit 10. No native or handset gain measured.
+
+Selected Codespace sync pending through #452. The previous Unity job remains marked running past budget with stale heartbeat and #454 backend unconfirmed. Reconcile before recovery. Preserve local work, verify live terminal and status, fast-forward only if safe, verify LFS. Next correlate SceneIntegration, VisualIn, Shot and turns at ClockTowerTown with 105–150 s slow frames, then check entry under pressure with recording on and off.
+
 ## 2026-12-22 — Airdrop flight and loot cadence
 
 [PR #456](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/456) on 59bd6bd2e43c548566bd0e094ad2d152314f894f from 4ede23061e18077358ba4a13db84bd29d62caaa5 merged as 6c2f5211201460063cd19e3647a8ca9345e35162. Verified merged state, main and both tested file hashes. Three PR workflows, head backup and five main workflows passed. The native compile job skipped. The C# admission fixture exercised Update with stubbed flight and loot effects under Android, Editor and desktop defines. 39 gunplay and crate source tests passed.
