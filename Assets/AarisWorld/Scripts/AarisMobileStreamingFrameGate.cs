@@ -1229,7 +1229,11 @@ namespace Aaris.MapReview
                 consecutivePressureDeferrals++;
                 PressureDeferredFrames++;
             }
-            else consecutivePressureDeferrals = 0;
+            // A shot and its tail can occupy every third frame's release.
+            // Keep the completed two-frame wait until interaction clears
+            // or pressure eases. All other admission fences still apply.
+            else if (maxDeferrals < MaximumPressureDeferralFrames || frame > protectedThroughFrame)
+                consecutivePressureDeferrals = 0;
             return pressureBlockedThisFrame;
         }
 

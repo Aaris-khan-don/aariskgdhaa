@@ -313,6 +313,40 @@ internal static class StreamingAdmissionTests
         }
     }
 
+    // At 33 delivered frames/s a 660 RPM burst repeats every three frames.
+    // Vary the first shot relative to the severe pressure deferral cycle.
+    private static void FireUnderPressure()
+    {
+        var work = AarisMobileStreamingFrameGate.Work.RivalRig;
+        var shot = AarisMobileStreamingFrameGate.FrameActivity.Shot;
+        for (int phase = 0; phase < 3; phase++)
+        {
+            Configure(targetFps: 60);
+            int progress = 0, last = -1;
+            for (int n = 0; n < 90; n++)
+            {
+                Frame(n + 10, 1f / 33f);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                bool fire = n % 3 == phase;
+                bool tail = n > 0 && (n - 1) % 3 == phase;
+                AarisBattleHUD.HasDueFireInput = fire;
+                ReadGesture();
+                bool admitted = AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true);
+                if (fire) AarisMobileStreamingFrameGate.ProtectInteraction(shot);
+                Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true),
+                    "Repeated request changed the frame decision");
+                if (!admitted) continue;
+                Check(!fire && !tail, "Pressure retry took a shot or its recovery frame");
+                Check(n - last >= 3, "Severe pressure spacing collapsed");
+                last = n;
+                progress++;
+            }
+            Console.WriteLine("FIRE_PRESSURE phase=" + phase + " progress=" + progress);
+            Check(progress >= 29, "Held fire stranded due work under severe pressure");
+        }
+        AarisBattleHUD.HasDueFireInput = false;
+    }
+
     // A 660 RPM rifle at 55 delivered frames/s fires every fifth frame.
     // Include a six-frame period to catch retries that collide with frame pressure.
     private static void FireDuringTurn()
@@ -3520,6 +3554,7 @@ internal static class StreamingAdmissionTests
         CompletedFrameMarkers();
         SustainedTurn();
         FireDuringTurn();
+        FireUnderPressure();
         GroundStreamProgress();
         IntermittentWaiterProgress();
         MixedCostProgress();
