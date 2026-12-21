@@ -1,3 +1,11 @@
+## 2026-12-22 — Optional cleanup polling
+
+[PR #447](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/447) merged as 40b624b5b593bf6b866ae3f790c1bb2bf0090f91 from 565a4f4572d6494d1f46c66feae791dee3a2c0d5 on 6f820eae57bc981a274976fc1831900727cbca42. Verified remote ancestry, tested tree and clean selected checkout fast-forward. AarisMobileStreamingFrameGate now shares a pending unused-asset cleanup observation across optional callers within a frame and expires idle markers. Critical recovery still reads the live handle. Preserve notification, completion and constrained-device settle guards. No scene, fidelity or budget changes.
+
+Regression on Android-defined C# stubs (30 pending frames) reduced isDone reads from 1,441 to 30, and 32 idle probes from 64 frame reads to 0. Ten-minute synthetic schedules (seed 615, 30/60 Hz, two device profiles) went from 5,307 to 364 handle reads each. In 7/20 cycles per schedule, late completion added one optional blocked frame. No early admissions. Real device frame time, memory, thermal, recording and visual impact remain unknown. Core gameplay verification passed 168 checks in Unity 6000.3.26f1 headless on base and candidate after an initial scene script resolution failure on the disposable project. No observer in final pass. Android-defined streaming, reclaim, pressure, diagnostics, related validators and five PR workflows passed. LFS content verified. No APK built.
+
+Next trace memory pressure and cleanup completion against the first visible district and grass loads after repeated boundary crossings and rapid forest camera turns. Measure optional queue age, real frame tails and memory on low-RAM Android, including repeated matches and recording on/off. Recheck old PR #262 overlap before any reuse.
+
 ## 2026-12-22 — Severe frame pressure during automatic fire
 
 [PR #445](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/445) merged as 24a3c6d3c84c22a3c8065b30bcc7b588fceee708 from 3e37b2465c7f42a480fadd52ef041cc23dae9518 on edda0b5cefc02984254688bea168dd0b2955d6a8. Verified clean detached fast-forward, tree and both blobs, 2,020 hydrated LFS payloads. Five PR and seven main workflows passed.
