@@ -228,14 +228,21 @@ namespace Aaris.MapReview
 
         private void Update()
         {
-            if (director == null || !director.CanEngage) return;
+            // Only flight needs every frame. Keep the two clocks independent:
+            // a landed first crate can still be replaced by the second flight.
             float now = Time.time;
-            if (now >= nextScheduleAt)
+            bool scheduleDue = DropRevision < MaximumDrops && now >= nextScheduleAt;
+            bool tickDue = Phase == AirdropPhase.Flyover || Phase == AirdropPhase.Descending ||
+                (Phase == AirdropPhase.Landed && now >= nextLootPollAt);
+            if (!scheduleDue && !tickDue) return;
+            if (director == null || !director.CanEngage) return;
+            if (scheduleDue)
             {
                 nextScheduleAt = now + .75f;
-                TryScheduleDrop(director.MatchElapsed);
+                // A successful launch must animate on this same frame.
+                if (TryScheduleDrop(director.MatchElapsed)) tickDue = true;
             }
-            TickAirdrop(now);
+            if (tickDue) TickAirdrop(now);
         }
 
         public bool TryScheduleDrop(float elapsed)
@@ -316,8 +323,8 @@ namespace Aaris.MapReview
                 float sway = (1f - t) * Mathf.Sin(t * Mathf.PI * 5f) * 3.2f;
                 Vector3 position = LandingPosition + Vector3.up * (ReleaseHeight * (1f - t)) +
                     Vector3.Cross(flightDirection, Vector3.up) * sway;
-                crate.transform.position = position;
-                crate.transform.rotation = Quaternion.Euler(0f, 18f + t * 25f, sway * .55f);
+                crate.transform.SetPositionAndRotation(position,
+                    Quaternion.Euler(0f, 18f + t * 25f, sway * .55f));
                 canopy.transform.SetPositionAndRotation(position,
                     Quaternion.Euler(sway * .9f, 18f + t * 25f, -sway));
                 if (t >= 1f) Land(now);
