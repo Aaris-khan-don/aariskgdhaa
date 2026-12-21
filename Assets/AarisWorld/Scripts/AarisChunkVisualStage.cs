@@ -16,7 +16,13 @@ namespace Aaris.MapReview
         private static readonly ProfilerMarker activation = new ProfilerMarker("Aaris.Streaming.ActivateVisual");
         private static readonly ProfilerMarker retirement = new ProfilerMarker("Aaris.Streaming.RetireVisual");
         private HashSet<string> readyVisuals;
-        private string[] visualNames;
+        private struct VisualInfo
+        {
+            internal string name;
+            internal Vector3 position;
+            internal bool hasPosition;
+        }
+        private VisualInfo[] visuals;
         private Vector3 focus;
         private bool hasFocus, retiring, insideLoadMargin;
         private float dueAt;
@@ -41,7 +47,7 @@ namespace Aaris.MapReview
             // each name after its first budgeted activation, so retirement
             // and re-entry do not allocate another native name string. Leave
             // inactive roots lazy to avoid a scene-integration name-read burst.
-            visualNames = new string[visualRoots.Length];
+            visuals = new VisualInfo[visualRoots.Length];
             for (int i = 0; i < visualRoots.Length; i++)
             {
                 GameObject root = visualRoots[i];
@@ -52,9 +58,9 @@ namespace Aaris.MapReview
                 }
                 else if (root.activeSelf)
                 {
-                    visualNames[i] = root.name;
+                    visuals[i].name = root.name;
                     activeRoots++;
-                    readyVisuals.Add(visualNames[i]);
+                    readyVisuals.Add(visuals[i].name);
                 }
             }
             stages.Add(sceneHandle, this);
@@ -91,11 +97,25 @@ namespace Aaris.MapReview
             for (int i = 0; i < visualRoots.Length; i++)
             {
                 GameObject root = visualRoots[i];
-                if (root == null || root.activeSelf) continue;
-                if (!hasFocus) { next = i; break; }
-                Vector3 delta = root.transform.position - focus;
+                if (root == null) continue;
+                if (!hasFocus)
+                {
+                    if (root.activeSelf) continue;
+                    next = i;
+                    break;
+                }
+                // District LOD roots are stationary for this scene's lifetime.
+                // Read each pose lazily on admitted work, never during Awake.
+                // Re-rank against the live focus even after cancelled retirement.
+                ref VisualInfo visual = ref visuals[i];
+                if (!visual.hasPosition)
+                {
+                    visual.position = root.transform.position;
+                    visual.hasPosition = true;
+                }
+                Vector3 delta = visual.position - focus;
                 float planarSquared = delta.x * delta.x + delta.z * delta.z;
-                if (planarSquared < nearest)
+                if (planarSquared < nearest && !root.activeSelf)
                 {
                     nearest = planarSquared;
                     next = i;
@@ -142,9 +162,9 @@ namespace Aaris.MapReview
             using ((visible ? activation : retirement).Auto())
             {
                 GameObject root = visualRoots[index];
-                string visualName = visualNames[index];
+                string visualName = visuals[index].name;
                 if (visualName == null)
-                    visualNames[index] = visualName = root.name;
+                    visuals[index].name = visualName = root.name;
                 if (!visible)
                 {
                     AarisChunkFallbackVisibility.SetStagedVisual(sceneHandle, visualName, false);
