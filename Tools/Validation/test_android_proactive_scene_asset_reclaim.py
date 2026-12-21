@@ -24,7 +24,12 @@ class AndroidProactiveSceneAssetReclaimTests(unittest.TestCase):
 
     def test_memory_service_is_sampled_on_a_single_attached_worker(self):
         sample, worker = PRESSURE.split("private static PressureSample ReadPressure(")
-        self.assertIn("if (!pending.IsCompleted) return false;", sample)
+        wait = sample.split("if (!pending.IsCompleted)", 1)[1].split("PressureSample sample;", 1)[0]
+        self.assertIn("now - sampleStartedAt >= RetryAfterFailureSeconds", wait)
+        self.assertIn('WarnDelay("pending", now);', wait)
+        self.assertIn("return false;", wait)
+        for blocking in ("GetResult(", ".Result", ".Wait(", "AarisAndroidWorker.Run("):
+            self.assertNotIn(blocking, wait)
         self.assertIn("pending = AarisAndroidWorker.Run(activity, ReadPressure,", sample)
         self.assertIn("now - sampleStartedAt <= PollSeconds", sample)
         self.assertNotIn('Call("getMemoryInfo"', sample)
