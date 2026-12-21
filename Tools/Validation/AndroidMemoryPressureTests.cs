@@ -350,6 +350,30 @@ static class Tests
         Check(BeginAndConsume(), "actual low memory flag lost");
     }
 
+    static void PressureWindowUsesSampleTime()
+    {
+        Reset();
+        AndroidJavaObject.Low = true;
+        Check(BeginAndConsume(4), "delayed positive sample");
+        Time.realtimeSinceStartupAsDouble = 10;
+        Check(AarisAndroidMemoryPressure.RecentPressure, "pressure expired before two polls");
+        Time.realtimeSinceStartupAsDouble = 10.1;
+        Check(!AarisAndroidMemoryPressure.RecentPressure, "consumption extended stale pressure");
+    }
+
+    static void InvalidThresholdPreservesPressure()
+    {
+        Reset();
+        AndroidJavaObject.Low = true;
+        AndroidJavaObject.Threshold = -1;
+        Check(BeginAndConsume(), "lowMemory must win over a malformed threshold");
+        AndroidJavaObject.Low = false;
+        Time.realtimeSinceStartupAsDouble = 5;
+        Check(!BeginAndConsume(6, false) && AarisAndroidMemoryPressure.RecentPressure &&
+            AarisAndroidMemoryPressure.LastFailureCode == "invalid-memory-threshold",
+            "negative threshold incorrectly cleared pressure");
+    }
+
     public static int Main()
     {
         HealthyMemorySample();
@@ -364,6 +388,8 @@ static class Tests
         BlockedWorkerRemainsSingleAndNonblocking();
         PreviousMatchCannotPublish();
         InvalidSamplesAndRecency();
+        InvalidThresholdPreservesPressure();
+        PressureWindowUsesSampleTime();
         Reset();
         Console.WriteLine("MEMORY_PRESSURE_REGRESSION_PASS assertions=" + assertions);
         return 0;
