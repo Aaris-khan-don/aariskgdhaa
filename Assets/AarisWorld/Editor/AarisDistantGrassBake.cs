@@ -61,6 +61,7 @@ namespace Aaris.MapReview.Editor
                 throw new BuildFailedException("Unsupported distant grass patch size on " + terrain.name);
             var offsets = new int[columns * columns + 1];
             var roots = new List<byte>();
+            var heightBands = new byte[columns * columns * 2];
             const int cells = AarisDistantGrass.Cells;
             var best = new Candidate[cells * cells];
             var prototypes = data.detailPrototypes;
@@ -121,6 +122,8 @@ namespace Aaris.MapReview.Editor
                     }
                 }
 
+                int band = (z * columns + x) * 2;
+                heightBands[band] = byte.MaxValue;
                 foreach (Candidate root in best)
                 {
                     if (root.height <= 0f) continue;
@@ -128,7 +131,10 @@ namespace Aaris.MapReview.Editor
                     roots.Add((byte)Mathf.Min(255, (int)(256f * root.x)));
                     roots.Add((byte)Mathf.Min(255, (int)(256f * root.z)));
                     roots.Add((byte)(elevation & 255));
-                    roots.Add((byte)(elevation >> 8));
+                    byte high = (byte)(elevation >> 8);
+                    roots.Add(high);
+                    heightBands[band] = Math.Min(heightBands[band], high);
+                    heightBands[band + 1] = Math.Max(heightBands[band + 1], high);
                     // Keep the six-byte record and one representative per cell.
                     // The high bits select the silhouette and its colour family.
                     float span = root.shrub ? 6.4f : 1.6f;
@@ -142,9 +148,9 @@ namespace Aaris.MapReview.Editor
                 offsets[z * columns + x + 1] = roots.Count;
             }
             Debug.Log($"AARIS_DISTANT_GRASS {terrain.name} roots={roots.Count / AarisDistantGrass.RootBytes} " +
-                $"bytes={roots.Count + offsets.Length * sizeof(int)}");
+                $"bytes={roots.Count + offsets.Length * sizeof(int) + heightBands.Length}");
             return new AarisDistantGrass.Tile { terrain = terrain, columns = columns,
-                patchSize = step, height = data.size.y, offsets = offsets, roots = roots.ToArray() };
+                patchSize = step, height = data.size.y, offsets = offsets, roots = roots.ToArray(), heightBands = heightBands };
         }
     }
 }

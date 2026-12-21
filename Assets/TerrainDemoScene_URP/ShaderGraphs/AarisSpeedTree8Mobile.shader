@@ -109,6 +109,19 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
             #define SKIP_SHADOWS_LIGHT_INDEX_CHECK 1
             #endif
 
+            // The island's forward renderer has one directional light.
+            // Reuse the existing leaf keywords. Extra lights, probes and
+            // diagnostic views retain URP's full material path.
+            #if (defined(SHADER_API_MOBILE) || defined(SHADER_API_GLES3)) && defined(EFFECT_SUBSURFACE) && \
+                (defined(EFFECT_BILLBOARD) || !defined(EFFECT_BUMP)) && !defined(_ADDITIONAL_LIGHTS) && \
+                !defined(_ADDITIONAL_LIGHTS_VERTEX) && !defined(_CLUSTER_LIGHT_LOOP) && !defined(_LIGHT_LAYERS) && \
+                !defined(PROBE_VOLUMES_L1) && !defined(PROBE_VOLUMES_L2) && !defined(LIGHTMAP_ON)
+                #define AARIS_VERTEX_SKY 1
+                #if !defined(_SCREEN_SPACE_OCCLUSION) && !defined(_LIGHT_COOKIES) && !defined(DEBUG_DISPLAY)
+                    #define AARIS_FAR_CANOPY 1
+                #endif
+            #endif
+
             #include "Packages/com.unity.render-pipelines.universal/Shaders/Nature/SpeedTree8Input.hlsl"
             #include "CustomFunctions/AarisSpeedTree8MobilePasses.hlsl"
 

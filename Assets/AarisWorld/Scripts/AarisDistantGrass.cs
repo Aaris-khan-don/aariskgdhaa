@@ -18,15 +18,37 @@ namespace Aaris.MapReview
             public float patchSize, height;
             public int[] offsets;
             public byte[] roots;
+            // Conservative min/max high bytes of the same baked elevations.
+            public byte[] heightBands;
         }
 
         public const int RootBytes = 6, Cells = 8;
         private const int PatchCapacity = Cells * Cells;
         private const int BatchSize = 192;
-        // The shader retires the last tips at 72 m. Keep an extra patch
-        // resident around the entire camera, even behind the player.
+        // The wide view stays resident in all directions. Only the narrow
+        // lens can read beyond this square and it never evicts a near slot.
         private const float Outer = 72f;
         private const int Side = 15;
+        private const float MaxScopeRange = 260f;
+        private static readonly int FadeId = Shader.PropertyToID("_AarisGrassFarFade");
+        private Camera scopeCamera;
+        private float drawRange, drawRangeSq;
+
+        internal static void SetScopeCamera(Camera camera)
+        {
+            if (Available) activeLayer.scopeCamera = camera;
+        }
+
+        // Bound the horizontal sector even for an unusually wide aspect.
+        // The same continuous lens motion that magnifies a root brings in
+        // its silhouette. A 2x sight and all non-aim cameras stay at 72 m.
+        private static float ScopeRange(float verticalFov, float aspect)
+        {
+            if (!(verticalFov > 0f && verticalFov < 30f && aspect > 0f)) return Outer;
+            float tangent = Mathf.Tan(verticalFov * (.5f * Mathf.Deg2Rad));
+            float range = Mathf.Lerp(Outer, MaxScopeRange, (.268f - tangent) / .196f);
+            return Mathf.Max(Outer, Mathf.Min(range, Mathf.Sqrt(11000f / (tangent * aspect))));
+        }
         private static readonly int RangeId = Shader.PropertyToID("_AarisGrassInvRangeSq");
         internal static readonly int CanopyId = Shader.PropertyToID("_AarisPaintedCanopies");
 
@@ -72,12 +94,15 @@ namespace Aaris.MapReview
             if (slots == null)
             {
                 slots = new Slot[Side * Side];
-                resident = new Matrix4x4[slots.Length * PatchCapacity];
+                // One scratch patch for the scope, independent of zoom distance.
+                resident = new Matrix4x4[(slots.Length + 1) * PatchCapacity];
                 batch = new Matrix4x4[BatchSize];
                 planes = new Plane[6];
                 tuft = CreateTuft();
             }
+            drawRange = 0f;
             draw = new RenderParams(material) {
+                matProps = new MaterialPropertyBlock(),
                 layer = gameObject.layer, shadowCastingMode = ShadowCastingMode.Off,
                 receiveShadows = false, lightProbeUsage = LightProbeUsage.Off,
                 reflectionProbeUsage = ReflectionProbeUsage.Off,
@@ -90,6 +115,7 @@ namespace Aaris.MapReview
 
         private void OnDisable()
         {
+            scopeCamera = null;
             RenderPipelineManager.beginCameraRendering -= Submit;
             if (!ReferenceEquals(activeLayer, this)) return;
             activeLayer = null;
@@ -113,6 +139,16 @@ namespace Aaris.MapReview
             float inverseRangeSq = Shader.GetGlobalFloat(RangeId);
             if (!(inverseRangeSq > 0f)) return;
 
+            float range = ReferenceEquals(camera, scopeCamera)
+                ? ScopeRange(camera.fieldOfView, camera.aspect) : Outer;
+            if (range != drawRange)
+            {
+                drawRange = range;
+                drawRangeSq = range * range;
+                float start = range * (50f / Outer);
+                draw.matProps.SetVector(FadeId, new Vector4(start * start,
+                    1f / (drawRangeSq - start * start), 0f, 0f));
+            }
             Vector3 eye = camera.transform.position;
             GeometryUtility.CalculateFrustumPlanes(camera, planes);
             draw.camera = camera;
@@ -125,10 +161,11 @@ namespace Aaris.MapReview
                 Vector3 local = eye - origin;
                 float step = tile.patchSize;
                 int cx = Mathf.FloorToInt(local.x / step), cz = Mathf.FloorToInt(local.z / step);
-                int radius = Mathf.CeilToInt(Outer / step) + 1;
+                int nearRadius = Mathf.CeilToInt(Outer / step) + 1;
+                int radius = range > Outer ? Mathf.CeilToInt(range / step) + 1 : nearRadius;
                 int x0 = Mathf.Max(0, cx - radius), x1 = Mathf.Min(tile.columns - 1, cx + radius);
                 int z0 = Mathf.Max(0, cz - radius), z1 = Mathf.Min(tile.columns - 1, cz + radius);
-                if (x1 < x0 || z1 < z0 || local.y > tile.height + Outer || local.y < -Outer) continue;
+                if (x1 < x0 || z1 < z0 || local.y > tile.height + range || local.y < -range) continue;
                 int baseX = Mathf.RoundToInt(origin.x / step), baseZ = Mathf.RoundToInt(origin.z / step);
                 for (int z = z0; z <= z1; ++z)
                 for (int x = x0; x <= x1; ++x)
@@ -136,6 +173,12 @@ namespace Aaris.MapReview
                     int patch = z * tile.columns + x;
                     int first = tile.offsets[patch], end = tile.offsets[patch + 1];
                     if (first == end) continue;
+                    if (radius > nearRadius && (Math.Abs(x - cx) > nearRadius || Math.Abs(z - cz) > nearRadius))
+                    {
+                        AppendScopePatch(in tile, patch, first, end, origin + new Vector3(x * step, 0f, z * step),
+                            eye, inverseRangeSq);
+                        continue;
+                    }
                     // Adjacent island tiles share one rolling cache. A turn
                     // only changes submission, never which roots are prepared.
                     int slot = Wrap(baseZ + z) * Side + Wrap(baseX + x);
@@ -149,7 +192,7 @@ namespace Aaris.MapReview
                         Fill(ref cell, start, in tile, first, end, origin + new Vector3(x * step, 0f, z * step));
                     }
                     float nearestSq = cell.bounds.SqrDistance(eye);
-                    if (nearestSq > Outer * Outer ||
+                    if (nearestSq > drawRangeSq ||
                         !GeometryUtility.TestPlanesAABB(planes, cell.bounds)) continue;
 #if UNITY_EDITOR
                     CandidateTufts += cell.count;
@@ -160,9 +203,32 @@ namespace Aaris.MapReview
             if (visibleCount > 0) Flush();
         }
 
-        // The shader collapses every vertex onto the root outside its fade
-        // interval. Keep those roots resident for turns and scope changes,
-        // but don't submit invisible tufts to either pass.
+        // The narrow cone can cross a different terrain or an unloaded
+        // near-cache row. Test the entire patch before decoding any root.
+        // All matrices have been copied to the draw batch before scratch is reused.
+        private void AppendScopePatch(in Tile tile, int patch, int first, int end,
+            Vector3 corner, Vector3 eye, float inverseRangeSq)
+        {
+            float unit = tile.height * (256f / 65535f);
+            float low = tile.heightBands[patch * 2] * unit;
+            float high = (tile.heightBands[patch * 2 + 1] + 1) * unit;
+            float half = tile.patchSize * .5f;
+            // Both tuft profiles fit .55 * 6.4 m horizontally and 3.15 m
+            // vertically, including the roots that dip below the terrain.
+            var bounds = new Bounds(corner + new Vector3(half, (low + high) * .5f, half),
+                new Vector3(tile.patchSize + 8f, high - low + 8f, tile.patchSize + 8f));
+            if (bounds.SqrDistance(eye) > drawRangeSq || !GeometryUtility.TestPlanesAABB(planes, bounds)) return;
+            var cell = new Slot { count = (end - first) / RootBytes };
+            int start = slots.Length * PatchCapacity;
+            Fill(ref cell, start, in tile, first, end, corner);
+#if UNITY_EDITOR
+            CandidateTufts += cell.count;
+#endif
+            AppendPatch(in cell, start, eye, cell.bounds.SqrDistance(eye), inverseRangeSq);
+        }
+
+        // Outside the fade interval a blade has zero width and contributes
+        // no pixels. Skip it in both the colour and the depth pass.
         private void AppendPatch(in Slot cell, int start, Vector3 eye, float nearestSq, float inverseRangeSq)
         {
             Vector3 delta = cell.bounds.center - eye;
@@ -174,7 +240,7 @@ namespace Aaris.MapReview
             // Leave a small rounding margin at both shader cutoffs.
             if (farthestSq * inverseRangeSq < .2499f) return;
             int edge = CuttingPlane(cell.bounds);
-            if (edge < 0 && nearestSq * inverseRangeSq >= .25f && farthestSq <= Outer * Outer)
+            if (edge < 0 && nearestSq * inverseRangeSq >= .25f && farthestSq <= drawRangeSq)
             {
                 // Every root is already known to be eligible. Even when the
                 // patch straddles a batch boundary, copy two contiguous spans
@@ -194,7 +260,7 @@ namespace Aaris.MapReview
                 ref readonly Matrix4x4 m = ref resident[k];
                 float dx = m.m03 - eye.x, dy = m.m13 - eye.y, dz = m.m23 - eye.z;
                 float d2 = dx * dx + dy * dy + dz * dz;
-                if (IsCollapsed(d2, inverseRangeSq)) continue;
+                if (IsCollapsed(d2, inverseRangeSq, drawRangeSq)) continue;
                 if (edge >= 0 && m.m03 * normal.x + m.m13 * normal.y + m.m23 * normal.z < limit)
                 {
 #if UNITY_EDITOR
@@ -235,9 +301,9 @@ namespace Aaris.MapReview
             return closest >= 0f && closest * closest >= bounds.extents.sqrMagnitude ? -1 : edge;
         }
 
-        private static bool IsCollapsed(float distanceSquared, float inverseRangeSq) =>
+        private static bool IsCollapsed(float distanceSquared, float inverseRangeSq, float outerSq) =>
             distanceSquared * inverseRangeSq < .2499f ||
-            distanceSquared > Outer * Outer + 1f;
+            distanceSquared > outerSq + 1f;
 
         private void AppendFullyVisiblePatch(in Slot cell, int start)
         {
@@ -327,12 +393,17 @@ namespace Aaris.MapReview
             const int blades = 16;
             var positions = new Vector3[blades * 3];
             var crown = new Vector3[positions.Length];
+            var ranks = new Vector3[positions.Length];
             var triangles = new int[positions.Length];
             for (int i = 0; i < blades; ++i)
             {
+                // A triangle shares one threshold. Rotate this permutation
+                // by the painted root's seed in the vertex shader.
+                float rank = ((i * 7) % blades) / (float)blades;
                 float angle = i * 2.399963f;
                 Vector3 outwards = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
                 Vector3 root = outwards * (.42f * Mathf.Sqrt((i + .5f) / blades));
+                ranks[3*i] = ranks[3*i+1] = ranks[3*i+2] = new Vector3(root.x, root.z, rank);
                 Vector3 across = new Vector3(-outwards.z, 0f, outwards.x) * (.052f + .014f * (i % 3));
                 positions[3*i] = root - across - Vector3.up * .15f;
                 positions[3*i+1] = root + across - Vector3.up * .15f;
@@ -351,6 +422,7 @@ namespace Aaris.MapReview
             for (int i = 0; i < triangles.Length; ++i) triangles[i] = i;
             var mesh = new Mesh { name = "Aaris distant grass", vertices = positions, triangles = triangles };
             mesh.SetUVs(0, crown);
+            mesh.SetUVs(1, ranks);
             mesh.UploadMeshData(true);
             return mesh;
         }

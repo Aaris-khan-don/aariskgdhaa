@@ -128,7 +128,12 @@ sealed class UniversalRenderPipelineAsset
 }
 static class Screen { public static int width = 1280, height = 720; }
 static class QualitySettings { public static float lodBias = 1f; }
-static class AarisDistantGrass { public static bool Available; }
+static class AarisDistantGrass
+{
+    public static bool Available;
+    public static Camera ScopeCamera;
+    public static void SetScopeCamera(Camera camera) => ScopeCamera = camera;
+}
 static class Time { public static float timeScale = 1f, unscaledTime, unscaledDeltaTime; public static int frameCount; }
 struct Vector3 { }
 sealed class Transform { public Vector3 position; }
@@ -533,6 +538,43 @@ static class MobileDiagnosticsTests
             AarisChunkHlodGroup.LimitDistantProxies(false, default);
             Require(slow.androidPipeline.renderScale == .71f, "Clobbered a newer target owner");
             Console.WriteLine("SLOW_GROUND_17_TO_20FPS scenarios=40");
+        }
+
+        private static void TestRepeatingGroundLoad()
+        {
+            int scenarios = 0;
+            foreach (int hz in new[] { 60, 90, 120 })
+            foreach (int slowSeconds in new[] { 0, 1, 2, 3 })
+            for (int offset = 0; offset < 120; offset += 4)
+            {
+                AarisMobileStreamingFrameGate.RefreshSeconds = 1f / hz;
+                var f = BudgetPhone(12f, 720);
+                int frame = 0, changes = 0;
+                float previous = .8f;
+                for (int ticks = offset; ticks < offset + 24 * 60;)
+                {
+                    int duration = ticks % 240 < slowSeconds * 60 ? 3 : 2;
+                    f.Tick(++frame, true, duration / 60f);
+                    ticks += duration;
+                    float scale = f.androidPipeline.renderScale;
+                    if (scale == previous) continue;
+                    Require(scale < previous && (scale == .75f || scale == .65f),
+                        "Repeating load skipped the intermediate target or oscillated");
+                    Require(ticks - offset >= (changes == 0 ? 240 : 480), "Shortened tier dwell");
+                    changes++;
+                    previous = scale;
+                }
+                Require(changes == (slowSeconds == 3 ? 2 : 0) && !f.worldPressure.Severe &&
+                    !f.worldPressure.Critical, "Wrong ground tier, panel=" + hz + " phase=" + offset +
+                    " slow=" + slowSeconds + " changes=" + changes);
+                for (int i = 0; i < 480; i++) f.Tick(++frame);
+                Require(f.androidPipeline.renderScale == .80f && !f.worldPressure.Heavy,
+                    "Repeating ground pressure did not recover");
+                f.worldBudget.Restore();
+                scenarios++;
+            }
+            AarisMobileStreamingFrameGate.RefreshSeconds = 0f;
+            Console.WriteLine("REPEATING_GROUND_PASS cases=" + scenarios);
         }
 
         private static void TestScopeTurnAdmission()
@@ -1611,6 +1653,7 @@ static class MobileDiagnosticsTests
         {
             TestUnlistedSlowGround();
             TestLongSlowGround();
+            TestRepeatingGroundLoad();
             TestScopeTurnAdmission();
             TestScopeTierChangeDuringTurn();
             TestScopedGrassRamp();

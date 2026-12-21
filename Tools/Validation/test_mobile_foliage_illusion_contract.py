@@ -156,7 +156,18 @@ def check_distant_grass():
     # occupy the same slot, also when crossing zero on either island seam.
     side = int(re.search(r"const int Side = (\d+)", source)[1])
     outer = int(re.search(r"const float Outer = (\d+)f", source)[1])
-    assert f"smoothstep(50.0 * 50.0, {outer}.0 * {outer}.0" in shader
+    assert "float start = range * (50f / Outer);" in source
+    assert "1f / (drawRangeSq - start * start)" in source
+    assert "saturate((d2 - _AarisGrassFarFade.x) * _AarisGrassFarFade.y)" in shader
+    assert "float farFade = 1.0 - t * t * (3.0 - 2.0 * t);" in shader
+    assert outer == 72 and "MaxScopeRange = 260f" in source
+    assert "ReferenceEquals(camera, scopeCamera)" in source
+    assert "int start = slots.Length * PatchCapacity;" in source
+    assert "heightBands[band] = Math.Min(heightBands[band], high)" in bake
+    assert "heightBands[band + 1] = Math.Max(heightBands[band + 1], high)" in bake
+    for elevation in range(65536):
+        low = (elevation >> 8) * 256
+        assert low <= elevation < low + 256
     for step in (12, 1000 / 64):
         radius = math.ceil(outer / step) + 1
         for centre in (-64, -1, 0, 1, 63, 64):
@@ -173,12 +184,27 @@ def check_distant_grass():
     # the fully visible two-span bulk-copy path tied to this contract.
     assert "smoothstep(0.25, 1.0, d2 * _AarisGrassInvRangeSq)" in shader
     assert "dot(offset, offset)" in shader
-    assert "blade.y *= weight;" in shader and "blade.xz *= weight * (2.0 - weight);" in shader
+    assert "blade.y *=" not in shader and "blade.xz = lerp(stem, blade.xz, width);" in shader
+    assert "float width = saturate(weight * 4.0 - rank * 3.0);" in shader
+    assert "ranks[3*i] = ranks[3*i+1] = ranks[3*i+2]" in source
+    # All three corners of each blade share their collapse line and rank.
+    # All 16 are present at full coverage. Zoom and camera position cannot
+    # shuffle their order. No temporal randomness or vertical animation.
+    for seed in (0, .013, .07, .33, .76, .999):
+        ranks = [((i*7 % 16)/16 + seed) % 1 for i in range(16)]
+        assert len(set(ranks)) == 16
+        last = 0
+        for step in range(101):
+            widths = [min(1, max(0, .04*step - rank*3)) for rank in ranks]
+            if step in (0, 100):
+                assert all(w == step / 100 for w in widths)
+            assert last <= sum(widths) <= last + .25
+            last = sum(widths)
     near_cut = float(re.search(r"distanceSquared \* inverseRangeSq < (\.\d+)f", source)[1])
-    far_margin = float(re.search(r"distanceSquared > Outer \* Outer \+ (\d+)f", source)[1])
+    far_margin = float(re.search(r"distanceSquared > outerSq \+ (\d+)f", source)[1])
     assert 0 < near_cut < .25 and far_margin > 0
     assert "farthestSq * inverseRangeSq < .2499f" in source
-    assert "nearestSq * inverseRangeSq >= .25f && farthestSq <= Outer * Outer" in source
+    assert "nearestSq * inverseRangeSq >= .25f && farthestSq <= drawRangeSq" in source
     assert "AppendFullyVisiblePatch(in cell, start);" in source
     assert "Array.Copy(resident, start, batch, visibleCount, first)" in source
     assert "Array.Copy(resident, start + first, batch, 0, remaining)" in source
@@ -214,7 +240,7 @@ def check_interaction():
     assert shader.index("Profile.x < 0.001 && _AarisGrassInvRangeSq > 0.0") < shader.index(
         "float3 eye = _WorldSpaceCameraPos.xyz - pivot;") < shader.index(
         "dot(eye, eye) * _AarisGrassInvRangeSq") < shader.index(
-        "Out *= 1.0 - t * t * (3.0 - 2.0 * t);") < shader.index(
+        "Out.xz *= 1.0 - t * t * (3.0 - 2.0 * t);") < shader.index(
         "float inverseRadiusSq = _AarisGrassInteractor.w;")
     for end in (40, 48 * 1.2 - 4, 64):
         last = 1
@@ -758,7 +784,10 @@ def check_billboard_card_overdraw():
     fade_line = "float sideFade = saturate(4.0 * (viewDot + verticalSq) - 2.0);"
     assert fade.index("viewDot *= viewDot;") < fade.index(fade_line) < fade.rindex("viewDot *= viewDot;")
     assert "float aligned = saturate(4.0 * (viewDot - 0.5 * (1.0 - verticalSq)));" in fade
-    assert "float overlap = aligned * saturate(5.0 * (verticalSq - 0.0625));" in fade
+    assert "float elevation = saturate(5.0 * (verticalSq - 0.0625));" in fade
+    assert "float overlap = aligned * elevation;" in fade
+    assert "float redundant = saturate((0.83 * (1.0 - verticalSq) - viewDot) * 8.0);" in fade
+    assert "viewDot *= topDown ? 1.0 : 1.0 - redundant * (1.0 - elevation);" in fade
     assert fade.index("float overlap =") < fade.rindex("viewDot *= viewDot;")
     assert "float capFade = saturate(4.0 * verticalSq);" in fade
     assert "viewDot += topDown ? 0.38 * capFade : 0.18 * sideFade + 0.31 * overlap;" in fade
@@ -768,7 +797,7 @@ def check_billboard_card_overdraw():
     # Check transitions and panning. A stationary eye turning in place must
     # not light a second set of cards at the edge of a perspective view.
     # With parallel rays the same assertion applies to moving the camera.
-    def coverage(angle, elevation):
+    def coverage(angle, elevation, trim=True):
         result = []
         vertical = math.sin(math.radians(elevation))
         horizontal = math.cos(math.radians(elevation))
@@ -781,7 +810,11 @@ def check_billboard_card_overdraw():
             side = min(1, max(0, 4 * (max(raw, 0) ** 2 + vertical ** 2) - 2))
             aligned = min(1, max(0, 4 * (max(raw, 0) ** 2 - .5 * (1 - vertical**2))))
             overlap = aligned * min(1, max(0, 5 * (vertical**2 - .0625)))
-            alpha = min(1, max(0, raw) ** 4 + .18 * side + .31 * overlap)
+            alpha = max(0, raw) ** 4 + .18 * side + .31 * overlap
+            if trim:
+                redundant = min(1, max(0, (.83 * (1 - vertical**2) - max(raw, 0)**2) * 8))
+                alpha *= 1 - redundant * (1 - min(1, max(0, 5 * (vertical**2 - .0625))))
+            alpha = min(1, alpha)
             if alignment >= math.cos(math.radians(22.5)) - 1e-6:
                 original = min(1, raw ** 4 + .18)
                 assert alpha >= original
@@ -797,6 +830,13 @@ def check_billboard_card_overdraw():
         return result
 
     masks = [coverage(i / 2, 0) for i in range(720)]
+    baseline = sum(a >= .3333 for i in range(720) for a in coverage(i / 2, 0, False))
+    kept = sum(a >= .3333 for mask in masks for a in mask)
+    assert kept < .8 * baseline
+    print(f"Billboard side cards across 720 eye-level bearings: {baseline} -> {kept}")
+    for i in range(8):
+        seam = coverage(i * 45 + 22.5, 0)
+        assert sum(a > .9 for a in seam) == 2
     old_count = new_count = 0
     for half_degree in range(720):
         lobes = masks[half_degree]
@@ -860,6 +900,13 @@ def check_fastest_leaf_lighting_budget():
         assert term in source
     assert "#pragma shader_feature_local_vertex _WINDQUALITY_NONE" in shader
     assert "#pragma shader_feature_local_fragment _WINDQUALITY_FASTEST" not in shader
+    assert "#define AARIS_FAR_CANOPY 1" in shader
+    assert "half3 vertexLight = SampleSH(normalWS);" in source
+    far = source.split("#if defined(AARIS_FAR_CANOPY)\n", 1)[1].split("// normal", 1)[0]
+    for term in ("GetMainLight(shadow)", "sun.shadowAttenuation", "AarisLeafSun(",
+                 "AarisLeafSky(", "AarisLeafTransmissionColor(", "MixFog(lit, fog)"):
+        assert term in far
+    assert not any(term in far for term in ("SampleNormal(", "tex2D(", "BRDF", "SAMPLE_TEXTURE2D("))
 
     names = ("Pines/Pine_A/Materials/Pine_A", "Pines/Pine_B/Materials/Pine_B",
              "Pines/Pine_C/Materials/Pine_C", "Pines/Pine_D/Materials/Pine_D",

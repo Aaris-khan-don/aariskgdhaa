@@ -112,6 +112,40 @@ namespace Aaris.MapReview
             private int recurringWindows, slowWindows, healthyWindows, severeHistory, severeSamples;
             private int hotMissWindows, slowGroundWindows, lowThroughputWindows, groundTargetWindows;
             private bool groundTargetHeld, cpuVeto;
+            // Eight one-second samples, one byte of slow time per sample.
+            // Advance only at the window boundary, without a per-frame list.
+            private ulong slowShares;
+            private float slowSeconds;
+            private int shareWindows, rangeDwell, targetDwell;
+            private bool repeatingSlow;
+
+            private void ResetSlowShares()
+            {
+                slowShares = 0;
+                slowSeconds = 0f;
+                shareWindows = rangeDwell = targetDwell = 0;
+                repeatingSlow = false;
+            }
+
+            private void ObserveSlowShare(bool groundProfileActive)
+            {
+                // Use time, not frame count. Three seconds at 20 FPS and
+                // one at 30 FPS spend 75% of the time slow but only 67%
+                // of the frames. Ignore isolated loads and require fresh
+                // evidence under each installed tier before escalating.
+                int share = (int)(255f * System.Math.Min(1f, slowSeconds / elapsed) + .5f);
+                slowSeconds = 0f;
+                slowShares = (slowShares << 8) | (byte)share;
+                shareWindows = System.Math.Min(8, shareWindows + 1);
+                rangeDwell = LimitDistantWork && groundProfileActive ? System.Math.Min(8, rangeDwell + 1) : 0;
+                targetDwell = groundTargetHeld && groundProfileActive ? System.Math.Min(8, targetDwell + 1) : 0;
+                int total = 0;
+                for (ulong samples = slowShares; samples != 0; samples >>= 8)
+                    total += (byte)samples;
+                // A good latest window may postpone entry but cannot erase
+                // a repeating load. Recovery still uses the normal cool-down.
+                repeatingSlow = shareWindows == 8 && share >= 128 && total * 10 >= 7 * 8 * 255;
+            }
 
             // A single CPU timing sample may veto entry, but must not grow
             // and shrink render targets within the same overload episode.
@@ -122,13 +156,16 @@ namespace Aaris.MapReview
                 // With frame timing disabled a GPU vote never arrives. Allow
                 // the intermediate target only on sustained low throughput.
                 // A timer reset during a normal GPU report is not CPU-only mode.
+                bool timingSupportsRelief = measuredGpuLoad || (cpuOnly && cpuSample);
                 if (!cpuBusy && !(cpuOnly && cpuVeto) && (HeatLimited || (slowGroundWindows >= 4 && measuredGpuLoad) ||
+                    (repeatingSlow && timingSupportsRelief) ||
                     (cpuOnly && lowThroughputWindows >= 4)))
                 {
                     groundTargetHeld = true;
                     // A second reduction needs a real timing signal. A missing
                     // CPU counter is not evidence of spare CPU time.
-                    if (CompactGround && groundTargetWindows == 4 && (measuredGpuLoad || cpuSample))
+                    if (CompactGround && timingSupportsRelief &&
+                        (groundTargetWindows == 4 || (repeatingSlow && targetDwell == 8)))
                         CompactTarget = true;
                 }
                 return groundTargetHeld;
@@ -170,6 +207,7 @@ namespace Aaris.MapReview
                 cadenceChanges = 0;
                 recurringWindows = slowWindows = healthyWindows = hotMissWindows = slowGroundWindows = 0;
                 groundTargetWindows = lowThroughputWindows = 0;
+                ResetSlowShares();
                 cpuVeto = false;
                 severeHistory = severeSamples = windowsAfterResize = 0;
                 recentHitchWindows = busyHistory = lateWindows = sparseSamples = 0;
@@ -223,6 +261,7 @@ namespace Aaris.MapReview
                 if (System.Math.Abs(displayPeriod - refreshSeconds) > .00025f)
                 {
                     displayPeriod = refreshSeconds;
+                    ResetSlowShares();
                     busyHistory = lateWindows = sparseSamples = 0;
                     SpaceBackgroundWork = missedPresent = false;
                 }
@@ -235,6 +274,8 @@ namespace Aaris.MapReview
                 if (!Heavy && !deferred) PaceRecovery = false;
                 elapsed += dt;
                 cappedElapsed += System.Math.Min(dt, .100f);
+                if (dt < LongHitchSeconds && dt >= System.Math.Max(.048f, budget * 1.20f))
+                    slowSeconds += System.Math.Min(dt, .100f);
                 burstElapsed += System.Math.Min(dt, 4f / 30f);
                 frames++;
                 if (dt <= pacedBudget * 1.15f) onTime++;
@@ -373,8 +414,10 @@ namespace Aaris.MapReview
                 // longer before retrying. Count elapsed windows separately so
                 // an isolated hitch cannot restart the entire cooldown.
                 if (delayRemaining > 0) delayRemaining--;
-                bool limitDistance = resize || lowThroughputWindows >= 4;
-                bool compact = lowThroughputWindows == 8;
+                ObserveSlowShare(groundProfileActive);
+                bool limitDistance = resize || lowThroughputWindows >= 4 || repeatingSlow;
+                bool compact = lowThroughputWindows == 8 || (repeatingSlow && rangeDwell == 8);
+                trim |= repeatingSlow;
                 if (trialWindows > 0 && ((trim && !Heavy) || (limitDistance && !LimitDistantWork) ||
                     (compact && !CompactGround) ||
                     (resize && !Severe) || (critical && !Critical)))

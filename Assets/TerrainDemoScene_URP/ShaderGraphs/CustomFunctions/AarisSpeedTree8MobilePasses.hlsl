@@ -497,13 +497,19 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         // sides (within 45 degrees of azimuth). The weight vanishes for
         // a horizontal view, the opposite cards and a vertical descent.
         float aligned = saturate(4.0 * (viewDot - 0.5 * (1.0 - verticalSq)));
-        float overlap = aligned * saturate(5.0 * (verticalSq - 0.0625));
+        float elevation = saturate(5.0 * (verticalSq - 0.0625));
+        float overlap = aligned * elevation;
+        // cos²(22.5°) is .85355. Preserve the entire dominant side,
+        // including both faces at a seam. Only taper the *other* side,
+        // returning to the full overlap as the eye rises above the crown.
+        float redundant = saturate((0.83 * (1.0 - verticalSq) - viewDot) * 8.0);
         viewDot *= viewDot;
         // At eye level the nearly edge-on horizontal cap used to pass
         // the cutout on its own (0.38 > 0.3333). Fade in its support as
         // elevation rises, reaching full coverage at 30 degrees.
         float capFade = saturate(4.0 * verticalSq);
         viewDot += topDown ? 0.38 * capFade : 0.18 * sideFade + 0.31 * overlap;
+        viewDot *= topDown ? 1.0 : 1.0 - redundant * (1.0 - elevation);
 
         // The eye ray is independent of wind. Reject hidden atlas
         // directions before their crown wave and normal reconstruction.
@@ -690,7 +696,13 @@ SpeedTreeVertexOutput SpeedTree8Vert(SpeedTreeVertexInput input)
     VertexPositionInputs vertexInput = GetVertexPositionInputs(input.vertex.xyz);
     half3 normalWS = TransformObjectToWorldNormal(input.normal);
 
-    half3 vertexLight = VertexLighting(vertexInput.positionWS, normalWS);
+    #if defined(AARIS_VERTEX_SKY)
+        // Additional lights are disabled for this variant. Carry the
+        // hemisphere in their existing interpolator instead.
+        half3 vertexLight = SampleSH(normalWS);
+    #else
+        half3 vertexLight = VertexLighting(vertexInput.positionWS, normalWS);
+    #endif
     half fogFactor = 0.0;
     #if !defined(_FOG_FRAGMENT)
     fogFactor = ComputeFogFactor(vertexInput.positionCS.z);
@@ -842,7 +854,7 @@ half3 AarisLeafSun(half3 normalWS, half3 viewDirectionWS, Light light, half occl
     half sunEdge = 0.047h * rim * rim * (0.35h + 0.65h * back);
     // The distant mesh and billboard share the same cheap, shadowed lobe.
     half transmit = 0.253h * back2 + 0.008h * back;
-    #if !defined(EFFECT_BILLBOARD)
+    #if !defined(EFFECT_BILLBOARD) && !defined(AARIS_FAR_CANOPY)
         UNITY_BRANCH if (_WindQuality >= 1.5h)
         {
             half viewBack = saturate(-dot(viewDirectionWS, light.direction));
@@ -1043,6 +1055,38 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
         half rootContact = saturate(input.interpolated.color.b);
     #endif
 
+#if defined(AARIS_FAR_CANOPY)
+    // One colour/coverage lookup for distant mesh leaves and the last atlas.
+    // Preserve the same leaf transmission, colour grading, ambient occlusion,
+    // shadow coordinates and fog as the detailed material. The simple path
+    // needs no tangent-space normal, packed surface map or PBR evaluation.
+    half3 n = NormalizeNormalPerPixel(input.interpolated.normalWS.xyz);
+    half3 sky = input.interpolated.fogFactorAndVertexLight.yzw;
+    #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
+        float4 shadow = input.interpolated.shadowCoord;
+    #elif defined(MAIN_LIGHT_CALCULATE_SHADOWS)
+        float4 shadow = TransformWorldToShadowCoord(input.interpolated.positionWS);
+    #else
+        float4 shadow = 0;
+    #endif
+    Light sun = GetMainLight(shadow);
+    half direct = saturate(dot(n, sun.direction));
+    #if defined(EFFECT_BILLBOARD)
+        // Average the rounded crown's lit and shaded sides so a rotating
+        // card never goes flat black at grazing incidence.
+        direct = lerp(direct, saturate(0.25h + 0.35h * sun.direction.y), 0.40h);
+    #endif
+    half ao = saturate(input.interpolated.color.r * 0.93h);
+    half indirect = AarisLeafIndirectVisibility(ao);
+    half3 sunlight = sun.color * (direct * sun.distanceAttenuation * sun.shadowAttenuation);
+    half3 transmission = AarisLeafSun(n, half3(0, 0, 0), sun, ao, diffuse.a) +
+        AarisLeafSky(n, sky, indirect);
+    half3 lit = (0.96h * albedo) * (sky * indirect + sunlight) +
+        AarisLeafTransmissionColor(albedo) * transmission;
+    half fog = InitializeInputDataFog(float4(input.interpolated.positionWS, 1.0),
+        input.interpolated.fogFactorAndVertexLight.x);
+    return half4(MixFog(lit, fog), OutputAlpha(alpha, _Surface));
+#else
     // normal
     #ifdef EFFECT_BUMP
         half3 normalTs = SampleNormal(uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap));
@@ -1159,6 +1203,7 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
     return color;
 
 #endif
+#endif // AARIS_FAR_CANOPY
 }
 
 half4 SpeedTree8FragDepth(SpeedTreeVertexDepthOutput input) : SV_Target
