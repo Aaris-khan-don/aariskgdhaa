@@ -1,3 +1,11 @@
+## 2026-12-21 — District residency and Android pressure
+
+[PR #415](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/415) merged as 8706a0427142b9b2a882cb92a29f060d461840bc from 13d16d43d70874b96c513454765e99c1f3f8a2d7 on cf2d1b0c26822b7cf5708d2cdc787c9801ed8554. The selected checkout fast-forwarded to that exact commit with a clean working tree. All five source and test files matched the tested copies. Four PR workflows, two branch push workflows and six main push workflows passed.
+
+The streamer keeps unretired districts in its optional budget, retires stale offscreen camera detail under memory pressure and rejects interrupted activation measurements. Timing excludes failure logging and the pre-unload check requires explicit ownership. Android memory samples use their original start time and reject malformed negative thresholds unless low memory is explicit.
+
+The four C# scene fixtures passed 164,854, 164,723, 164,779 and 164,712 assertions for Android with Unity 6 staging, desktop with staging, Android and Editor policy. Also passed 20,118 memory checks, 61 reclamation checks, shared admission replays and focused source tests. Controlled API substitutes only. Native scene behavior and handset memory and frame times remain unmeasured. No assets, APK or release changes. Recheck current main before subsequent work.
+
 ## 2026-12-21 — Verified single camera pose per shot and scoped drag
 
 [PR #414](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/414) merged as cf2d1b0c26822b7cf5708d2cdc787c9801ed8554 from f81c676c364f12969b739b9f25637694ec55e853 on 87447862b816039938a5bbb1a0e9992cdf296a85. Supersedes the pending #414 verification below. Clean selected checkout fast-forwarded, both changed files matched the tested copy byte for byte, HEAD, origin/main and canonical main matched. Tree dbe5d4c6b5f1f1cb69167fbacf9ee885e68bf3b1. Three PR, one branch and five main workflows passed. Native gunplay workflow skipped by its branch filter.
