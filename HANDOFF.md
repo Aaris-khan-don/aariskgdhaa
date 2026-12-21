@@ -1,3 +1,13 @@
+## 2026-12-22 — Mixed frame pressure during Fire drag
+
+[PR #459](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/459) merged on 0c94ae79d4392dd40efd176b3952d014932ebfa3 from e59335f844aec964ffe4c47e3e239b2db0c9a2f0 as d6df20e30486003d13818d4256183de8c16a2627. Verified GitHub merged state, main and exact hashes of both files. Five PR workflows, head backup and seven main workflows passed. Native compile skipped by branch condition.
+
+ShouldDeferForFramePressure spent a completed wait on a protected input frame during moderate pressure, then deferred the next free turn frame. Retain the served wait across protected frames until pressure clears or an unprotected opportunity arrives. Keep the severe two-frame threshold, shot and recovery reservations, measured budget, thermal spacing and native exclusions.
+
+15 shared streaming tests passed. Mobile CI exercised the production gesture reader and gate in the Android fixture (61,249 assertions), with 615 each for desktop and Editor defines. During simulated 520 RPM fire at a 30 target on 90 Hz with 4/5 refresh intervals, five offsets gave 9/9/9/7/8 VisualIn grants over 59 frames. At 660 RPM, 60 target on 120 Hz, 3/5 intervals, all three offsets gave 13 over 87 frames. Separate C++ timing model matched these counts and showed zero before in five offsets. In 10,830 modeled schedules 2,560 gained grants, 8,193 tied and 77 lost one or two. Zero-grant cases fell from 234 to 163. Of those 163, 82 lacked an unprotected turn opening and 81 lost the available openings to pressure. No previously progressing case lost all grants. No actual scene integrations or device FPS measured.
+
+Sync through #459 pending. Selected terminal stale with the earlier flight command still running beyond its budget. Reconcile before any agent recovery or Unity session, verify live status, preserve local hashes and verify ancestry, safe fast-forward and LFS. Next measure native ActivateVisual at ClockTowerTown (11 inactive roots) versus the interaction timeline and fixed-step bursts. Compare sustained turns against real device traces and check remaining no-slot scenarios separately. Normal 100-bot play and three Play Again restarts still outstanding.
+
 ## 2026-12-22 — Distant grass distance work at camera edges
 
 [PR #458](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/458) merged as 0c94ae79d4392dd40efd176b3952d014932ebfa3 from 5df5b784a478837406d92c250f6c54d0111915db after incorporating main 471b94ef53a41d507d6dbe9adebf06de8748a489 (#457). Confirmed GitHub ancestry, both tested blobs and the expected combined tree. All three PR workflows, branch backup and five post-merge workflows passed. Tree fcbb2523b8196d971eadcd5d8e6be060da970166.
