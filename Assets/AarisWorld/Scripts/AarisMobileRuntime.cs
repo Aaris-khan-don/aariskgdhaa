@@ -299,6 +299,7 @@ namespace Aaris.MapReview
         // Android-only, reversible controls for 2 GB phones. These never alter
         // serialized TerrainData, scenes, SpeedTree prefabs or material assets.
         private Terrain[] mobileFoliageTiles;
+        private Vector4[] foliageFootprints; // Static terrain min XZ and max XZ.
         private float[] originalDetailDistances, appliedDetailDistances;
         private float[] originalBillboardDistances, appliedBillboardDistances;
         private float[] originalTreeDistances, appliedTreeDistances;
@@ -1171,6 +1172,7 @@ namespace Aaris.MapReview
             appliedDetailDistances = new float[count];
             originalBillboardDistances = new float[count];
             appliedBillboardDistances = new float[count];
+            if (count > 1) foliageFootprints = new Vector4[count];
             originalTreeDistances = new float[count];
             appliedTreeDistances = new float[count];
             originalFullLodTreeCounts = new int[count];
@@ -1205,6 +1207,12 @@ namespace Aaris.MapReview
                     tile.treeMaximumFullLODCount = LowMemoryFullLodTreeLimit;
                 TerrainData data = tile.terrainData;
                 if (data == null) continue;
+                if (count > 1)
+                {
+                    Vector3 corner = tile.transform.position;
+                    Vector3 size = data.size;
+                    foliageFootprints[i] = new Vector4(corner.x, corner.z, corner.x + size.x, corner.z + size.z);
+                }
                 mobileWindData[i] = data;
                 originalGrassWindStrength[i] = data.wavingGrassStrength;
                 if (originalGrassWindStrength[i] > 0f)
@@ -1308,6 +1316,32 @@ namespace Aaris.MapReview
             temporary.SetGroundRangeTier(tier, paceGrowth: wide);
         }
 
+        // Only rank an admitted growth step. Use the last presented lens
+        // pose, since the player places this frame's camera later in LateUpdate.
+        private int PreferredFoliageTile(Camera camera, int desired)
+        {
+            if (foliageFootprints == null || camera == null || !camera.isActiveAndEnabled ||
+                camera.orthographic) return 0;
+            // Wide recovery restores the 55-85 m billboard band. A scope
+            // opens a more distant tree band, sometimes across a terrain seam.
+            float distance = 70f;
+            if (desired > scopedVegetationTier)
+            {
+                const float wide = AarisMobileWorldBudget.WideTrees;
+                distance = .5f * (ScopedVegetationDistance(wide, float.PositiveInfinity, scopedVegetationTier) +
+                    ScopedVegetationDistance(wide, float.PositiveInfinity, desired));
+            }
+            Transform view = camera.transform;
+            Vector3 eye = view.position, forward = view.forward;
+            float x = eye.x + forward.x * distance, z = eye.z + forward.z * distance;
+            for (int i = 0; i < foliageFootprints.Length; ++i)
+            {
+                Vector4 bounds = foliageFootprints[i];
+                if (x >= bounds.x && x < bounds.z && z >= bounds.y && z < bounds.w) return i;
+            }
+            return 0;
+        }
+
         private void LateUpdate()
         {
             // Delta in the next Update belongs to the view submitted now.
@@ -1386,6 +1420,8 @@ namespace Aaris.MapReview
                     (desired != 0 || !worldPressure.RecoveryBlocked) &&
                     !AarisMobileStreamingFrameGate.CameraTurning && TryClaimWorldBudgetWork(true));
             if (!allowRecovery) worldPressure.DeferRecovery();
+            int firstTile = allowRecovery && !highView && (desired > scopedVegetationTier ||
+                (recovering && desired == 0 && !busy)) ? PreferredFoliageTile(camera, desired) : 0;
             scopedVegetationTier = desired;
             vegetationRecoveryPending = false;
             // Remember contractions even if another range could not grow.
@@ -1402,8 +1438,11 @@ namespace Aaris.MapReview
             // Give one tile the growth slot. Shrinks still apply to every tile,
             // and a skipped or externally controlled tile cannot block the rest.
             bool grewTile = false;
-            for (int i = 0; i < mobileFoliageTiles.Length; i++)
+            for (int pass = 0; pass < mobileFoliageTiles.Length; pass++)
             {
+                // Move one tile to the front without reordering the remaining
+                // tiles or their ownership snapshots. Still visit every shrink.
+                int i = pass == 0 ? firstTile : pass <= firstTile ? pass - 1 : pass;
                 Terrain tile = mobileFoliageTiles[i];
                 if (tile == null) continue;
                 bool allowGrowth = allowRecovery && !grewTile;

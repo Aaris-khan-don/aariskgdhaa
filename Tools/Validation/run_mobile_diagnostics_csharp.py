@@ -44,6 +44,7 @@ def fixture_source():
                             for signature in (
                                 "private void ObserveWorldFrame(float dt)",
                                 "private void UpdateGroundView()",
+                                "private int PreferredFoliageTile(Camera camera, int desired)",
                                 "private void LateUpdate()",
                                 "internal static int ScopedVegetationTier(float zoom, float verticalFov, float aspect,\n            int currentTier)",
                                 "internal static float ScopedVegetationDistance(float wideView, float authored, int tier)",

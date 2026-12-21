@@ -135,8 +135,14 @@ static class AarisDistantGrass
     public static void SetScopeCamera(Camera camera) => ScopeCamera = camera;
 }
 static class Time { public static float timeScale = 1f, unscaledTime, unscaledDeltaTime; public static int frameCount; }
-struct Vector3 { }
-sealed class Transform { public Vector3 position; }
+struct Vector3 { public float x, y, z; }
+struct Vector4
+{
+    public float x, y, z, w;
+    public Vector4(float x, float y, float z, float w)
+    { this.x = x; this.y = y; this.z = z; this.w = w; }
+}
+sealed class Transform { public Vector3 position, forward; }
 static class AarisChunkHlodGroup
 {
     public static bool Limited;
@@ -192,6 +198,7 @@ static class MobileDiagnosticsTests
         private float flightResolutionUntil, nextScopedViewCheck;
         private int scopedVegetationTier, worldBudgetWorkFrame = -1;
         private Terrain[] mobileFoliageTiles;
+        private Vector4[] foliageFootprints;
         private float[] originalTreeDistances, appliedTreeDistances, originalDetailDistances, appliedDetailDistances;
         private float[] originalBillboardDistances, appliedBillboardDistances;
         private const float LandingRenderGraceSeconds = 1.5f;
@@ -686,6 +693,61 @@ static class MobileDiagnosticsTests
             }
             AarisMobileStreamingFrameGate.RefreshSeconds = 0f;
             Console.WriteLine("UNEVEN_GROUND_PASS cases=" + cases);
+        }
+
+        private static void TestFoliageViewPriority()
+        {
+            // Saved terrain order is SW, NW, SE, NE. Start across a seam
+            // from the target. No tile may grow until the pan ends.
+            int cases = 0;
+            foreach (bool scoped in new[] { false, true })
+            for (int target = 0; target < 4; ++target)
+            {
+                var f = new WorldFrameFixture(tileCount: 4);
+                f.foliageFootprints = new Vector4[4];
+                for (int i = 0; i < 4; i++)
+                {
+                    float x = i < 2 ? -1000f : 0f, z = (i & 1) == 0 ? -1000f : 0f;
+                    f.foliageFootprints[i] = new Vector4(x, z, x + 1000f, z + 1000f);
+                    if (scoped) continue;
+                    f.appliedBusyView = true;
+                    f.terrains[i].treeDistance = f.appliedTreeDistances[i] = 240f;
+                    f.terrains[i].treeBillboardDistance = f.appliedBillboardDistances[i] = 55f;
+                }
+                var camera = new Camera { fieldOfView = scoped ? 16f : 60f };
+                f.scopedViewPlayer = new AarisThirdPersonPlayer {
+                    AimCamera = camera, AimPresentation = scoped ? 1f : 0f,
+                    AimLookScale = scoped ? Mathf.Tan(8f * Mathf.Deg2Rad) / Mathf.Tan(30f * Mathf.Deg2Rad) : 1f
+                };
+                f.scopedVegetationRangeAvailable = scoped;
+                float sign = (target & 1) == 0 ? -1f : 1f;
+                camera.transform.position = new Vector3 { x = target < 2 ? -300f : 300f,
+                    z = -sign * (scoped ? 400f : 60f) };
+                camera.transform.forward = new Vector3 { z = sign };
+                AarisMobileStreamingFrameGate.CameraTurning = true;
+                f.Tick(1);
+                float start = scoped ? 360f : 240f;
+                Require(Array.TrueForAll(f.terrains, t => t.treeDistance == start), "Pan grew a tile");
+                AarisMobileStreamingFrameGate.CameraTurning = false;
+                f.Tick(2, false);
+                Require(Array.TrueForAll(f.terrains, t => t.treeDistance == start), "Reservation grew a tile");
+                f.Tick(3);
+                Require(f.terrains[target].treeDistance > start &&
+                    f.terrains[target].treeBillboardDistance == 85f, "View waited behind unrelated terrain");
+                for (int i = 4; i < 14; ++i) f.Tick(i, false);
+                Require(Array.FindAll(f.terrains, t => t.treeDistance > start).Length == 1,
+                    "Extra tile grew under contention");
+                for (int i = 0; i < 3; ++i)
+                {
+                    f.Tick(14 + i);
+                    Require(Array.FindAll(f.terrains, t => t.treeDistance > start).Length == 2 + i,
+                        "View priority starved a tile or grew several at once");
+                }
+                Require(!f.vegetationRecoveryPending, "View priority left a retry behind");
+                f.worldBudget.Restore();
+                ++cases;
+            }
+            Console.WriteLine("FOLIAGE_VIEW_PRIORITY_PASS cases=" + cases);
         }
 
         private static void TestScopeTurnAdmission()
@@ -1823,6 +1885,7 @@ static class MobileDiagnosticsTests
             TestRepeatingGroundLoad();
             TestUnevenGroundLoad();
             TestScopeTurnAdmission();
+            TestFoliageViewPriority();
             TestScopeTierChangeDuringTurn();
             TestScopedGrassRamp();
             TestGrassTransition();
