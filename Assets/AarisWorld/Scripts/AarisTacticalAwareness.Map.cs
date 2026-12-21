@@ -113,6 +113,9 @@ namespace Aaris.MapReview
 
             var overlayObject = new GameObject("Match panels", typeof(RectTransform),
                 typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster), typeof(Image));
+            // The panel starts closed. Attach its pages without enabling
+            // their text, buttons and raycast targets during world activation.
+            overlayObject.SetActive(false);
             overlayObject.transform.SetParent(transform, false);
             overlayCanvas = overlayObject.GetComponent<Canvas>();
             overlayCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -131,7 +134,6 @@ namespace Aaris.MapReview
                 SceneUtility.GetBuildIndexByScenePath(AarisMatchLoading.LaunchScenePath) >= 0)
                 BuildLeaveControls();
             AarisHudGlyphs.ApplyCanvasShader(overlayObject.transform);
-            overlayObject.SetActive(false);
         }
 
         private void BuildLeaveControls()
