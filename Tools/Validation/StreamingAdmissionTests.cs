@@ -3614,15 +3614,79 @@ internal static class StreamingAdmissionTests
     {
         /* AIRDROP_CONSTANTS */
         private struct Vector3 { }
-        private enum AirdropPhase { Waiting, Flyover, Descending }
+        private enum AirdropPhase { Waiting, Flyover, Descending, Landed, Exhausted }
         private AirdropPhase Phase = AirdropPhase.Waiting;
-        private bool prepared = true, CanEngage = true;
+        private bool prepared = true, playing = true;
+        private int checks, ticks;
+        private bool CanEngage { get { checks++; return playing; } }
         private int DropRevision, rejectedSites;
-        private float nextDropElapsed = 105f, nextScheduleAt;
+        private float nextDropElapsed = 105f, nextScheduleAt, nextLootPollAt;
         private float MatchElapsed => Time.time;
         private SupplySearch director => this;
         internal int probes, validAt;
-        private void TickAirdrop(float now) { }
+        private void TickAirdrop(float now)
+        {
+            ticks++;
+            if (Phase == AirdropPhase.Landed) nextLootPollAt = now + .5f;
+        }
+
+        internal static void CheckCadence()
+        {
+            // Exercise the extracted Update, with animation and loot effects stubbed.
+            var drop = new SupplySearch { validAt = 1, nextScheduleAt = 105f };
+            for (int i = 0; i < 6300; i++)
+            {
+                Time.unscaledTime = i / 60f;
+                drop.Update();
+            }
+            Check(drop.checks == 0 && drop.ticks == 0, "Waiting drop polled the director before its deadline");
+            Time.unscaledTime = 105f;
+            drop.playing = false;
+            drop.Update();
+            Check(drop.probes == 0 && drop.ticks == 0 && drop.nextScheduleAt == 105f,
+                "Paused supply consumed its launch deadline");
+            drop.playing = true;
+            drop.Update();
+            Check(drop.Launched && drop.ticks == 1, "First launch missed its first frame");
+            Time.unscaledTime += .1f;
+            drop.Update();
+            drop.Phase = AirdropPhase.Descending;
+            Time.unscaledTime += .1f;
+            drop.Update();
+            Check(drop.ticks == 3, "Flight animation waited for the schedule clock");
+
+            drop.Phase = AirdropPhase.Landed;
+            drop.nextDropElapsed = 255f;
+            drop.nextScheduleAt = 135.25f;
+            drop.nextLootPollAt = 135.5f;
+            Time.unscaledTime = 135.25f;
+            drop.Update();
+            Check(drop.nextScheduleAt == 136f && drop.ticks == 3, "Schedule-only poll ticked landed loot");
+            Time.unscaledTime = 135.5f;
+            drop.Update();
+            Check(drop.ticks == 4 && drop.nextLootPollAt == 136f, "Loot waited for the next schedule poll");
+            drop.nextScheduleAt = 255f;
+            drop.nextLootPollAt = 255f;
+            drop.validAt = 2;
+            Time.unscaledTime = 255f;
+            drop.Update();
+            Check(drop.DropRevision == 2 && drop.Phase == AirdropPhase.Flyover && drop.ticks == 5,
+                "Simultaneous deadlines lost or double-ticked the second flight");
+            drop.Phase = AirdropPhase.Landed;
+            drop.nextLootPollAt = 285.5f;
+            int before = drop.checks;
+            for (int i = 0; i <= 600; i++)
+            {
+                Time.unscaledTime = 285f + i / 60f;
+                drop.Update();
+            }
+            Check(drop.checks - before == 20 && drop.ticks == 25, "Final loot exceeded two polls per second");
+            drop.Phase = AirdropPhase.Exhausted;
+            before = drop.checks;
+            Time.unscaledTime = 600f;
+            drop.Update();
+            Check(drop.checks == before && drop.ticks == 25, "Exhausted supply kept polling");
+        }
         private bool TryChooseAirdropSite(int attempts, out Vector3 location)
         {
             location = default;
@@ -3668,6 +3732,7 @@ internal static class StreamingAdmissionTests
     public static void Main()
     {
         SupplySearchBudget();
+        SupplySearch.CheckCadence();
         // Call this public-to-runtime API in every full-source preprocessor
         // variant so an Android-only declaration cannot break Editor callers.
         Configure();
