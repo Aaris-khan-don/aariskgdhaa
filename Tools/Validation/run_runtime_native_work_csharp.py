@@ -38,6 +38,10 @@ def fixture_source():
     assert len(expressions) == 2 and expressions[0].split() == expressions[1].split()
     architecture = braced((SRC / 'AarisNearbyColliders.Architecture.cs').read_text(),
                          'private bool ArchitecturalBoundsBlocked(int index, Bounds probe)')
+    shapes = (SRC / 'AarisArchitecturalCover.cs').read_text()
+    start = shapes.index('private static float Reciprocal(')
+    ray_filter = shapes[start:shapes.index('{', shapes.index('private static bool MayCross(', start))]
+    ray_filter += '{' + braced(shapes, 'private static bool MayCross(') + '}'
     cover_template = (ROOT / 'Tools/Validation/BoundedColliderProbeTests.cs').read_text()
     cover = ('internal sealed class AarisArchitecturalCover\n{' +
              braced(cover_template, 'internal sealed class AarisArchitecturalCover') + '\n}')
@@ -111,6 +115,7 @@ def fixture_source():
     queue = (SRC / 'AarisTacticalSoundQueue.cs').read_text()
     for marker, text in {
         '/* SOUND_QUEUE */': queue[queue.index('namespace Aaris.MapReview'):],
+        '/* COVER_RAY_FILTER */': ray_filter,
         '/* GRID_BODY */': braced(refresh, 'foreach (int i in entries)'),
         '/* OVERSIZED_BODY */': braced(refresh, 'foreach (int i in oversizedIndices)'),
         '/* PROBE_EXPRESSION */ false': expressions[0],
