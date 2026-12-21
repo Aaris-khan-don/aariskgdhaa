@@ -83,6 +83,7 @@ namespace Aaris.MapReview
         private const float TravelWarmHoldSeconds = 1f;
         private const float PrefetchRetentionBuffer = 20f;
         private const float RequiredTransitionRetrySeconds = 0.05f;
+        private bool requiredTransitionPending;
         private int cameraWarmCell = -1;
         private int yieldingPrefetchCell = -1;
         private float cameraWarmKeepUntil;
@@ -295,6 +296,13 @@ namespace Aaris.MapReview
             }
             if (sharedSceneCompletionFrame == Time.frameCount) return;
 #endif
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // A 50 ms retry can repeatedly skip the only free frame in a pan.
+            // Re-scan current priorities on that opening, without caching a
+            // cell or bypassing cooldown, native fences or measured admission.
+            if (requiredTransitionPending && AarisMobileStreamingFrameGate.DistrictTurnOpening)
+                nextPollAt = now;
+#endif
             // Index warmup shares the native-work admission slot. Doing it
             // before a due poll would make this streamer deny its own urgent
             // load on every warmup frame. Build between polls instead; until
@@ -304,6 +312,9 @@ namespace Aaris.MapReview
                 BuildSpatialIndexSlice();
                 return;
             }
+#if UNITY_ANDROID && !UNITY_EDITOR
+            requiredTransitionPending = false;
+#endif
             if (now < nextTransitionAt)
             {
                 // Wake at the end of the native cooldown. A check just
@@ -617,7 +628,10 @@ namespace Aaris.MapReview
                 if (!admitted)
                 {
                     if (!optionalRetirement)
+                    {
+                        requiredTransitionPending = true;
                         nextPollAt = now + RequiredTransitionRetrySeconds;
+                    }
                     return;
                 }
                 AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
@@ -638,6 +652,7 @@ namespace Aaris.MapReview
                     {
                         // Re-evaluate spatial relevance soon after an import or
                         // physics fence, instead of waiting a full travel poll.
+                        requiredTransitionPending = true;
                         nextPollAt = now + RequiredTransitionRetrySeconds;
                         return;
                     }

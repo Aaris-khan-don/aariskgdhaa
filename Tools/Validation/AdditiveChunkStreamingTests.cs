@@ -215,6 +215,7 @@ namespace Aaris.MapReview
         internal static int retiredSceneNotifications;
         internal static bool LimitViewPrefetch, DistrictPrefetchHeld;
         internal static bool allowOptionalBuild = true;
+        internal static bool DistrictTurnOpening;
         internal static bool allowRequiredLoad = true, allowRetirement = true;
         internal static void TrackAdditiveSceneOperation(AsyncOperation operation)
         { if (operation != null) trackedSceneLoads++; }
@@ -300,6 +301,7 @@ internal static class AdditiveChunkStreamingTests
         AarisAndroidMemoryPressure.RecentPressure = false;
 #endif
         AarisMobileStreamingFrameGate.requiredClaims = 0;
+        AarisMobileStreamingFrameGate.DistrictTurnOpening = false;
         Time.frameCount = 0;
         AarisMobileStreamingFrameGate.physicsClaims = 0;
         AarisMobileStreamingFrameGate.teardownClaims = 0;
@@ -677,6 +679,29 @@ internal static class AdditiveChunkStreamingTests
 
     private static void CheckRequiredTransitionRetries()
     {
+        ResetScene();
+        var player = new Transform();
+        var streamer = Make(player);
+        AarisMobileStreamingFrameGate.allowRequiredLoad = false;
+        Frame(streamer, player, 1f, 0f);
+        Frame(streamer, player, 1.01f, 0f);
+        Check(AarisMobileStreamingFrameGate.requiredClaims == 1, "No extra poll outside a turn opening");
+        AarisMobileStreamingFrameGate.DistrictTurnOpening = true;
+        Frame(streamer, player, 1.02f, 0f);
+        Check(AarisMobileStreamingFrameGate.requiredClaims == 2 && SceneManager.loadCount == 0,
+            "Opening must still honor native admission");
+        AarisMobileStreamingFrameGate.allowRequiredLoad = true;
+        Frame(streamer, player, 1.04f, 0f);
+        Check(SceneManager.loadCount == 1, "Missed turn opening on required entry");
+        SceneManager.Finish();
+        Frame(streamer, player, 1.1f, 0f);
+        AarisMobileStreamingFrameGate.allowRetirement = false;
+        Frame(streamer, player, 1.4f, 500f);
+        AarisMobileStreamingFrameGate.allowRetirement = true;
+        Frame(streamer, player, 1.42f, 0f);
+        Frame(streamer, player, 1.48f, 500f);
+        Check(SceneManager.unloadCount == 0, "Returning must cancel the retry and restore regular polling");
+
         ResetScene();
         var target = new Transform();
         var manager = Make(target);

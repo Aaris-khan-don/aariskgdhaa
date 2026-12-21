@@ -43,6 +43,12 @@ namespace Aaris.MapReview
         private static int turnStart = -1, lastTurn = -1;
 #if UNITY_ANDROID && !UNITY_EDITOR
         private static int turnProgressFrame = -1, lastInteractionBlock = -1;
+
+        // A hint to re-evaluate a denied district transition, never a claim.
+        // Leave shot tails and slots already taken by other systems alone.
+        internal static bool DistrictTurnOpening =>
+            turnProgressFrame == Time.frameCount && protectedThroughFrame < turnProgressFrame &&
+            claimedFrame != turnProgressFrame && currentWorkMask == 0 && PaceOptionalWork;
 #endif
         private static FrameActivity protectedActivity;
         private static FrameActivity activity, priorActivity;

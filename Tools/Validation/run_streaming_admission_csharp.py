@@ -120,8 +120,10 @@ def fixture_source():
     vehicles = (SRC / 'AarisVehicleWorld.cs').read_text()
     expiry = vehicles.split('parkedCache[0].expiresAt <= now', 1)[1]
     expiry = expiry[expiry.index('if (now >= parkedCacheAllowedAt)'):expiry.index('using var expiryTimer')]
-    index_slice = braced((SRC / 'AarisAdditiveChunkStreamer.cs').read_text(),
-                         'private void BuildSpatialIndexSlice()')
+    streamer = (SRC / 'AarisAdditiveChunkStreamer.cs').read_text()
+    index_slice = braced(streamer, 'private void BuildSpatialIndexSlice()')
+    after_shared = streamer.split('if (sharedSceneCompletionFrame == Time.frameCount) return;', 1)[1]
+    district_poll = after_shared.split('#endif', 1)[1].split('if (now < nextTransitionAt)', 1)[0]
     index_guard = index_slice.split('#if UNITY_ANDROID && !UNITY_EDITOR', 1)[1].split('#endif', 1)[0]
     poll = vehicles.split('private void Update()', 1)[1].split('PumpAuthoredBodyLoads();', 1)[1]
     queries = (SRC / 'AarisOfflineRival.HeadQueries.cs').read_text()
@@ -146,6 +148,7 @@ def fixture_source():
         '/* VEHICLE_STAGE_FIT */': braced(vehicles, 'private bool CanStageFit('),
         '/* VEHICLE_EXPIRY */': expiry.replace('parkedCache[0].expiresAt', 'expiresAt'),
         '/* INDEX_GUARD */': index_guard,
+        '/* DISTRICT_POLL */': district_poll,
         '/* RESIDENT_CLOCK */': braced(poll, 'if (paceVehicleTransitions)'),
         '/* RESIDENT_CHECK */': braced(vehicles, 'private bool CanUseResidentModel('),
         '/* PREPARE_QUERY */': query_body,
