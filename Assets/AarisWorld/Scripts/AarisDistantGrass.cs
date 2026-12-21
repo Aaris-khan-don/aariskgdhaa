@@ -65,6 +65,8 @@ namespace Aaris.MapReview
         private Plane[] planes;
         private RowPlane[] scopeEdges;
         private Slot[] slots, scopeSlots;
+        private uint[] scopeUse;
+        private uint scopePass;
         private int nearSide;
         private int visibleCount;
         public int SubmittedTufts { get; private set; }
@@ -108,6 +110,7 @@ namespace Aaris.MapReview
             nearSide = Math.Min(Side, 2 * radius + 1);
             slots = new Slot[nearSide * nearSide];
             scopeSlots = new Slot[Side * Side + 1 - slots.Length];
+            scopeUse = new uint[scopeSlots.Length];
         }
 
         private void OnEnable()
@@ -179,6 +182,7 @@ namespace Aaris.MapReview
             Vector3 eye = camera.transform.position;
             GeometryUtility.CalculateFrustumPlanes(camera, planes);
             draw.camera = camera;
+            if (range > Outer) unchecked { ++scopePass; }
             visibleCount = 0;
             for (int i = 0; i < tiles.Length; ++i)
             {
@@ -301,6 +305,38 @@ namespace Aaris.MapReview
             last = Math.Min(last, right);
         }
 
+        // Direct mapping makes patches 57 apart evict each other on every
+        // submission, even for a stationary sight. Probe at most eight slots.
+        // Each stride is coprime to the island's 57 and costs one wrap at
+        // most (other supported capacities are either one or larger).
+        private int SelectScopeSlot(int tileIndex, int patch, int patchCount)
+        {
+            int capacity = scopeSlots.Length;
+            if (capacity == 1) return 0;
+            int key = patch + tileIndex * patchCount;
+            int index = key % capacity;
+            int stride = 2 + 3 * ((key / capacity) & 7);
+            int victim = index;
+            uint oldest = 0;
+            for (int probe = 0; probe < 8; ++probe)
+            {
+                ref readonly Slot cell = ref scopeSlots[index];
+                if (cell.tile == 0 || (cell.tile == tileIndex + 1 && cell.patch == patch))
+                    return index;
+                // Prefer a patch not touched during this camera pass. Ties
+                // keep the first candidate, including fully occupied sets.
+                uint age = unchecked(scopePass - scopeUse[index]);
+                if (age > oldest)
+                {
+                    oldest = age;
+                    victim = index;
+                }
+                index += stride;
+                if (index >= capacity) index -= capacity;
+            }
+            return victim;
+        }
+
         // The narrow cone can cross a different terrain or an unloaded
         // near-cache row. Test the entire patch before decoding any root.
         // A collision only costs a decode. Submitted matrices are already
@@ -318,7 +354,8 @@ namespace Aaris.MapReview
                 new Vector3(tile.patchSize + 2f * ScopePadding, high - low + 2f * ScopePadding,
                     tile.patchSize + 2f * ScopePadding));
             if (bounds.SqrDistance(eye) > drawRangeSq || !GeometryUtility.TestPlanesAABB(planes, bounds)) return;
-            int slot = (patch + tileIndex * (tile.offsets.Length - 1)) % scopeSlots.Length;
+            int slot = SelectScopeSlot(tileIndex, patch, tile.offsets.Length - 1);
+            scopeUse[slot] = scopePass;
             ref Slot cell = ref scopeSlots[slot];
             int start = slots.Length * PatchCapacity;
             start += slot * PatchCapacity;

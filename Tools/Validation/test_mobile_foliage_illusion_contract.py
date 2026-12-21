@@ -105,6 +105,101 @@ def check_graph():
     assert exponent_slots[2]["m_Value"]["x"] == 16.0
 
 
+def check_scope_cache():
+    """Replay candidate IDs after culling. One decode per cold patch in a fixed view."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    source = (ROOT / "Assets/AarisWorld/Scripts/AarisDistantGrass.cs").read_text()
+    # Dense flat 64-column tile, eye at (500,500) looking east, 8.26 degrees, 2:1.
+    # Keep the padded horizontal bounds, just as for the scoped height bands.
+    tangent = math.tan(math.radians(8.26 / 2))
+    reach = min(72 + 188 * (.268 - tangent) / .196, math.sqrt(11000 / (2 * tangent)))
+    step = 1000 / 64
+    half = step / 2 + 4
+    patches = []
+    for z in range(64):
+        for x in range(39, 64):
+            forward = (x + .5) * step - 500
+            lateral = abs((z + .5) * step - 500)
+            if lateral - half > (forward + half) * 2 * tangent:
+                continue
+            if (forward - half)**2 + max(0, lateral - half)**2 <= reach**2:
+                patches.append(z * 64 + x)
+    assert len(patches) == 52
+    direct = [None] * 57
+    misses = 0
+    for patch in patches * 120:
+        slot = patch % 57
+        misses += direct[slot] != patch
+        direct[slot] = patch
+    assert misses == 2908
+    assert "int slot = SelectScopeSlot(" in source, f"Direct mapping re-decodes {misses - len(patches)} patches"
+    assert "scopeUse[slot] = scopePass;" in source and "++scopePass" in source
+    assert "scopeUse = new uint[scopeSlots.Length]" in source
+    assert "cell.tile == tileIndex + 1 && cell.patch == patch" in source
+    if not shutil.which("dotnet"):
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            raise RuntimeError("Scope selector QA requires the dotnet SDK on CI")
+        print("Scope selector execution skipped (dotnet SDK unavailable)")
+        return
+
+    # Compile the production selector alone, without requiring a Unity install.
+    start = source.index("private int SelectScopeSlot(")
+    end = "\n        }"
+    selector = source[start:source.index(end, start) + len(end)]
+    program = """
+using System;
+class Replay {
+    struct Slot { public int tile, patch; }
+    Slot[] scopeSlots;
+    uint[] scopeUse;
+    uint scopePass;
+    """ + selector + """
+    int ReplayView(int capacity, int[] patches, int tiles) {
+        scopeSlots = new Slot[capacity];
+        scopeUse = new uint[capacity];
+        int misses = 0;
+        scopePass = uint.MaxValue - 5;
+        for (int pass = 0; pass < 120; ++pass) {
+            unchecked { ++scopePass; }
+            for (int tile = 0; tile < tiles; ++tile)
+            foreach (int patch in patches) {
+                int index = SelectScopeSlot(tile, patch, 4096);
+                scopeUse[index] = scopePass;
+                ref Slot cell = ref scopeSlots[index];
+                if (cell.tile == tile + 1 && cell.patch == patch) continue;
+                ++misses;
+                cell.tile = tile + 1;
+                cell.patch = patch;
+            }
+        }
+        return misses;
+    }
+    static void Main() {
+        var replay = new Replay();
+        int[] dense = { """ + ",".join(map(str, patches)) + """ };
+        int misses = replay.ReplayView(57, dense, 1);
+        Console.WriteLine($"SCOPE_CACHE direct=2908 bounded={misses}");
+        if (misses != dense.Length ||
+            replay.ReplayView(57, new int[] {1902, 1959}, 4) != 8 ||
+            replay.ReplayView(1, dense, 1) != dense.Length * 120)
+            throw new Exception("Unexpected scope replacement or tile alias");
+    }
+}
+"""
+    with tempfile.TemporaryDirectory() as folder:
+        major = int(subprocess.check_output(["dotnet", "--version"], text=True).split(".")[0])
+        project = Path(folder) / "Replay.csproj"
+        project.write_text(f'<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+                           f'<OutputType>Exe</OutputType><TargetFramework>net{major}.0</TargetFramework>'
+                           '</PropertyGroup></Project>')
+        (Path(folder) / "Program.cs").write_text(program)
+        subprocess.run(["dotnet", "run", "--project", str(project)], check=True, timeout=90)
+
+
 def check_distant_grass():
     world = ROOT / "Assets/AarisWorld"
     source = (world / "Scripts/AarisDistantGrass.cs").read_text()
@@ -1659,6 +1754,7 @@ if __name__ == "__main__":
     check_graph()
     check_interaction()
     check_distant_grass()
+    check_scope_cache()
     check_red_bush_broadphase()
     check_mobile_transmission()
     check_ground_transmission_edge_gate_math()
@@ -1684,4 +1780,4 @@ if __name__ == "__main__":
     check_vertical_canopy_exposure_math()
     check_tactical_bush_scatter()
     print("AARIS_MOBILE_FOLIAGE_CONTRACT_PASS")
-    print("27 foliage source/math groups checked")
+    print("28 foliage source/math groups checked")
