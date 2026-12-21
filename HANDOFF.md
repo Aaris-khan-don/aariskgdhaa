@@ -1,3 +1,13 @@
+## 2026-12-22 — Rival sight and muzzle lookups
+
+[PR #441](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/441) merged as b3dfbbe99ab5f660d0383a2c97901d5c40d34a3b from a059d939a0d23419daa9b5c150480129bfa4fff9 on 57ccc02c16edd1f20738c4537a6c3d24f926bcaf. Confirmed the exact tested tree on canonical main and a clean fast-forward of the selected Codespace with 2,020 hydrated LFS paths.
+
+TryGetSightHitAndOrigin and CheckMuzzleSegment now reuse transforms within each query. For a child hit ahead of the muzzle, the unordered scan rejects losing distances before resolving colliders. Only a valid external hit advances the distance bound. Added native cases for 1, 20 and 128 self contacts, a wall in the pooled path and recovery.
+
+New lookup guard failed on baseline. 284 focused tests, combat and hot loop checks passed. Five PR workflows passed, one branch-specific skip, two head push workflows passed. Roslyn compiled 119 runtime files under Editor and Android defines with Editor references, three unrelated Editor warnings. Isolated script project on Unity 6000.3.26f1 passed 95 native sight and cover checks. A Mono replay of extracted loops on 20,000 synthetic buffers matched the selected hit index, with collider reads from 1,249,869 to 96,717.
+
+Separate isolated PhysX Editor comparison of old and new long sight method, target at 60 m, first added box a child, others external. Two runs with 150 warmups and 1,000 alternating pairs per layout each. Visibility, hit collider, distance and origin matched. Median microseconds at 24 added boxes went from 13.2 to 7.8 and 13.1 to 7.7. At 80 boxes from 60.3 to 28.9 and 64.1 to 29.7. Saturation at 128 was approximately flat. No device FPS or whole-frame claim. Next check scene retirement and memory cleanup overlap on district crossings, then forest turn traces during recording.
+
 ## 2026-12-22 — Contact and crate ground queries
 
 [PR #439](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/439) merged as b6d087019ad4bdb4438bfa9dc92013c3e5eb3bbf from a3696e03fefc5d0c47d1de58f177312d29630530 on 95d5dfa2880a21c14b8284494fa95aaf271cd64b. Verified fast-forward on the existing clean detached Codespace, with 2,020 hydrated LFS paths. Rechecked ancestry plus 100 targeted tests on #440 at 57ccc02c16edd1f20738c4537a6c3d24f926bcaf. All three changed files matched the tested bytes. Three PR workflows passed, one skipped and five merge push workflows passed.
