@@ -860,6 +860,9 @@ namespace Aaris.MapReview
         // The cleanup itself is never blocked; essential scene/gameplay work
         // never enters this optional admission gate.
         private static AsyncOperation unusedAssetCleanup;
+        // Only optional callers share this observation. Critical recovery
+        // checks the live handle even if it finishes later in the same frame.
+        private static int pendingCleanupFrame = -1;
         // Android can signal critical memory between unrelated script Update calls.
         // Reserve the notification frame and the next one even before this
         // component starts Unity's nonblocking unused-asset reclamation.
@@ -887,6 +890,7 @@ namespace Aaris.MapReview
                 return;
             }
             unusedAssetCleanup = cleanup;
+            pendingCleanupFrame = Time.frameCount; // Registration already observed pending.
         }
 
         internal static void ReserveLowMemoryNotificationFrame()
@@ -898,6 +902,10 @@ namespace Aaris.MapReview
 
         private static bool IsAssetCleanupPending()
         {
+            // Most frames have no cleanup work. Avoid a native clock read
+            // on every placement, import, scene and diagnostics request.
+            if (unusedAssetCleanup == null && lowMemoryNotificationFrame < 0 &&
+                cleanupCompletionFrame < 0) return false;
             int frame = Time.frameCount;
             // Notification callbacks may precede this runtime's Update. Hold
             // optional loads/instantiation for two render frames, with no wait
@@ -906,23 +914,27 @@ namespace Aaris.MapReview
                 (lowMemoryNotificationFrame >= 0 &&
                  frame == lowMemoryNotificationFrame + 1))
                 return true;
+            if (lowMemoryNotificationFrame >= 0) lowMemoryNotificationFrame = -1;
             if (unusedAssetCleanup != null)
             {
+                if (pendingCleanupFrame == frame) return true;
+                pendingCleanupFrame = frame;
                 if (!unusedAssetCleanup.isDone) return true;
                 // The native completion frame may already be saturated.
                 unusedAssetCleanup = null;
-                cleanupCompletionFrame = Time.frameCount;
+                cleanupCompletionFrame = frame;
             }
+            if (cleanupCompletionFrame == frame) return true;
             // Native texture/mesh resource retirement can spill into the next
             // rendered frame after Unity reports the cleanup as complete.
             // On constrained Android only, avoid combining that aftershock
             // with another optional import or hierarchy build. Essential
             // gameplay and the original assets remain untouched.
-            if (cleanupCompletionFrame >= 0 &&
-                Time.frameCount == cleanupCompletionFrame + 1 &&
+            if (cleanupCompletionFrame >= 0 && frame == cleanupCompletionFrame + 1 &&
                 IsConstrainedDevice())
                 return true;
-            return cleanupCompletionFrame == Time.frameCount;
+            cleanupCompletionFrame = -1;
+            return false;
         }
 
         // Fence the real async scene-operation window and observed completion
@@ -1302,6 +1314,7 @@ namespace Aaris.MapReview
             lastAdditiveSceneRetirementAt = -1f;
             unusedAssetCleanup = null;
             lowMemoryNotificationFrame = -1;
+            pendingCleanupFrame = -1;
             cleanupCompletionFrame = -1;
             CleanupDeferredAttempts = SameFrameDeferredAttempts = ImportDeferredAttempts = 0;
         }

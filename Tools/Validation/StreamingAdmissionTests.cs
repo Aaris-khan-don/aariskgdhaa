@@ -27,7 +27,9 @@ namespace UnityEngine
     }
     public static class Time
     {
-        public static int frameCount;
+        private static int frame;
+        public static int frameReads;
+        public static int frameCount { get { frameReads++; return frame; } set { frame = value; } }
         public static float unscaledDeltaTime;
         public static float unscaledTime;
         public static float time => unscaledTime;
@@ -3158,6 +3160,78 @@ internal static class StreamingAdmissionTests
         Check(Screen.reads == 2, "Display refresh polling cost is unbounded");
     }
 
+    private static void CleanupPolling()
+    {
+        var blocked = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>),
+            typeof(AarisMobileStreamingFrameGate).GetMethod("IsAssetCleanupPending",
+                BindingFlags.NonPublic | BindingFlags.Static));
+        foreach (string gpu in new[] { "Adreno 610", "Adreno 730" })
+        {
+            Configure(8192, gpu);
+            Time.frameReads = 0;
+            for (int i = 0; i < 32; ++i) Check(!blocked(), "Idle cleanup fence");
+            int idle = Time.frameReads;
+            var cleanup = new AsyncOperation();
+            AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(cleanup);
+            int before = AarisMobileStreamingFrameGate.CleanupDeferredAttempts;
+            for (int f = 1; f <= 30; ++f)
+            {
+                Frame(f);
+                for (int i = 0; i < 16; ++i)
+                {
+                    Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Build during cleanup");
+                    Check(Load() == null, "Import during cleanup");
+                    Check(!AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame(), "Report during cleanup");
+                }
+            }
+            Console.WriteLine("CLEANUP gpu=" + gpu + " idleFrameReads=" + idle + " polls=" + cleanup.reads);
+            Check(cleanup.reads == 30, "Expected one pending read per frame including registration");
+            Check(idle == 0, "Idle fence reads the frame counter");
+            Check(AarisMobileStreamingFrameGate.CleanupDeferredAttempts - before == 960,
+                "Caching must preserve each deferred attempt");
+            cleanup.isDone = true;
+            Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress && cleanup.reads == 31,
+                "Critical recovery used a stale optional observation");
+            Check(blocked() && cleanup.reads == 31, "Late completion reused a busy frame");
+            Frame(31);
+            Check(blocked() && cleanup.reads == 32, "Missing completion observation");
+            Frame(32);
+            Check(blocked() == (gpu == "Adreno 610"), "Wrong device settle policy");
+            Frame(33);
+            Check(!blocked(), "Completion held indefinitely");
+            Time.frameReads = 0;
+            Check(!blocked() && Time.frameReads == 0, "Completion left a permanent polling cost");
+
+            Frame(40);
+            AarisMobileStreamingFrameGate.ReserveLowMemoryNotificationFrame();
+            Check(blocked(), "Notification frame not protected");
+            Frame(41);
+            Check(blocked(), "Notification tail not protected");
+            Frame(42);
+            Check(!blocked(), "Notification tail did not expire");
+            Time.frameReads = 0;
+            Check(!blocked() && Time.frameReads == 0, "Expired notification still polls");
+
+            var first = new AsyncOperation();
+            var replacement = new AsyncOperation();
+            AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(first);
+            first.isDone = true;
+            Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress, "First cleanup did not finish");
+            AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(replacement);
+            Check(blocked() && replacement.reads == 1, "Repeated replacement poll");
+            Frame(43);
+            Check(blocked() && replacement.reads == 2 && first.reads == 2, "Wrong cleanup handle");
+            replacement.isDone = true;
+            AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(new AsyncOperation { isDone = true });
+            Check(blocked() && !AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
+                "Synchronous replacement lost completion fence");
+            Frame(44);
+            Check(blocked() == (gpu == "Adreno 610"), "Synchronous completion settle changed");
+            Frame(45);
+            Check(!blocked(), "Replacement held forever");
+        }
+    }
+
     private static void CleanupRigAndReset()
     {
         foreach (string gpu in new[] { "Adreno 610", "Adreno 730" })
@@ -3584,6 +3658,7 @@ internal static class StreamingAdmissionTests
         VehicleRetirementFence();
         EssentialImportPressure();
         MidImportPressure();
+        CleanupPolling();
         PlacementAndPolling(); Hardware(); ImportFence(); EssentialAudioFence(); MidLoadPressure(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); RequiredDistrictProgress(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else

@@ -61,7 +61,9 @@ class CriticalMemoryBackpressure(unittest.TestCase):
         self.assertIn("unusedAssetCleanup = null;", GATE)
         self.assertIn("private static int cleanupCompletionFrame = -1;", GATE)
         self.assertIn("cleanupCompletionFrame = Time.frameCount;", GATE)
-        self.assertIn("return cleanupCompletionFrame == Time.frameCount;", GATE)
+        self.assertIn("cleanupCompletionFrame = frame;", GATE)
+        self.assertIn("if (cleanupCompletionFrame == frame) return true;", GATE)
+        self.assertIn("frame == cleanupCompletionFrame + 1", GATE)
         gate = GATE.split("internal static bool TryClaimOptionalModelBuild()", 1)[1].split(
             "internal static ResourceRequest TryStartOptionalLoadAsync", 1)[0]
         async_load = GATE.split("internal static ResourceRequest TryStartOptionalLoadAsync", 1)[1]
