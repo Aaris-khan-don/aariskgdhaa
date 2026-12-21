@@ -1,3 +1,13 @@
+## 2026-12-22 — Compact awareness HUD world activation
+
+[PR #449](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/449) merged as 6b46c3c45e6be27f7ee5f0b5c12f77d407f06ee4 from 45bc01685d846d0bee81fb314019208ef0ee3e6a on b507e778fc1294fa7dd9716be0da31f749cefe66. Verified GitHub main, clean selected checkout fast-forward, exact tree, three changed blobs and 2,020 hydrated LFS files. Two PR workflows, branch backup and four main workflows passed.
+
+The 0.8 s warm Editor interval spans scene activation through the first world update. It is sampled on the next frame. In three warm loads only 172–180 ms ran between sceneLoaded and the first observed LateUpdate, including 97–102 ms of synchronous Editor character setup. The Android player loads its rig asynchronously. The compact awareness pool registered transient graphics before resetting them. Construct under the inactive canvas, reset, then activate before reading the safe area. Build the closed panel inactive. Preserve detailed text warmup. Alternating 12 warm headless Editor samples per mode measured median component construction 18.47 ms original, 16.58 ms compact root change, 17.40 ms panels change and 16.14 ms together. Same graphic counts. This measures one part of startup only.
+
+Two source regressions failed on the original and passed with the change. 427 Python tests, Android-define compile with Editor references, 60,379 streaming gate Android checks, 164 enemy visibility and 349,896 mobile diagnostic assertions passed. Headless tactical map and compact controls QA passed 171 checks across three scenes with two scripted result restarts. Core gameplay passed 167. Scripted combat soak with setup health reserve spawned 100, retained 10,801 frames over 180.017 s, P50/P95/P99/max 16.666/16.734/16.759/21.836 ms, 170.3 B/frame raw GC. No APK, Android shader, GPU or phone result.
+
+A separate async flight Play Mode observation lost terminal contact before restart results. The last confirmed command state was running. Reconcile the existing command and editor before launching another. No early or incomplete runs count as long matches. Next distinguish native activation before sceneLoaded from later aircraft readiness and measure real device frame times at 2 and 10 minutes.
+
 ## 2026-12-22 — Required district retries during sustained firing turns
 
 [PR #448](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/448) merged as b507e778fc1294fa7dd9716be0da31f749cefe66 on 40b624b5b593bf6b866ae3f790c1bb2bf0090f91 from fc7ae7d74f6fe7f5d7e0247f39a71e8c01132ef3. All seven PR runs passed. Verified identical tested and merged trees, fast-forwarded the selected checkout, and matched clean before/after status and hydrated LFS.
