@@ -261,7 +261,7 @@ namespace Aaris.MapReview
                     turnStart = frame;
 #if UNITY_ANDROID && !UNITY_EDITOR
                     lastInteractionBlock = lastPressureBlock = -1;
-                pressureBlockCount = 0;
+                    pressureBlockCount = 0;
 #endif
                 }
                 lastTurn = frame;
