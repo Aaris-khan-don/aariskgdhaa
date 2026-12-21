@@ -47,6 +47,9 @@ namespace Aaris.MapReview
         private Transform observer;
         private AarisThirdPersonPlayer observerMotor;
         private int nextSlot, nextCasingSlot;
+        // One bit per prewarmed slot (at most 32). A delayed or grounded
+        // casing can outlive every flash and tracer in the other ring.
+        private uint liveShots, liveCasings;
         private bool prewarmed, prewarmStarted, prewarmComplete;
         internal bool Prewarmed => prewarmComplete;
         // Physical bot gunfire is rare: no empty pooled-VFX Update or native
@@ -323,6 +326,7 @@ namespace Aaris.MapReview
                 ? new Vector3(.22f, .13f, .30f)
                 : new Vector3(.15f, .09f, .24f);
             slot.flash.enabled = true;
+            liveShots |= 1u << index;
             // At most two shadowless bot bursts, only close to the observer.
             if (slot.burst != null)
             {
@@ -330,7 +334,7 @@ namespace Aaris.MapReview
                 int activeBursts = 0;
                 if (nearby)
                     for (int i = 0; i < slots.Length && activeBursts < 2; i++)
-                        if (slots[i] != null && slots[i] != slot &&
+                        if ((liveShots & (1u << i)) != 0 && slots[i] != slot &&
                             slots[i].burst != null && slots[i].burst.enabled) activeBursts++;
                 slot.burst.enabled = nearby && activeBursts < 2;
             }
@@ -366,6 +370,7 @@ namespace Aaris.MapReview
             casing.until = now + .85f;
             casing.queued = false;
             casing.renderer.enabled = true;
+            liveCasings |= 1u << casingIndex;
             // Wake the single pooled VFX driver only after an accepted
             // physical shot. Deferred bolt/pump ejection keeps it awake.
             enabled = true;
@@ -433,8 +438,10 @@ namespace Aaris.MapReview
             bool anyLiveEffect = false;
             for (int i = 0; i < slots.Length; i++)
             {
+                if (liveShots == 0) break;
+                uint bit = 1u << i;
+                if ((liveShots & bit) == 0) continue;
                 Slot slot = slots[i];
-                if (slot == null) continue;
                 if (slot.flash.enabled && now >= slot.flashUntil)
                 {
                     slot.flash.enabled = false;
@@ -458,9 +465,13 @@ namespace Aaris.MapReview
                 if (slot.flash.enabled || slot.tracer.enabled ||
                     (slot.burst != null && slot.burst.enabled))
                     anyLiveEffect = true;
+                else
+                    liveShots &= ~bit;
             }
             for (int i = 0; i < casings.Length; i++)
             {
+                uint bit = 1u << i;
+                if ((liveCasings & bit) == 0) continue;
                 CasingSlot casing = casings[i];
                 if (casing != null && casing.queued && now >= casing.ejectAt)
                 {
@@ -475,6 +486,7 @@ namespace Aaris.MapReview
                 if (now >= casing.until)
                 {
                     casing.renderer.enabled = false;
+                    liveCasings &= ~bit;
                     continue;
                 }
                 anyLiveEffect = true; // Keep grounded casings until their expiry.
@@ -509,8 +521,8 @@ namespace Aaris.MapReview
         {
             for (int i = 0; i < slots.Length; i++)
             {
+                if ((liveShots & (1u << i)) == 0) continue;
                 Slot slot = slots[i];
-                if (slot == null) continue;
                 slot.tracer.enabled = false;
                 slot.flash.enabled = false;
                 if (slot.burst != null) slot.burst.enabled = false;
@@ -519,10 +531,11 @@ namespace Aaris.MapReview
             {
                 CasingSlot slot = casings[i];
                 if (slot == null) continue;
-                slot.renderer.enabled = false;
+                if ((liveCasings & (1u << i)) != 0) slot.renderer.enabled = false;
                 slot.queued = false;
                 slot.shooter = null;
             }
+            liveShots = liveCasings = 0;
         }
     }
 }

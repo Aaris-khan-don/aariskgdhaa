@@ -30,6 +30,23 @@ class IdleBotGunfireTests(unittest.TestCase):
         self.assertIn("if (delay <= 0f) return;", VFX)
         self.assertIn("casing.queued = true;", VFX)
 
+    def test_inactive_slots_are_skipped_before_native_state_reads(self):
+        # The compact and full pools share the same unsigned masks.
+        self.assertIn("private uint liveShots, liveCasings;", VFX)
+        self.assertIn("liveShots |= 1u << index;", EMIT)
+        self.assertIn("liveCasings |= 1u << casingIndex;", EMIT)
+        self.assertLess(EMIT.index("ShotCompletelyOffscreen("), EMIT.index("liveShots |="))
+        self.assertLess(EMIT.index("(liveShots & (1u << i))"), EMIT.index("slots[i].burst.enabled"))
+        tick, disable = UPDATE.split("private void OnDisable()", 1)
+        self.assertLess(tick.index("if ((liveShots & bit) == 0) continue;"),
+                        tick.index("slot.flash.enabled"))
+        self.assertLess(tick.index("if ((liveCasings & bit) == 0) continue;"),
+                        tick.index("casing.renderer.enabled"))
+        self.assertGreater(tick.index("liveShots &= ~bit;"), tick.index("slot.burst.enabled"))
+        self.assertGreater(tick.index("liveCasings &= ~bit;"), tick.index("now >= casing.until"))
+        self.assertIn("liveShots = liveCasings = 0;", disable)
+        self.assertIn("slot.queued = false;", disable)
+
     def test_never_create_per_bot_renderers_or_simulate_remote_damage(self):
         self.assertIn("private const int MaximumSlots = 32;", VFX)
         self.assertIn("private const int MaximumCasingSlots = 12;", VFX)
