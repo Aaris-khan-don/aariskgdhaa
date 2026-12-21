@@ -46,20 +46,37 @@ class RivalNonAllocOverflow(unittest.TestCase):
         self.assertIn("Physics.RaycastNonAlloc(ray, crowdedSightHits, distance,", routine)
         self.assertIn("if (count >= crowdedSightHits.Length)", routine)
         self.assertIn("Physics.Raycast(ray, out RaycastHit nearestHit, distance,", routine)
-        self.assertIn("return firstCollider.transform.IsChildOf(victim) &&", routine)
+        self.assertIn("return firstContact.IsChildOf(victim) &&", routine)
         self.assertIn("!owner.HasInactiveRivalShotCover(ray, nearestHit.distance)", routine)
         self.assertNotIn("Physics.RaycastAll(", routine)
-        self.assertIn("if (hit.distance < first)", routine)
-        self.assertIn("hit.collider.transform.IsChildOf(transform)", routine)
+        self.assertIn("if (!(hit.distance < first)) continue;", routine)
+        self.assertIn("contact.transform.IsChildOf(shooter)", routine)
         self.assertIn("closest.transform.IsChildOf(victim)", routine)
         closest = "Physics.Raycast(ray, out RaycastHit nearestHit"
         self.assertEqual(routine.count(closest), 1)
-        self.assertLess(routine.index(closest), routine.index("if (!firstCollider.transform.IsChildOf(transform))"))
-        self.assertLess(routine.index("return firstCollider.transform.IsChildOf(victim)"),
+        self.assertLess(routine.index(closest), routine.index("if (!firstContact.IsChildOf(shooter))"))
+        self.assertLess(routine.index("return firstContact.IsChildOf(victim)"),
                         routine.index("Physics.RaycastNonAlloc(ray, sightHits, distance,"))
         self.assertLess(routine.index("Physics.RaycastNonAlloc(ray, sightHits, distance,"),
                         routine.index("hits = crowdedSightHits;"))
         self.assertIn("if (count >= crowdedSightHits.Length) return false;", routine)
+
+    def test_sight_skips_noncompetitive_contacts_before_looking_up_colliders(self):
+        sight = RIVAL.split("private bool TryGetSightHitAndOrigin(", 1)[1].split(
+            "private bool MuzzlePathClear(", 1)[0]
+        self.assertEqual(sight.count("Transform shooter = transform;"), 1)
+        self.assertEqual(sight.count("firstCollider.transform"), 1)
+        self.assertIn("Transform firstContact = firstCollider.transform;", sight)
+        fallback = sight.split("float first = distance + 1f;", 1)[1]
+        self.assertEqual(fallback.count("hit.collider"), 1)
+        stages = ["if (!(hit.distance < first)) continue;",
+                  "Collider contact = hit.collider;",
+                  "if (contact == null || contact.transform.IsChildOf(shooter)) continue;",
+                  "first = hit.distance;", "closest = contact;", "shotHit = hit;"]
+        for stage in stages:
+            self.assertIn(stage, fallback)
+        offsets = [fallback.index(stage) for stage in stages]
+        self.assertEqual(offsets, sorted(offsets))
 
     def test_synthetic_saturation_preserves_blockers_and_closest_hit(self):
         rng = random.Random(20261119)
@@ -119,7 +136,7 @@ class RivalNonAllocOverflow(unittest.TestCase):
             "private void OnDamaged(", 1)[0]
         self.assertNotIn("Physics.RaycastAll(", source)
         self.assertIn("shotHit = nearestHit;", source)
-        self.assertIn("firstCollider.transform.IsChildOf(transform)", source)
+        self.assertIn("firstContact.IsChildOf(shooter)", source)
 
     def test_existing_live_frame_budget_and_native_collision_are_untouched(self):
         for token in ("FarSimulationDistance = 90f;", "FarSimulationInterval = 0.35f;",

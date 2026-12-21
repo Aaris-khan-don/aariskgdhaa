@@ -1044,6 +1044,32 @@ namespace Aaris.MapReview.Editor
                     "An expired investigation enforces a fresh listening delay");
                 target.transform.position = Origin + Vector3.forward * 60f;
                 box.enabled = false; Physics.SyncTransforms();
+                // A child ahead of the muzzle forces the unordered hit path.
+                // Fill the small buffer, then the large one, keeping the
+                // original 60 m target visible behind the shooter's own rig.
+                var rig = new GameObject("Sight query children");
+                rig.transform.SetParent(shooter.transform, false);
+                for (int i = 0; i < 128; i++)
+                {
+                    var piece = new GameObject("Rig part").AddComponent<BoxCollider>();
+                    piece.transform.SetParent(rig.transform, false);
+                    piece.transform.localPosition = new Vector3(0f, 1f, 1f + i * .1f);
+                    piece.size = new Vector3(.5f, 2f, .04f);
+                    if (i != 0 && i != 19 && i != 127) continue;
+                    Physics.SyncTransforms();
+                    Check(selection() == (i < 127),
+                        "Sight skips self hits and fails closed at saturation, children=" + (i + 1));
+                    if (i == 19)
+                    {
+                        box.enabled = true;
+                        Physics.SyncTransforms();
+                        Check(!selection(), "A real wall blocks the pooled self hit fallback");
+                        box.enabled = false;
+                    }
+                }
+                Object.DestroyImmediate(rig);
+                Physics.SyncTransforms();
+                Check(selection(), "Sight recovers after child colliders leave the ray");
                 var support = new GameObject("Retreat floor").AddComponent<BoxCollider>();
                 support.transform.SetParent(root.transform);
                 support.transform.position = Origin + Vector3.down * .1f;

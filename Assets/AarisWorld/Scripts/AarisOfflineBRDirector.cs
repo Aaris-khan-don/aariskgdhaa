@@ -6401,7 +6401,8 @@ namespace Aaris.MapReview
             shotOrigin = Vector3.zero;
             if (victim == null) return false;
             EnsurePhysicalCombatBuffers();
-            Vector3 eye = transform.position + transform.forward * .48f + Vector3.up * RivalShotHeight;
+            Transform shooter = transform;
+            Vector3 eye = shooter.position + shooter.forward * .48f + Vector3.up * RivalShotHeight;
             // Return the actual admitted segment for pass-by audio, without
             // another pair of native Transform reads after the physics query.
             shotOrigin = eye;
@@ -6423,10 +6424,11 @@ namespace Aaris.MapReview
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return false;
             Collider firstCollider = nearestHit.collider;
             if (firstCollider == null) return false;
-            if (!firstCollider.transform.IsChildOf(transform))
+            Transform firstContact = firstCollider.transform;
+            if (!firstContact.IsChildOf(shooter))
             {
                 shotHit = nearestHit;
-                return firstCollider.transform.IsChildOf(victim) &&
+                return firstContact.IsChildOf(victim) &&
                     (owner == null || !owner.HasInactiveRivalShotCover(ray, nearestHit.distance));
             }
 
@@ -6451,14 +6453,14 @@ namespace Aaris.MapReview
             for (int i = 0; i < count; i++)
             {
                 var hit = hits[i];
-                if (hit.collider == null || hit.collider.transform.IsChildOf(transform))
-                    continue;
-                if (hit.distance < first)
-                {
-                    first = hit.distance;
-                    closest = hit.collider;
-                    shotHit = hit;
-                }
+                // Only a nearer external hit can change the result. Keep the
+                // first valid hit on ties, even when the buffer is unordered.
+                if (!(hit.distance < first)) continue;
+                Collider contact = hit.collider;
+                if (contact == null || contact.transform.IsChildOf(shooter)) continue;
+                first = hit.distance;
+                closest = contact;
+                shotHit = hit;
             }
             return closest != null && closest.transform.IsChildOf(victim) &&
                 (owner == null ||
@@ -6477,8 +6479,9 @@ namespace Aaris.MapReview
         private bool CheckMuzzleSegment(Transform intendedVictim, out bool openForAnyVictim)
         {
             openForAnyVictim = false;
-            Vector3 bodyEye = transform.position + Vector3.up * RivalShotHeight;
-            Ray ray = new Ray(bodyEye, transform.forward);
+            Transform shooter = transform;
+            Vector3 bodyEye = shooter.position + Vector3.up * RivalShotHeight;
+            Ray ray = new Ray(bodyEye, shooter.forward);
             int count = Physics.RaycastNonAlloc(ray, sightHits, .48f,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             RaycastHit[] hits = sightHits;
@@ -6500,7 +6503,7 @@ namespace Aaris.MapReview
                 Collider hit = hits[i].collider;
                 if (hit == null) continue;
                 Transform contact = hit.transform;
-                if (contact.IsChildOf(transform)) continue;
+                if (contact.IsChildOf(shooter)) continue;
                 if (intendedVictim == null || !contact.IsChildOf(intendedVictim)) return false;
                 touchedVictim = true;
             }
