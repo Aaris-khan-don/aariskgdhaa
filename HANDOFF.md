@@ -1,3 +1,13 @@
+## 2026-12-21 — District visibility and building transitions
+
+[PR #418](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/418) merged as a072778016dc4f99e96064edb2c41075873f827d from ba3d172e6b3b5683ec6ffe8ad6dfcf45b1629b58 on 33bf1518ce28ef7544f6226852d52295ea9aad86. The selected checkout fast-forwarded cleanly. HEAD, origin/main and canonical main matched the tested tree 3cf2210d47feb133ab987728b4117fa3c05671e9. All 23 files matched. Eight PR checks, one branch push and eleven main push workflows passed.
+
+The Android wide ground view keeps building silhouettes inside the final URP camera frustum and a 64 m margin during pressure. The 760/680 m exclusion and return thresholds still apply outside it. All 94 buildings in the 13 detail scenes use reversible screen-size transitions centered on the two previous boundaries. The last mesh remains eligible until retirement. The weathered shader applies the same coverage rule in its four passes. The residential authoring tool and map validation preserve the profiles.
+
+An isolated Unity 6000.3.26f1 GLCore check opened the four terrain tiles and 13 details. No in-frustum exclusions in four turn views. Two seven-step sweeps of one ValleySettlement house retained coverage. A separate ground-level approach to Southeast Lighthouse compared 840, 780, 720 and 650 m views under the two policies against unrestricted visibility. All four guarded PNGs matched their references byte for byte. The previous distance-only rule differed at 780 m. Tested Android release and development defines and Editor reference compilation. The merged copy passed 53 fallback checks, 337,513 diagnostics assertions, 740 visual policy checks and focused scene checks.
+
+Open views and transition bands can cost extra draws. Android GPU time, sustained heat and motion on a real phone still need measurement. No APK or release. Recheck current main and the selected checkout before further work.
+
 ## 2026-12-21 — Android memory threshold and delayed samples
 
 [PR #417](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/417) merged as 33bf1518ce28ef7544f6226852d52295ea9aad86 from 85556bc22c56bac5bd112ac4dbd9c59d7dcc4588 on ff611be4578787644ada32290de0e34511e95bd7. The selected checkout fast-forwarded to that exact SHA. Local HEAD, origin/main and canonical main agreed. The working tree was clean and the nine files from #415 through #417 matched the tested versions. Two PR, one branch push and four main push workflows passed.
