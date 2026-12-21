@@ -147,8 +147,7 @@ namespace Aaris.MapReview
             if (!loadedScenes.TryGetValue(handle, out ChunkVisuals chunk)) return;
             loadedScenes.Remove(handle);
             chunk.LoadedHandles.Remove(handle);
-            foreach (AarisChunkFallbackVisibility member in chunk.Members)
-                member.RefreshSilhouette(chunk);
+            RefreshSceneMembers(chunk, handle);
         }
 
         private static void TrackLoadedScene(ChunkVisuals chunk, int handle)
@@ -156,8 +155,7 @@ namespace Aaris.MapReview
             if (loadedScenes.ContainsKey(handle)) return;
             loadedScenes.Add(handle, chunk);
             chunk.LoadedHandles.Add(handle);
-            foreach (AarisChunkFallbackVisibility member in chunk.Members)
-                member.RefreshSilhouette(chunk);
+            RefreshSceneMembers(chunk, handle);
         }
 
         internal static void RegisterStagedScene(int handle, HashSet<string> readyVisuals)
@@ -188,10 +186,20 @@ namespace Aaris.MapReview
             {
                 loadedScenes.Remove(handle);
                 chunk.LoadedHandles.Remove(handle);
-                foreach (AarisChunkFallbackVisibility member in chunk.Members)
-                    member.RefreshSilhouette(chunk);
+                RefreshSceneMembers(chunk, handle);
             }
             stagedScenes.Remove(handle);
+        }
+
+        private static void RefreshSceneMembers(ChunkVisuals chunk, int handle)
+        {
+            // An empty stage hides no fallback. Adding or removing that
+            // handle cannot change any member, even with other instances
+            // loaded. SetStagedVisual handles the first and last root.
+            if (stagedScenes.TryGetValue(handle, out HashSet<string> ready) && ready.Count == 0)
+                return;
+            foreach (AarisChunkFallbackVisibility member in chunk.Members)
+                member.RefreshSilhouette(chunk);
         }
 
         private void RefreshSilhouette(ChunkVisuals chunk)

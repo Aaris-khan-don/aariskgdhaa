@@ -279,6 +279,42 @@ internal static class WorldChunkFallbackVisibilityTests
             Set(staged[i], "silhouetteRenderers", new [] { stagedRenderers[i] });
             Call(staged[i], "OnEnable");
         }
+        // Empty staged instances have no effect on fallback ownership. Check
+        // both callback orders, including an instance drained before unload.
+        foreach (bool destroyFirst in new[] { true, false })
+        {
+            int reads = stagedRenderers[0].reads + stagedRenderers[1].reads;
+            int passive = SceneManager.RaiseLoad(target, beforeNotify: handle =>
+                AarisChunkFallbackVisibility.RegisterStagedScene(handle, new HashSet<string>()));
+            Assert(stagedRenderers[0].reads + stagedRenderers[1].reads == reads,
+                "Passive scene integration rechecked every silhouette");
+            AarisChunkFallbackVisibility.SetStagedVisual(passive, "Building0", true);
+            Assert(!stagedRenderers[0].enabled && stagedRenderers[1].enabled,
+                "Passive handle was not tracked for first activation");
+            AarisChunkFallbackVisibility.SetStagedVisual(passive, "Building0", false);
+            Assert(stagedRenderers[0].enabled, "Draining the stage left a hole");
+            reads = stagedRenderers[0].reads + stagedRenderers[1].reads;
+            if (destroyFirst) AarisChunkFallbackVisibility.UnregisterStagedScene(passive);
+            SceneManager.RaiseUnload(target, pathKnown: false);
+            if (!destroyFirst) AarisChunkFallbackVisibility.UnregisterStagedScene(passive);
+            Assert(stagedRenderers[0].reads + stagedRenderers[1].reads == reads,
+                "Empty stage teardown repeated the completed handoff");
+        }
+
+        // A second copy of the same scene can be waiting on its first root.
+        int empty = SceneManager.RaiseLoad(target, beforeNotify: handle =>
+            AarisChunkFallbackVisibility.RegisterStagedScene(handle, new HashSet<string>()));
+        int seeded = SceneManager.RaiseLoad(target, beforeNotify: handle =>
+            AarisChunkFallbackVisibility.RegisterStagedScene(handle, new HashSet<string> { "Building1" }));
+        Assert(stagedRenderers[0].enabled && !stagedRenderers[1].enabled,
+            "Initially active detail duplicated its fallback");
+        AarisChunkFallbackVisibility.UnregisterStagedScene(empty);
+        SceneManager.RaiseUnload(target, pathKnown: false);
+        Assert(!stagedRenderers[1].enabled, "Empty unload uncovered detail from another instance");
+        SceneManager.RaiseUnload(target, pathKnown: false);
+        AarisChunkFallbackVisibility.UnregisterStagedScene(seeded);
+        Assert(stagedRenderers[1].enabled, "Unexpected unload lost a fallback");
+
         int stageHandle = SceneManager.RaiseLoad(target, beforeNotify: handle =>
             AarisChunkFallbackVisibility.RegisterStagedScene(handle, new HashSet<string>()));
         Assert(stagedRenderers[0].enabled && stagedRenderers[1].enabled,
