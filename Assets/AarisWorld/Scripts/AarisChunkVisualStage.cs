@@ -30,6 +30,9 @@ namespace Aaris.MapReview
 
         internal bool Ready => activeRoots == visualRoots.Length && !retiring;
         internal bool IsRetiring => retiring;
+        // Sticky for this scene instance. A hold can start and end between
+        // streamer polls, before the owner samples first readiness.
+        internal bool ActivationInterrupted { get; private set; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset() { stages.Clear(); }
@@ -85,8 +88,14 @@ namespace Aaris.MapReview
             // deadline must not promote distant cosmetic roots to urgent work.
             // Keep active visuals and the matching proxies until entry or recovery.
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (hasFocus && !insideLoadMargin && AarisMobileStreamingFrameGate.DistrictPrefetchHeld)
+            if (hasFocus && !insideLoadMargin &&
+                (AarisMobileStreamingFrameGate.DistrictPrefetchHeld ||
+                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch ||
+                 AarisAndroidMemoryPressure.RecentPressure))
+            {
+                ActivationInterrupted = true;
                 return;
+            }
 #endif
             var work = AarisMobileStreamingFrameGate.Work.VisualIn;
             if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, Time.unscaledTime >= dueAt))

@@ -164,7 +164,7 @@ namespace Aaris.MapReview
         internal static AarisChunkVisualStage current;
         internal static bool TryGet(int handle, out AarisChunkVisualStage stage)
         { stage = current; return current != null; }
-        internal bool Ready = true, IsRetiring;
+        internal bool Ready = true, IsRetiring, ActivationInterrupted;
         internal int steps, cancellations;
         internal void SetFocus(Vector3 position, bool required)
         {
@@ -1053,7 +1053,7 @@ internal static class AdditiveChunkStreamingTests
             "abandoned activation must not add time away to the measured load tail");
     }
 
-    private static void CheckStagedLoadTiming(bool reenabled)
+    private static void CheckStagedLoadTiming(bool reenabled, bool interrupted = false)
     {
         ResetScene();
         var target = new Transform();
@@ -1063,10 +1063,12 @@ internal static class AdditiveChunkStreamingTests
         SceneManager.Finish();
         Frame(manager, target, 1.2f, 0f);
         if (reenabled) Invoke(manager, "OnEnable");
+        stage.ActivationInterrupted = interrupted;
         stage.Ready = true;
         Frame(manager, target, 2f, 0f);
-        Check(State<float>(manager, 0, "readyTailSeconds") == (reenabled ? 0f : 1f),
+        Check(State<float>(manager, 0, "readyTailSeconds") == (reenabled || interrupted ? 0f : 1f),
             "only continuously observed staged loads should train the predictor");
+        Check(State<float>(manager, 0, "readinessStartedAt") < 0f, "completed sample not cleared");
     }
 #endif
 
@@ -1078,6 +1080,7 @@ internal static class AdditiveChunkStreamingTests
         CheckInterruptedReadiness(false);
         CheckStagedLoadTiming(true);
         CheckStagedLoadTiming(false);
+        CheckStagedLoadTiming(false, interrupted: true);
 #endif
 #if UNITY_ANDROID && !UNITY_EDITOR && UNITY_6000_0_OR_NEWER
         CheckCameraPressure();

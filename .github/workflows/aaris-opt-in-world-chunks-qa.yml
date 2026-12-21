@@ -5,6 +5,8 @@ on:
     paths:
       - 'Assets/AarisWorld/Scripts/AarisChunkStreamingPolicy.cs'
       - 'Assets/AarisWorld/Scripts/AarisAdditiveChunkStreamer.cs'
+      - 'Assets/AarisWorld/Scripts/AarisChunkVisualStage.cs'
+      - 'Tools/Validation/ChunkVisualStageBudgetTests.cs'
       - 'Tools/Validation/AdditiveChunkStreamingTests.cs'
       - 'Tools/Validation/test_additive_chunk_streaming.py'
       - '.github/workflows/aaris-opt-in-world-chunks-qa.yml'
@@ -13,6 +15,8 @@ on:
     paths:
       - 'Assets/AarisWorld/Scripts/AarisChunkStreamingPolicy.cs'
       - 'Assets/AarisWorld/Scripts/AarisAdditiveChunkStreamer.cs'
+      - 'Assets/AarisWorld/Scripts/AarisChunkVisualStage.cs'
+      - 'Tools/Validation/ChunkVisualStageBudgetTests.cs'
       - 'Tools/Validation/AdditiveChunkStreamingTests.cs'
       - 'Tools/Validation/test_additive_chunk_streaming.py'
       - '.github/workflows/aaris-opt-in-world-chunks-qa.yml'
@@ -44,6 +48,14 @@ jobs:
           cp Tools/Validation/AdditiveChunkStreamingTests.cs /tmp/aaris-chunk-qa/
           dotnet run --project /tmp/aaris-chunk-qa --framework net8.0
           dotnet run --project /tmp/aaris-chunk-qa --framework net8.0 -p:DefineConstants=UNITY_ANDROID
+          dotnet run --project /tmp/aaris-chunk-qa --framework net8.0 -p:DefineConstants=UNITY_ANDROID%3BUNITY_6000_0_OR_NEWER
+      - name: Exercise staged detail activation, pressure recovery and retirement
+        run: |
+          dotnet new console -o /tmp/aaris-stage-qa --framework net8.0 --no-restore
+          cp Tools/Validation/ChunkVisualStageBudgetTests.cs /tmp/aaris-stage-qa/Program.cs
+          cp Assets/AarisWorld/Scripts/AarisChunkVisualStage.cs /tmp/aaris-stage-qa/
+          dotnet run --project /tmp/aaris-stage-qa --framework net8.0 -p:DefineConstants=UNITY_EDITOR
+          dotnet run --project /tmp/aaris-stage-qa --framework net8.0 -p:DefineConstants=UNITY_ANDROID
       - name: Check touched source formatting
         run: |
           python - <<'PY'

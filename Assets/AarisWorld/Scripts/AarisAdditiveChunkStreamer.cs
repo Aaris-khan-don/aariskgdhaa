@@ -409,7 +409,10 @@ namespace Aaris.MapReview
                 {
                     if (stage.Ready && states[i].readinessStartedAt >= 0f)
                     {
-                        ObserveReadiness(i, now - states[i].readinessStartedAt);
+                        // A pressure hold is not load latency. Counting it would
+                        // extend predictive loading just as the device recovers.
+                        if (!stage.ActivationInterrupted)
+                            ObserveReadiness(i, now - states[i].readinessStartedAt);
                         states[i].readinessStartedAt = -1f;
                     }
                     bool refreshFocus = distance <= exitSquared;
