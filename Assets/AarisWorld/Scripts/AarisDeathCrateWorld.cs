@@ -268,13 +268,16 @@ namespace Aaris.MapReview
             for (int i = 0; i < groundCount; i++)
             {
                 RaycastHit hit = supportHits[i];
+                // Reject losing geometry before walking the support hierarchy.
+                // A moving actor must never raise the accepted floor.
+                if (hit.normal.y <= 0.45f ||
+                    hit.point.y > position.y + 0.35f ||
+                    hit.point.y <= bestSupportY)
+                    continue;
                 Collider surface = hit.collider;
                 if (surface == null ||
                     surface.attachedRigidbody != null ||
-                    HasActorCapsule(surface.transform) ||
-                    hit.normal.y <= 0.45f ||
-                    hit.point.y > position.y + 0.35f ||
-                    hit.point.y <= bestSupportY)
+                    HasActorCapsule(surface.transform))
                     continue;
                 bestSupportY = hit.point.y;
             }

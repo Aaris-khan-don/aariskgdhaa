@@ -135,10 +135,13 @@ namespace Aaris.MapReview
             for (int i=0;i<count;i++)
             {
                 var h=hits[i];
-                if (h.collider==null || h.collider is CharacterController ||
-                    h.collider.attachedRigidbody!=null || h.collider.transform.IsChildOf(e.root) ||
-                    h.normal.y<.72f || h.distance>=nearest) continue;
-                if (Mathf.Abs(p.y-h.point.y)>e.clearance) continue;
+                // Unordered hits can include lower floors. Only an eligible
+                // receiver may tighten the distance for subsequent hits.
+                if (h.normal.y < .72f || h.distance >= nearest ||
+                    Mathf.Abs(p.y - h.point.y) > e.clearance) continue;
+                Collider surface = h.collider;
+                if (surface == null || surface is CharacterController ||
+                    surface.attachedRigidbody != null || surface.transform.IsChildOf(e.root)) continue;
                 nearest=h.distance;e.sample=h.point;e.normal=h.normal;e.valid=true;
             }
         }
