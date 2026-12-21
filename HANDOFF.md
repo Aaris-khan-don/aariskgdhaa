@@ -1,3 +1,20 @@
+## 2026-12-21 — Sprint tree detail, scope workload and Pine B
+
+[PR #427](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/427) merged as d66486700732495074fdf6b9cd224db62935c661 from 86512506933df1b690afae0fb6fa7a911e8464f4 on 0a6043b78d9ce80d232d2e0f29989a2a2211089c. The selected detached checkout fast-forwarded cleanly. HEAD, origin/main and canonical main matched. Verified tree 0c8e51835a7080c716c7fc4a8daa3e642ec6e9b5 and all 2,020 LFS digests. Nine PR workflows succeeded, one photo workflow for a different branch skipped. All eleven main push workflows succeeded after retrying a transient package repository 403 in the photographer preflight. Its conditional photograph job skipped.
+
+Sprint-only compensation follows the current lens and composes with existing pressure compensation. The nearby grass cache survives turns while out-of-view rows and boundary tufts are rejected. Collapsed billboard faces skip lighting work. The diagnostics suite recorded 345,788 assertions including 3,872 sprint samples. Android-defined development and release C# compiled against imported references.
+
+The mobile distant billboard now has a neutral-by-default foliage gain. Only Pine B opts in. Applying the same tint to the whole material hurt the full lighting path, so that experiment was discarded.
+
+### Verification
+- In Unity 6000.3.26f1, four tiles retained 179,962 roots. Over the same 256 warmed views including 88 scoped views, grass submissions fell from 169,250 to 158,998 and batches from 1,006 to 955. Scoped rows skipped 71,428 of 94,371 patch visits. Both callbacks allocated zero managed bytes in this sample. All 74 reference JPEGs matched byte for byte.
+- The 512-camera conservative coverage fixture kept all 45,892 protected near patches and 43,272 potentially visible boxes. There were 10,911 real-root grazing checks.
+- A controlled GLCore comparison (mobile lighting defines, fixed wind and foreground mask, Pine B, 16 azimuths by three sun directions) reduced mean absolute differences of per-view foreground RGB channel means from 11.414 to 5.906 out of 255 for LOD0 vs billboard (48/48 improved), and 9.941 to 5.187 for LOD2 vs billboard (43/48 improved, worst regression 2.805). The 96 mobile mesh PNGs and 144 desktop control PNGs were identical. Silhouette differences remain.
+- All 216 SpeedTree variant requests compiled across GLCore, GLES3x and Vulkan, plus 10 Android grass variants. An initial Editor session faulted during cleanup after reporting PASS. A fresh run on the final shader exited 0 without compiler warnings or errors.
+- Both headless forest routes at fixed 30 and 60 Hz recorded zero camera jumps, a shot and release. Scripted routes and Editor renders cannot establish device frame rate, thermal drift or recording cost. No APK build or release.
+
+Next, check rolling frame time on a handset through a sustained forest route, ADS, landing, and recording. Inspect Pine B at the five weaker mid-to-billboard transitions under the highest sun before further tuning.
+
 ## 2026-12-21 — Mobile foliage, repeating frame dips and pre-hitch capture
 
 [PR #424](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/424) merged as 0a6043b78d9ce80d232d2e0f29989a2a2211089c from dd0eec85b99e474627a377cff85f2c3fa42d0d7b on 1fe722cf9d27bc25031cfd36291614b70d186ecd. The existing detached checkout fast-forwarded cleanly. Its HEAD, origin/main and canonical main matched. Verified tree 3192136737ba7965d123b499d02993e08e4775fc, all 16 changed files and 2,020 hydrated LFS digests. Ten PR workflows passed, one branch-specific gunplay gate skipped and all 13 main push workflows passed.
