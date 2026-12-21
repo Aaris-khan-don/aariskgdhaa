@@ -330,8 +330,8 @@ namespace Aaris.MapReview
             return found;
         }
 
-        // Only reject definite misses. Nearly parallel axes can be omitted
-        // here; the exact local slab test still handles them and all contacts.
+        // Use a sentinel for axes with negligible travel instead of dividing
+        // by zero or forming an unstable reciprocal.
         private static float Reciprocal(float direction) =>
             Mathf.Abs(direction) < 1e-7f ? 0f : 1f / direction;
 
@@ -339,7 +339,15 @@ namespace Aaris.MapReview
             ref float first, ref float last)
         {
             const float padding = .02f;
-            if (inverse == 0f) return true;
+            if (inverse == 0f)
+            {
+                // A horizontal patrol ray cannot reach another floor, nor can
+                // a vertical footstep probe reach a wall outside its column.
+                // The localRay limit bounds drift to 4096 * 1e-7 m. Allow an
+                // extra millimetre on both sides and leave the interval intact.
+                const float parallelPadding = padding + .001f;
+                return origin >= low - parallelPadding && origin <= high + parallelPadding;
+            }
             float a = (low - padding - origin) * inverse;
             float b = (high + padding - origin) * inverse;
             if (inverse < 0f) { float swap = a; a = b; b = swap; }

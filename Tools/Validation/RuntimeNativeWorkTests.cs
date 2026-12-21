@@ -310,6 +310,33 @@ internal static class RuntimeNativeWorkTests
     private static int checks, skippedStateReads;
     private static void Check(bool ok,string message)
     { checks++; if(!ok) throw new Exception(message); }
+    /* COVER_RAY_FILTER */
+    private static void ParallelCoverRays()
+    {
+        // A ceiling probe stays in its XZ column. A patrol ray stays on its floor.
+        foreach(float direction in new[]{0f, -0f, 9.99e-8f, -9.99e-8f})
+        {
+            float inverse = Reciprocal(direction);
+            foreach(float start in new[]{-1000f, 0f, 1000f})
+            {
+                float first = 0f, last = 4096f;
+                Check(!MayCross(start, inverse, start+1f, start+2f, ref first, ref last),
+                    "Unreachable upper slab survived");
+                Check(!MayCross(start, inverse, start-2f, start-1f, ref first, ref last),
+                    "Unreachable lower slab survived");
+                float end = start + direction * last;
+                Check(MayCross(start, inverse, end, end, ref first, ref last),
+                    "Near-parallel endpoint culled");
+                Check(MayCross(start, inverse, start+.02f, start+1f, ref first, ref last),
+                    "Lost conservative padding");
+                Check(first == 0f && last == 4096f, "Parallel axis clipped other axes");
+            }
+        }
+        float enter = 0f, exit = 4096f;
+        Check(MayCross(0f, Reciprocal(1e-5f), .035f, .04f, ref enter, ref exit) &&
+            enter > 0f && enter < exit, "Travel into a shallow slab was lost");
+    }
+
     private static void Colliders()
     {
         var rng=new Random(20261119);
@@ -1026,6 +1053,7 @@ internal static class RuntimeNativeWorkTests
 
     public static void Main()
     {
+        ParallelCoverRays();
         CoverOrdering();
         ScopeSweep();
         AttackerPins();
