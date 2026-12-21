@@ -1,3 +1,11 @@
+## 2026-12-22 — Streaming during held fire and camera turns
+
+[PR #444](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/444) merged as edda0b5cefc02984254688bea168dd0b2955d6a8 from 9f7a370a14d3aa9337bdda0d58944d61cb18a546 on b3dfbbe99ab5f660d0383a2c97901d5c40d34a3b. Clean detached checkout, origin/main and GitHub main verified at the merge, both blob hashes matched and all 2,020 LFS files hydrated. Five PR and seven push workflows passed.
+
+A five-frame turn opening could coincide with every shot or recovery tail. After repeated collisions the Android gate now retries the due opening while keeping the interaction, pressure and native gates. The new test failed on the old code. For the controlled 55 FPS, 660 RPM case two offsets previously admitted zero due ground loot steps over 150 frames. Both now admit 28. In 150 synthetic 300-frame traces at 520/660/780 RPM (fixed or jittered step, five offsets and five frame rates), the worst observed gap fell from 300 to 18 frames. No reduction in grants in those traces. This measures opportunities, not device frame time or IO duration.
+
+Streaming replay passed 51,546 Android checks and 606 per non-Android variant. Diagnostics 349,896, visual policy 740, low-memory and collider checks passed. Unity 6000.3.26f1 source-only Editor compile passed. Roslyn compiled 119 runtime files with Android defines and Editor references, 38 warnings outside the gate. Editor hitch QA retained 3,000/3,000 records, byte counter unsupported, startup SearchDatabase exception. No APK or on-device test. Next measure native loading and optional work on a device crossing district boundaries under fire, including 50 ms retries, and compare actual frame timing and activation cost.
+
 ## 2026-12-22 — Rival sight and muzzle lookups
 
 [PR #441](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/441) merged as b3dfbbe99ab5f660d0383a2c97901d5c40d34a3b from a059d939a0d23419daa9b5c150480129bfa4fff9 on 57ccc02c16edd1f20738c4537a6c3d24f926bcaf. Confirmed the exact tested tree on canonical main and a clean fast-forward of the selected Codespace with 2,020 hydrated LFS paths.
