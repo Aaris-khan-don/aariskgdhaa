@@ -1,3 +1,13 @@
+## 2026-12-22 — Equipped player weapon effects
+
+[PR #462](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/462) merged as e667b27ee8f1ce13d975cf07fd00ce18e1894f53 from tested head 4e1efc1e4778275d368dd8325430d8e766c75aeb on 37ec4e11cff297ca61336e63c6b3b5ab10f90346. Verified merged status, matching diff and both blobs on main. Three PR workflows, branch backup and five main workflows passed. Branch-specific native gate, AI native compile and photographer render job skipped.
+
+AarisEquippedGun.Update checked all 14 renderers even with no effects playing. Mark the primary and trail slots when emitted, expire and clear on reuse, and share the casing clock. Tick reload and pending ejections even if no casings are visible. The new source contract failed on the original. All 55 targeted Python tests passed. Mobile diagnostics passed 349,960 assertions on the refreshed #461 base, streaming admission passed 61,249 Android-defined and 615 per other configuration.
+
+Three paired Mono replays using extracted production effects and reload methods, instrumented Unity substitutes and simulated shots. 142 cases per trial, seven profiles, 15/30/45/60/120 Hz. Matching recorded state on 129,600 ticks including 10-minute replenished SMG cycles at 30/60, stalls, pause, full queue and disable. Renderer.enabled reads per trial 1,814,400 to 314,337. 60 Hz SMG 8s held + 2s drain 8,400 to 3,951 with identical 72 probes and 54 contacts. Separate Update clock instrumentation 383,554 to 163,174 Time.time reads across the same cases. No measured handset hitch, timing, thermal or energy conclusion.
+
+The selected terminal still reports an overdue flight job and stale heartbeat after #454. Reconcile that exact job and provider status before recovery or a new Editor session. Require fresh heartbeat and a completed bounded pwd. Capture status, staged and worktree hashes including untracked paths, check Editor/license and LFS, then safely fast-forward the same checkout to current main with LFS verification and recheck hashes. Next run AarisForestDropProbe.Run at 30/60 with AARIS_FOREST_FIRE=1 and iron, compare player input-to-shot and first casing ground query/audio against capture markers. No APK or release.
+
 ## 2026-12-22 — Android tree range admission order
 
 [PR #461](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/461) merged as 37ec4e11cff297ca61336e63c6b3b5ab10f90346 from 7b6a7366d3afe555d33b888ee66b1130a3e491aa on a3010eba9ed1396fba2175a14519c6fee2e149fb. Verified remote main, all three blobs and tree cf3413c44a956f2acb663f186629beab8c26b6e7. Five PR workflows, branch backup and seven post-merge workflows passed.
