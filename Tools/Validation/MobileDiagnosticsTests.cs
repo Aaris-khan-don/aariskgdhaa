@@ -128,7 +128,12 @@ sealed class UniversalRenderPipelineAsset
 }
 static class Screen { public static int width = 1280, height = 720; }
 static class QualitySettings { public static float lodBias = 1f; }
-static class AarisDistantGrass { public static bool Available; }
+static class AarisDistantGrass
+{
+    public static bool Available;
+    public static Camera ScopeCamera;
+    public static void SetScopeCamera(Camera camera) => ScopeCamera = camera;
+}
 static class Time { public static float timeScale = 1f, unscaledTime, unscaledDeltaTime; public static int frameCount; }
 struct Vector3 { }
 sealed class Transform { public Vector3 position; }
@@ -533,6 +538,87 @@ static class MobileDiagnosticsTests
             AarisChunkHlodGroup.LimitDistantProxies(false, default);
             Require(slow.androidPipeline.renderScale == .71f, "Clobbered a newer target owner");
             Console.WriteLine("SLOW_GROUND_17_TO_20FPS scenarios=40");
+        }
+
+        private static void TestRepeatingGroundLoad()
+        {
+            int scenarios = 0;
+            foreach (int hz in new[] { 60, 90, 120 })
+            foreach (int slowSeconds in new[] { 0, 1, 2, 3 })
+            foreach (string timer in new[] { "room", "gpu", "mixed", "cpu", "none" })
+            for (int offset = 0; offset < 120; offset += 4)
+            {
+                AarisMobileStreamingFrameGate.RefreshSeconds = 1f / hz;
+                var f = BudgetPhone(timer == "room" ? 12f : timer == "cpu" ? 38f : -1f, 720);
+                if (timer == "gpu" || timer == "mixed")
+                {
+                    f.cpuOnlyTiming = false;
+                    f.timingSamples = 6;
+                    f.gpuLimitedSamples = timer == "gpu" ? 5 : 2;
+                    f.gpuFrameTimeTotalMs = 6 * 44d;
+                }
+                bool reduce = slowSeconds == 3 && (timer == "room" || timer == "gpu");
+                int frame = 0, changes = 0;
+                float previous = .8f;
+                for (int ticks = offset; ticks < offset + 24 * 60;)
+                {
+                    int duration = ticks % 240 < slowSeconds * 60 ? 3 : 2;
+                    f.Tick(++frame, true, duration / 60f);
+                    ticks += duration;
+                    float scale = f.androidPipeline.renderScale;
+                    if (scale == previous) continue;
+                    Require(scale < previous && scale == (changes == 0 ? .75f : .65f),
+                        "Repeating load skipped the intermediate target or oscillated");
+                    Require(ticks - offset >= (changes == 0 ? 240 : 480), "Shortened tier dwell");
+                    changes++;
+                    previous = scale;
+                }
+                Require(changes == (reduce ? 2 : 0) && !f.worldPressure.Severe &&
+                    !f.worldPressure.Critical, "Wrong ground tier, panel=" + hz + " timer=" + timer + " phase=" + offset +
+                    " slow=" + slowSeconds + " changes=" + changes);
+                for (int i = 0; i < 480; i++) f.Tick(++frame);
+                Require(f.androidPipeline.renderScale == .80f && !f.worldPressure.Heavy,
+                    "Repeating ground pressure did not recover");
+                f.worldBudget.Restore();
+                scenarios++;
+            }
+            // A partial history across a resume or display change must
+            // not complete a vote for the new session, even at the same
+            // 30 FPS target. Seven complete seconds are insufficient.
+            foreach (bool resume in new[] { true, false })
+            {
+                var f = BudgetPhone(12f, 720);
+                int frame = 0;
+                AarisMobileStreamingFrameGate.RefreshSeconds = 1f / 90f;
+                for (int segment = 0; segment < 2; ++segment)
+                {
+                    for (int i = 0; i < 7; i++)
+                    {
+                        // Continue the same 3:1 cycle across segments. Starting
+                        // a second three-second dip here would create six
+                        // consecutive slow windows and invoke sustained relief.
+                        bool slow = (segment * 7 + i) % 4 != 3;
+                        for (int j = 0; j < (slow ? 20 : 30); ++j)
+                            f.Tick(++frame, true, slow ? .05f : 1f / 30f);
+                    }
+                    Require(f.androidPipeline.renderScale == .80f, "Joined unrelated slow windows, resume=" + resume + " segment=" + segment);
+                    if (resume) f.worldPressure.ResetWindow();
+                    else AarisMobileStreamingFrameGate.RefreshSeconds = 1f / 120f;
+                }
+                f.worldBudget.Restore();
+            }
+            // The existing sustained path must still help a phone that
+            // changes display rates under load but stays paced at 30 FPS.
+            var sustained = BudgetPhone(12f, 720);
+            for (int frame = 1; frame <= 120; ++frame)
+            {
+                AarisMobileStreamingFrameGate.RefreshSeconds = frame <= 60 ? 1f / 90f : 1f / 120f;
+                sustained.Tick(frame, true, .05f);
+            }
+            Require(sustained.androidPipeline.renderScale == .75f, "Display switch masked a sustained dip");
+            sustained.worldBudget.Restore();
+            AarisMobileStreamingFrameGate.RefreshSeconds = 0f;
+            Console.WriteLine("REPEATING_GROUND_PASS cases=" + scenarios);
         }
 
         private static void TestScopeTurnAdmission()
@@ -1611,6 +1697,7 @@ static class MobileDiagnosticsTests
         {
             TestUnlistedSlowGround();
             TestLongSlowGround();
+            TestRepeatingGroundLoad();
             TestScopeTurnAdmission();
             TestScopeTierChangeDuringTurn();
             TestScopedGrassRamp();

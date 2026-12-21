@@ -18,6 +18,13 @@ internal static class AarisMobileStreamingFrameGate
     internal static void ReservePhysicsStreamingFrame() { Claimed++; }
 }
 
+internal static class AarisMobilePerfOverlay
+{
+    internal enum Section { Colliders }
+    internal static long BeginSection() => 0L;
+    internal static void EndSection(long start, Section section) {}
+}
+
 namespace UnityEngine
 {
     public struct Matrix4x4

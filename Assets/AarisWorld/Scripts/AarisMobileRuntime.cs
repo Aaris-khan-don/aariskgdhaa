@@ -480,6 +480,7 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             AarisChunkHlodGroup.LimitDistantProxies(false, default);
+            AarisDistantGrass.SetScopeCamera(null);
             DisposeCpuOnlyFrameRecorder(ref cpuOnlyFrameRecorder);
             latestCpuOnlyFrameMs = -1f;
 #endif
@@ -1314,6 +1315,11 @@ namespace Aaris.MapReview
             frameInterval.PresentedPhase = startupDrop != null && startupDrop.RouteReady
                 ? startupDrop.Phase : (AarisOfflineDrop.DropPhase?)null;
             UpdateGroundView();
+            // The scope can use baked silhouettes immediately, even when
+            // a swipe or shot temporarily defers native terrain expansion.
+            if (AarisDistantGrass.Available)
+                AarisDistantGrass.SetScopeCamera(!highView && scopedViewPlayer != null &&
+                    scopedViewPlayer.AimPresentation > 0f ? scopedViewPlayer.AimCamera : null);
             if (worldBudget == null || Time.timeScale <= 0f) return;
             bool busy = worldPressure.Heavy;
             bool critical = worldPressure.Critical;

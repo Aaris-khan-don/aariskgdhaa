@@ -22,7 +22,9 @@ void AarisGrassInteraction_float(float3 WindPositionOS, float3 BasePositionOS,
     {
         float3 eye = _WorldSpaceCameraPos.xyz - pivot;
         float t = saturate((dot(eye, eye) * _AarisGrassInvRangeSq - 0.25) * (4.0 / 3.0));
-        Out *= 1.0 - t * t * (3.0 - 2.0 * t);
+        // Keep the authored tip and foot heights. Zero horizontal span
+        // degenerates the whole clump to a line, including tilted instances.
+        Out.xz *= 1.0 - t * t * (3.0 - 2.0 * t);
     }
     // Normalize the interaction radius once on CPU. Every detail vertex then
     // uses one multiply instead of rebuilding r^2 and dividing by it.

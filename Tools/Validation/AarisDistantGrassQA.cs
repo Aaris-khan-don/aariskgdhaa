@@ -9,6 +9,7 @@ using Aaris.MapReview;
 using Aaris.MapReview.Editor;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.Rendering;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -71,11 +72,12 @@ public static class AarisDistantGrassQA
     // Float roundoff may keep zero-weight roots, never drop positive ones.
     private static void CheckFadeBoundaries()
     {
-        var collapsed = (Func<float, float, bool>)typeof(AarisDistantGrass)
+        var collapsed = (Func<float, float, float, bool>)typeof(AarisDistantGrass)
             .GetMethod("IsCollapsed", BindingFlags.Static | BindingFlags.NonPublic)
-            .CreateDelegate(typeof(Func<float, float, bool>));
+            .CreateDelegate(typeof(Func<float, float, float, bool>));
         int kept = 0, culled = 0;
         var random = new System.Random(610);
+        foreach (float outer in new[] { 72f, 191f, 260f })
         foreach (float range in new[] { 32f, 36f, 40f, 53.6f, 64f, 80f })
         {
             float inverse = 1f / (range * range);
@@ -84,15 +86,15 @@ public static class AarisDistantGrassQA
                 for (int i = 0; i < 192; i++)
                 {
                     float d = i < 12 ? range * .5f + (i - 6) * .0025f :
-                        i < 24 ? 72f + (i - 18) * .0025f : (float)random.NextDouble() * 95f;
+                        i < 24 ? outer + (i - 18) * .0025f : (float)random.NextDouble() * 95f;
                     Vector3 radial = Quaternion.Euler(turn * 13f, i * 17f, 0f) * Vector3.forward;
                     Vector3 root = eye + radial * d;
                     Vector3 diff = root - eye;
                     float d2 = diff.sqrMagnitude;
-                    if (collapsed(d2, inverse))
+                    if (collapsed(d2, inverse, outer * outer))
                     {
                         culled++;
-                        Check(d2 * inverse < .25f || d2 > 72f * 72f,
+                        Check(d2 * inverse < .25f || d2 > outer * outer,
                             "A nonzero shader root was culled");
                     }
                     else
@@ -117,7 +119,10 @@ public static class AarisDistantGrassQA
             .GetMethod("Submit", Hidden).CreateDelegate(typeof(Action<ScriptableRenderContext, Camera>), layer);
         Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 1600f);
         Call(layer, "OnEnable");
-        int samples = 0;
+        var setScope = (Action<Camera>)typeof(AarisDistantGrass)
+            .GetMethod("SetScopeCamera", BindingFlags.Static | BindingFlags.NonPublic)
+            .CreateDelegate(typeof(Action<Camera>));
+        int samples = 0, scoped = 0, maxScoped = 0;
         long candidates = 0, submitted = 0, batches = 0, splitTufts = 0, outside = 0;
         long allocated = 0, ticks = 0;
         try
@@ -137,7 +142,10 @@ public static class AarisDistantGrassQA
                     eye.transform.SetPositionAndRotation(p, Quaternion.Euler(8f, step * 47f, 0f));
                     // Match the normal and magnified views from the reference
                     // travel, without changing any roots or camera positions.
-                    float range = step % 3 == 0 ? 64f : 40f;
+                    bool aiming = step % 3 == 0;
+                    eye.fieldOfView = aiming ? (step % 2 == 0 ? 16.43f : 8.26f) : 58f;
+                    setScope(aiming ? eye : null);
+                    float range = aiming ? 64f : 40f;
                     Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / (range * range));
                     long before = GC.GetAllocatedBytesForCurrentThread();
                     long started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -150,6 +158,11 @@ public static class AarisDistantGrassQA
                         "Empty or partially packed interior batch");
                     if (step >= 0)
                     {
+                        if (aiming)
+                        {
+                            scoped++;
+                            maxScoped = Math.Max(maxScoped, layer.SubmittedTufts);
+                        }
                         candidates += layer.CandidateTufts;
                         submitted += layer.SubmittedTufts;
                         outside += layer.OutsideViewTufts;
@@ -168,6 +181,8 @@ public static class AarisDistantGrassQA
                 $"meanCpuMs={ticks * 1000d / System.Diagnostics.Stopwatch.Frequency / samples:F4}");
             Debug.Log($"AARIS_GRASS_SUBMISSION candidates={candidates} submitted={submitted} " +
                 $"batches={batches} fullPatchSplitTufts={splitTufts} outside={outside}");
+            Debug.Log($"AARIS_SCOPE_TRAVEL samples={scoped} maxSubmitted={maxScoped}");
+            Check(scoped > 0 && maxScoped > 0, "No scoped travel samples");
             Check(outside > 0, "No partially visible patch was trimmed");
             Check(submitted > 0 && submitted * 100 < candidates * 95,
                 "Island traversal did not remove at least 5% collapsed roots");
@@ -179,6 +194,38 @@ public static class AarisDistantGrassQA
             Call(layer, "OnDisable");
             Call(layer, "OnDestroy");
             Object.DestroyImmediate(eye.gameObject);
+        }
+    }
+
+    // Unity compiles the linked vertex/fragment pair on both Android APIs.
+    // A desktop readback alone would miss a mobile instancing regression.
+    private static void CheckMobileVariants()
+    {
+        Shader shader = AssetDatabase.LoadAssetAtPath<Shader>(
+            "Assets/TerrainDemoScene_URP/ShaderGraphs/AarisDistantGrass.shader");
+        Check(shader, "Missing distant grass shader");
+        var sub = ShaderUtil.GetShaderData(shader).GetSubshader(0);
+        Check(sub.PassCount == 2, "Expected distant grass forward and depth passes");
+        foreach (var platform in new[] { ShaderCompilerPlatform.GLES3x, ShaderCompilerPlatform.Vulkan })
+        {
+            int compiled = 0;
+            for (int pass = 0; pass < sub.PassCount; ++pass)
+            foreach (var fog in new[] { "", "FOG_LINEAR", "FOG_EXP", "FOG_EXP2" })
+            {
+                if (pass != 0 && fog.Length != 0) continue;
+                string[] keywords = fog.Length == 0 ?
+                    new[] { "INSTANCING_ON" } : new[] { "INSTANCING_ON", fog };
+                var variant = sub.GetPass(pass).CompileVariant(ShaderType.Vertex,
+                    keywords, platform, BuildTarget.Android);
+                string label = platform + "/" + pass + "/" + fog;
+                if (variant.Messages != null)
+                    foreach (var message in variant.Messages)
+                        throw new InvalidDataException(label + " " + message.message);
+                Check(variant.Success && variant.ShaderData != null && variant.ShaderData.Length > 0,
+                    "Missing distant grass bytecode " + label);
+                compiled++;
+            }
+            Debug.Log($"AARIS_DISTANT_GRASS_VARIANTS platform={platform} compiled={compiled}");
         }
     }
 
@@ -198,6 +245,7 @@ public static class AarisDistantGrassQA
             Check(!string.IsNullOrEmpty(dir) && !Directory.Exists(dir), "Use a fresh output directory");
             Directory.CreateDirectory(dir);
             ShaderUtil.allowAsyncCompilation = false;
+            CheckMobileVariants();
             var world = AarisDistantGrassBake.Prepare(EditorSceneManager.GetActiveScene());
             Check(world && Layers(world).Length == 4, "Missing island tile");
             int roots = 0, bytes = 0;
@@ -211,7 +259,12 @@ public static class AarisDistantGrassQA
                     Check(length >= 0 && length % 6 == 0 && length <= 64 * 6, "Patch overflow");
                 }
                 roots += t.roots.Length / 6;
-                bytes += t.roots.Length + t.offsets.Length * sizeof(int);
+                Check(t.heightBands.Length == 2 * t.columns * t.columns, "Incomplete height bands");
+                for (int i = 0; i < t.offsets.Length - 1; ++i)
+                for (int j = t.offsets[i]; j < t.offsets[i + 1]; j += 6)
+                    Check(t.heightBands[i * 2] <= t.roots[j + 3] && t.roots[j + 3] <= t.heightBands[i * 2 + 1],
+                        "Height band rejected a painted root");
+                bytes += t.roots.Length + t.offsets.Length * sizeof(int) + t.heightBands.Length;
             }
             Debug.Log($"AARIS_GRASS_WORLD roots={roots} payload={bytes}");
             CheckFadeBoundaries();
@@ -257,7 +310,7 @@ public static class AarisDistantGrassQA
             eye.allowHDR = eye.allowMSAA = false;
             eye.aspect = Width / (float)Height;
             eye.nearClipPlane = .1f;
-            eye.farClipPlane = 180f;
+            eye.farClipPlane = 320f;
             eye.clearFlags = CameraClearFlags.SolidColor;
             eye.backgroundColor = Color.blue;
             target = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32,
@@ -406,6 +459,19 @@ public static class AarisDistantGrassQA
             Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / 4096f);
             int[] scope = Sweep("scope", false);
             CheckZoom("Grass_B", 35);
+            var setScope = (Action<Camera>)typeof(AarisDistantGrass)
+                .GetMethod("SetScopeCamera", BindingFlags.Static | BindingFlags.NonPublic)
+                .CreateDelegate(typeof(Action<Camera>));
+            setScope(eye);
+            foreach (int yaw in new[] { 0, 90, 180, 270 })
+            {
+                Check(Sample("wide", 140, yaw, true) == 0, "Wide view exceeded budget");
+                Check(Sample("narrow", 140, yaw, false) > 0, "Missing scope scratch patch");
+                Check(Sample("narrow", 220, yaw, false) > 0, "Missing long-range grass");
+                Check(Sample("narrow", 275, yaw, false) == 0, "Exceeded scope limit");
+            }
+            setScope(null);
+            Check(Sample("unscoped", 140, 0, false) == 0, "Leaked scope range to another lens");
             Call(layer, "OnDisable");
             int[] scopeNative = Sweep("scopeNative", false);
             Check(Math.Abs(scopeNative[4] - scope[4]) < scopeNative[4] * .05f,

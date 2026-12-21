@@ -9,10 +9,12 @@ Shader "Aaris/Distant Grass"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
         float _AarisGrassInvRangeSq;
+        float4 _AarisGrassFarFade; // start squared, reciprocal squared-distance span
         struct Attributes
         {
             float3 positionOS : POSITION;
             float3 crownOS : TEXCOORD0;
+            float3 stemAndRank : TEXCOORD1;
             UNITY_VERTEX_INPUT_INSTANCE_ID
         };
 
@@ -26,7 +28,8 @@ Shader "Aaris/Distant Grass"
             float d2 = dot(offset, offset);
             // Complement of the native clump envelope, including scoped views.
             float nearFade = smoothstep(0.25, 1.0, d2 * _AarisGrassInvRangeSq);
-            float farFade = 1.0 - smoothstep(50.0 * 50.0, 72.0 * 72.0, d2);
+            float t = saturate((d2 - _AarisGrassFarFade.x) * _AarisGrassFarFade.y);
+            float farFade = 1.0 - t * t * (3.0 - 2.0 * t);
             float3 blade = UNITY_MATRIX_M[0].z != 0.0 ? input.crownOS : input.positionOS;
             // Bare twigs have a narrow foot and splayed tips. Retain
             // height without drawing a closed crown across the dry stems.
@@ -38,11 +41,17 @@ Shader "Aaris/Distant Grass"
                     blade.xz * (input.positionOS.y > 0.0 ? .22 : -.31);
                 blade.y = input.positionOS.y;
             }
-            // A shrinking clump loses width and height together. Bring its
-            // replacement in slightly faster to keep coverage even midway.
+            // Retire individual triangles in a repeatable order over the
+            // handoff. The three vertices share a rank and a vertical line.
+            // At zero width even an oblique view sees no surface. Never
+            // animate blade height, use screen-space noise or alpha discard.
             float weight = nearFade * (2.0 - nearFade) * farFade;
-            blade.y *= weight;
-            blade.xz *= weight * (2.0 - weight);
+            float seed = frac(dot(root.xz, float2(.1749, .3571)));
+            float rank = frac(input.stemAndRank.z + seed);
+            float width = saturate(weight * 4.0 - rank * 3.0);
+            float2 stem = input.stemAndRank.xy;
+            if (UNITY_MATRIX_M[0].z != 0.0) stem *= 0.48;
+            blade.xz = lerp(stem, blade.xz, width);
             return TransformObjectToHClip(blade);
         }
         ENDHLSL

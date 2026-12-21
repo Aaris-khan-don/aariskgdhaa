@@ -65,6 +65,72 @@ namespace Aaris.MapReview
             internal float peakWorkMs;
             internal ViewSample view;
         }
+        // Include the full lead-in to the worst present. A normal 60 Hz
+        // frame never appears in the >20 ms log but can start costly work.
+        private const int ContextCapacity = 31;
+        private struct FrameContext
+        {
+            public int sample, frame, activity, work, thermal, grassRoots, grassBatches;
+            public float intervalMs, grassMs, grassRange, colliderMs, wakeMs;
+            public long gcBytes, draws;
+        }
+        // Update measures N-1. Physics and bot work for N may have already
+        // run, and grass for N is submitted later by the render pipeline.
+        private readonly FrameContext[] sections = new FrameContext[2];
+        private readonly FrameContext[] recent = new FrameContext[ContextCapacity];
+        private readonly FrameContext[] worst = new FrameContext[ContextCapacity];
+        private int contextCursor, contextCount, worstCount;
+
+        internal enum Section { Colliders, CameraWake, Grass }
+
+        internal static long BeginSection() =>
+            !ReferenceEquals(instance, null) && instance.capturing && instance.captureStarted &&
+            instance.capturePausedAt < 0f ? AarisMobileStreamingFrameGate.Timestamp() : 0L;
+
+        internal static void EndSection(long start, Section kind, int roots = 0, int batches = 0, float range = 0f)
+        {
+            if (start == 0 || ReferenceEquals(instance, null)) return;
+            float ms = AarisMobileStreamingFrameGate.ElapsedMs(start);
+            int frame = Time.frameCount;
+            ref FrameContext c = ref instance.sections[frame & 1];
+            if (c.frame != frame) c = new FrameContext { frame = frame };
+            if (kind == Section.Colliders) c.colliderMs += ms;
+            else if (kind == Section.CameraWake) c.wakeMs += ms;
+            else
+            {
+                c.grassMs += ms;
+                c.grassRoots += roots;
+                c.grassBatches += batches;
+                c.grassRange = Mathf.Max(c.grassRange, range);
+            }
+        }
+
+        private void RememberContext(float ms, long gcBytes, long draws)
+        {
+            int frame = Time.frameCount - 1;
+            FrameContext c = sections[frame & 1];
+            if (c.frame != frame) c = new FrameContext { frame = frame };
+            c.sample = captureFrames;
+            c.intervalMs = ms;
+            c.gcBytes = gcBytes;
+            c.draws = draws;
+            c.activity = (int)AarisMobileStreamingFrameGate.PreviousFrameActivity;
+            c.work = AarisMobileStreamingFrameGate.PreviousFrameWorkMask;
+            c.thermal = AarisAndroidThermalGovernor.ThermalStatus;
+            recent[contextCursor] = c;
+            contextCursor = (contextCursor + 1) % ContextCapacity;
+            contextCount = Math.Min(contextCount + 1, ContextCapacity);
+            if (ms <= HitchThresholdMs || ms < captureWorstMs ||
+                (ms == captureWorstMs && worstCount >= contextCount)) return;
+            // Copy in chronological order only on a new maximum. Equal
+            // durations may fill an initially incomplete lead-in exactly once.
+            worstCount = contextCount;
+            int first = (contextCursor - contextCount + ContextCapacity) % ContextCapacity;
+            int span = Math.Min(contextCount, ContextCapacity - first);
+            Array.Copy(recent, first, worst, 0, span);
+            if (span < contextCount) Array.Copy(recent, 0, worst, span, contextCount - span);
+        }
+
         private int hitchCount, stallRun, longestStallRun;
         private int drawCount, batchCount, setPassCount, gcCount;
         private double drawTotal, batchTotal, setPassTotal, gcTotal;
@@ -306,6 +372,8 @@ namespace Aaris.MapReview
             if (minutes == null) minutes = new MinuteSample[MaximumCaptureSeconds / 60];
             else Array.Clear(minutes, 0, minutes.Length);
             captureFrames = captureStalls = captureLongStalls = hitchCount = 0;
+            contextCursor = contextCount = worstCount = 0;
+            Array.Clear(sections, 0, sections.Length);
             stallRun = longestStallRun = 0;
             previousBudgetMs = previousLateMs = 0f;
             previousViewFrame = -1;
@@ -344,7 +412,6 @@ namespace Aaris.MapReview
             // gaps must not advance the comparison between early and late play.
             ref MinuteSample minute = ref minutes[Math.Min(minutes.Length - 1, (int)(captureFrameSum / 60000d))];
             captureFrameSum += ms;
-            captureWorstMs = Mathf.Max(captureWorstMs, ms);
             if (ms > 1000f / 30f) captureStalls++;
             if (ms >= 100f) captureLongStalls++;
 
@@ -352,6 +419,8 @@ namespace Aaris.MapReview
             ObserveCount(batchesRecorder, ref batchTotal, ref batchCount);
             long setPasses = ObserveCount(setPassRecorder, ref setPassTotal, ref setPassCount);
             long gcBytes = ReadGcAllocatedBytes(gcAllocRecorder);
+            RememberContext(ms, gcBytes, draws);
+            captureWorstMs = Mathf.Max(captureWorstMs, ms);
             minute.frames++;
             minute.elapsedMs += ms;
             minute.worstMs = Mathf.Max(minute.worstMs, ms);
@@ -577,6 +646,8 @@ namespace Aaris.MapReview
             ExportCaptureHitches(retained);
             if (!string.IsNullOrEmpty(hitchCsvPath))
                 report.Append("\nAll >20ms intervals are exported asynchronously: ").Append(hitchCsvPath);
+            if (worstCount > 0)
+                report.Append("\nWorst frame and lead-in: ").Append(Path.ChangeExtension(hitchCsvPath, "context.csv"));
             captureReport = report.ToString();
         }
 
@@ -593,11 +664,24 @@ namespace Aaris.MapReview
                 DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + ".csv");
             string path = hitchCsvPath;
             HitchSample[] samples = hitches;
+            int contextLength = worstCount;
+            FrameContext[] context = worst;
             hitchWriteTask = Task.Run(() =>
             {
                 Directory.CreateDirectory(folder);
                 using (var writer = new StreamWriter(path, false, Encoding.UTF8, 16384))
                     WriteHitchRows(writer, samples, count);
+                if (contextLength > 0)
+                {
+                    using var history = new StreamWriter(Path.ChangeExtension(path, "context.csv"), false, Encoding.UTF8);
+                    history.WriteLine("sample,unity_frame,interval_ms,gc_bytes,draws,activity_mask,streaming_mask,thermal_status,collider_refresh_ms,rival_camera_wake_ms,grass_submit_ms,grass_roots,grass_batches,grass_range_m");
+                    for (int i = 0; i < contextLength; i++)
+                    {
+                        FrameContext c = context[i];
+                        history.WriteLine(FormattableString.Invariant(
+                            $"{c.sample},{c.frame},{c.intervalMs:F3},{c.gcBytes},{c.draws},{c.activity},{c.work},{c.thermal},{c.colliderMs:F3},{c.wakeMs:F3},{c.grassMs:F3},{c.grassRoots},{c.grassBatches},{c.grassRange:F1}"));
+                    }
+                }
             });
         }
 
@@ -676,6 +760,8 @@ namespace Aaris.MapReview
             if (paused)
             {
                 if (capturePausedAt < 0f) capturePausedAt = Time.unscaledTime;
+                contextCursor = contextCount = 0;
+                Array.Clear(sections, 0, sections.Length);
                 stallRun = 0;
             }
             else if (capturePausedAt >= 0f)

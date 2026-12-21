@@ -1292,6 +1292,7 @@ namespace Aaris.MapReview
                  Mathf.Abs(Quaternion.Dot(rotation, lastRivalWakeRotation)) >= WakeRotationDot(projection.m11)));
             if (sameView) return;
 
+            long started = AarisMobilePerfOverlay.BeginSection();
             // Compare with the last scan so small lens changes and pans accumulate.
             lastRivalWakeTime = now;
             lastRivalWakeCamera = camera;
@@ -1317,6 +1318,7 @@ namespace Aaris.MapReview
                 if (rivals[i].RequestCameraProbe(relevant, now) && NeedsEarlierWake(i, now))
                     ScheduleDormantRival(i, now);
             }
+            AarisMobilePerfOverlay.EndSection(started, AarisMobilePerfOverlay.Section.CameraWake);
         }
 
         internal bool TryVirtualGround(float x, float z, out float height)
