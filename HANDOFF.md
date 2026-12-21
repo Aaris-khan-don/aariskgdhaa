@@ -1,3 +1,13 @@
+## 2026-12-21 — Pending verification for one pose per discharge
+
+Continue [PR #414](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/414) on perf/snapshot-shot-pose-8744786. The reviewed head is f81c676c364f12969b739b9f25637694ec55e853 on 87447862b816039938a5bbb1a0e9992cdf296a85, candidate tree dbe5d4c6b5f1f1cb69167fbacf9ee885e68bf3b1. It is open and has not been synchronized to the selected checkout. Reuse the existing PR and recheck main, owner instructions, selection, active queue, local change state and head before continuing.
+
+The existing eight-pellet shotgun looked up camera position and both spread axes per pellet. Read these values once per accepted discharge and reuse the shooter transform and barrel forward direction. Retain the per-pellet spread draws, owner filtering, assisted shot direction, physical muzzle queries and damage rules. No cross-frame pose cache or sensitivity changes.
+
+The exact two-file diff matched an isolated GitHub source copy. Passed 102 Python source tests, the PR weapon, map explorer and mobile gameplay checks and branch sync. The branch-specific native gunplay workflow skipped. No Android or Editor reference compile of this gun change, gameplay replay, device timings, APK or release.
+
+The selected terminal remained unavailable during the provider request limit. Preserve the selection and expired queue entries. After service recovers, follow the power guide and verify a fresh heartbeat and bounded pwd. Compile and validate the same candidate on an isolated copy, compare single and eight-pellet behavior across controlled cover and aim cases, then finish the guarded merge, fast-forward and verify when safe.
+
 ## 2026-12-21 — Camera obstruction checks while driving and descending
 
 [PR #410](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/410) merged as 87447862b816039938a5bbb1a0e9992cdf296a85 from d19ce50c1f0503385f39ad2c0bcf4ff8e972b257 on 7c548574a492247f847451bc1672ad1d84aeb7b0. Clean selected checkout fast-forwarded and all five files matched byte for byte. HEAD, origin/main and canonical main aligned at the tested tree 597f3baba333c88934cf829f0b96db2c004db116. Two branch, four PR and eight main workflows passed.
