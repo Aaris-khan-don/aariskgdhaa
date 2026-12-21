@@ -1247,10 +1247,11 @@ namespace Aaris.MapReview
                 consecutivePressureDeferrals++;
                 PressureDeferredFrames++;
             }
-            // A shot and its tail can occupy every third frame's release.
-            // Keep the completed two-frame wait until interaction clears
-            // or pressure eases. All other admission fences still apply.
-            else if (maxDeferrals < MaximumPressureDeferralFrames || frame > protectedThroughFrame)
+            // Input can own every release, even when alternating between
+            // moderate and severe pressure. Keep the wait already served
+            // until an unprotected frame or recovery. A switch to severe
+            // pressure still requires its full two deferred frames.
+            else if (maxDeferrals == 0 || frame > protectedThroughFrame)
                 consecutivePressureDeferrals = 0;
             return pressureBlockedThisFrame;
         }

@@ -412,6 +412,54 @@ internal static class StreamingAdmissionTests
         }
     }
 
+    // Alternate present intervals during a continuous Fire drag. The shot
+    // and its tail can consume every pressure release while district detail
+    // is due. Exercise the actual gesture reader and the shared Android gate.
+    private static void MixedPressureFireDrag(int target, int hz, int rpm,
+        int regular, int slow, int cycle, int frames, int expectedShots)
+    {
+        for (int offset = 0; offset < cycle; offset++)
+        {
+            Configure(targetFps: target, refreshHz: hz);
+            int shots = 0, grants = 0, lastShot = -10, lastGrant = -10;
+            float now = 120f, nextShot = now;
+            for (int n = 0; n < frames; n++)
+            {
+                float dt = ((n + offset) % cycle == 0 ? slow : regular) / (float)hz;
+                Frame(n + 10, dt);
+                if (n > 0) now += dt;
+                Time.unscaledTime = now;
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                bool fire = now >= nextShot;
+                if (fire)
+                {
+                    nextShot += 60f / rpm;
+                    lastShot = n;
+                    shots++;
+                }
+                AarisBattleHUD.HasDueFireInput = fire;
+                ReadGesture();
+                bool admitted = AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, true);
+                Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, true),
+                    "Second caller spent the same pressure release");
+                if (fire) AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Shot);
+                if (!admitted) continue;
+                Check(n - lastShot > 1 && n - lastGrant >= 5,
+                    "District activation overlapped a shot, its tail or a previous turn slot");
+                lastGrant = n;
+                grants++;
+            }
+            Console.WriteLine("MIXED_FIRE_DRAG hz=" + hz + " offset=" + offset +
+                " shots=" + shots + " grants=" + grants);
+            Check(shots == expectedShots && grants >= 6 && frames - lastGrant <= 16,
+                "Mixed pressure stranded due district detail during Fire drag");
+        }
+        AarisBattleHUD.HasDueFireInput = false;
+    }
+
     private static void FireDuringTurn()
     {
         var turn = AarisMobileStreamingFrameGate.FrameActivity.Turn;
@@ -423,6 +471,8 @@ internal static class StreamingAdmissionTests
         Input.touches = new[] { new Touch { phase = TouchPhase.Moved, fingerId = 8,
             position = new Vector2 { x = 940f, y = 300f } } };
         DistrictRetryDuringTurn();
+        MixedPressureFireDrag(30, 90, 520, 4, 5, 5, 59, 24);
+        MixedPressureFireDrag(60, 120, 660, 3, 5, 3, 87, 29);
         // 110 Hz presents every second tick. A 60 Hz target with the same
         // supplied intervals also exercises the pressure deferral.
         foreach (int period in new[] { 5, 6 })
