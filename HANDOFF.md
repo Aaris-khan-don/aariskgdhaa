@@ -1,3 +1,11 @@
+## 2026-12-22 — Airdrop flight and loot cadence
+
+[PR #456](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/456) on 59bd6bd2e43c548566bd0e094ad2d152314f894f from 4ede23061e18077358ba4a13db84bd29d62caaa5 merged as 6c2f5211201460063cd19e3647a8ca9345e35162. Verified merged state, main and both tested file hashes. Three PR workflows, head backup and five main workflows passed. The native compile job skipped. The C# admission fixture exercised Update with stubbed flight and loot effects under Android, Editor and desktop defines. 39 gunplay and crate source tests passed.
+
+Keep launch retries, the first animation frame, and separate schedule and landed deadlines. Airdrop descent sets one combined pose. A synthetic 60 Hz unclaimed two-drop timeline over 600 seconds reduced TickAirdrop calls from 36,000 to 4,470 with identical 3,602 animation frames and 868 loot polls. Matched event sequences across 144 paired scenarios and six additional simulated reset scenarios. No native gameplay or handset performance result. The latest supply lookup uses the cached record while live.
+
+Sync through #456 is pending. The earlier Unity command remains unresolved past its budget with stale contact. Reconcile before recovery, protect existing work and confirm live terminal, status and local hashes before any fast-forward. Verify ancestry, checkout and LFS after sync. Next correlate district activation and held-fire frames with gameplay events in the 105–150 s window. Still need normal 100-bot matches, three real Play Again restarts and sustained handset traces.
+
 ## 2026-12-22 — Passive district silhouette callbacks
 
 [PR #455](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/455) merged on 7378ef96a5b5491287c6a336d3c26d4b243a7f65 from afb5a333e009e4eefdd0c081354ff5ae05cebe8c as 59bd6bd2e43c548566bd0e094ad2d152314f894f. Confirmed merged PR, GitHub main and both tested blobs. Three PR, two branch and five post-merge workflows passed.
