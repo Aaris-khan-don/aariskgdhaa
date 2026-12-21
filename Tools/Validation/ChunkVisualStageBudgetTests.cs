@@ -22,7 +22,12 @@ namespace UnityEngine
         public static Vector3 operator -(Vector3 a, Vector3 b) =>
             new Vector3 { x = a.x - b.x, z = a.z - b.z };
     }
-    public class Transform { public Vector3 position; }
+    public class Transform
+    {
+        private Vector3 value;
+        public static int reads;
+        public Vector3 position { get { reads++; return value; } set { this.value = value; } }
+    }
     public class GameObject
     {
         public readonly string name;
@@ -92,6 +97,7 @@ public static class ChunkVisualStageBudgetTests
         var update = (Action)Delegate.CreateDelegate(typeof(Action), stage, type.GetMethod("Update", Private));
         stage.SetFocus(new Vector3 { x = 7 }, true);
 
+        Require(Transform.reads == 0, "position reads stacked onto scene integration");
         GameObject.reads = 0;
         for (int i = 0; i < 30; i++) update();
         int denied = GameObject.reads;
@@ -111,15 +117,27 @@ public static class ChunkVisualStageBudgetTests
         Require(stage.IsRetiring && !stage.Ready && Events.Trace.Count == 0 &&
             AarisMobileStreamingFrameGate.requests == before, "late scene built after departure");
         Require(stage.PrepareForUnload(), "cold scene should need no root retirements");
+        Require(Transform.reads == 0, "denied, sleeping or retiring stage read positions");
         stage.SetFocus(new Vector3 { x = 7 }, true);
+        GameObject.reads = 0;
         update();
         Require(string.Join(",", Events.Trace) == "7+,7 detail", "nearest or detail handoff");
         stage.BeginRetirement();
         update();
         Require(string.Join(",", Events.Trace) == "7+,7 detail", "standby touched a live root");
-        stage.SetFocus(new Vector3 { x = 7 }, false);
+        stage.SetFocus(new Vector3 { x = 1 }, false);
         AarisMobileStreamingFrameGate.DistrictPrefetchHeld = false;
+        Events.Trace.Clear();
         for (int i = 1; i < roots.Length; i++) update();
+        Console.WriteLine("activation position reads={0}, activeSelf reads={1}", Transform.reads, GameObject.reads);
+        Require(string.Join(",", Events.Trace) ==
+            "1+,1 detail,0+,0 detail,2+,2 detail,3+,3 detail,4+,4 detail,5+,5 detail,6+,6 detail,8+,8 detail,9+,9 detail,10+,10 detail",
+            "focus change, equal-distance tie or proxy order");
+        if (!baseline)
+        {
+            Require(Transform.reads == roots.Length, "static detail positions read repeatedly");
+            Require(GameObject.reads <= 67, "noncompetitive candidates queried activeSelf");
+        }
         Require(stage.Ready, "stage did not finish");
         GameObject.reads = 0;
         Events.Trace.Clear();
@@ -139,6 +157,7 @@ public static class ChunkVisualStageBudgetTests
         Events.Trace.Clear();
         update();
         Require(string.Join(",", Events.Trace) == "4+,4 detail", "return during unload");
+        if (!baseline) Require(Transform.reads == roots.Length, "re-entry discarded unchanged poses");
         Events.Trace.Clear();
         Require(!stage.PrepareForUnload() && string.Join(",", Events.Trace) == "4 proxy,4-",
             "new retirement did not restart at the end");
