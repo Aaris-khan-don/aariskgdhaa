@@ -53,6 +53,8 @@ namespace Unity.Profiling
 }
 namespace Aaris.MapReview
 {
+    internal static class AarisAndroidMemoryPressure { public static bool RecentPressure; }
+    internal static class AarisAndroidThermalGovernor { public static bool SuspendSpeculativePrefetch; }
     internal static class AarisMobileStreamingFrameGate
     {
         public enum Work { VisualIn, VisualOut }
@@ -81,11 +83,10 @@ public static class ChunkVisualStageBudgetTests
     {
         if (!condition) throw new Exception(message);
     }
-    public static int Main(string[] args)
+    private static AarisChunkVisualStage CreateStage(out GameObject[] roots, out Action update)
     {
-        bool baseline = Array.IndexOf(args, "--baseline") >= 0;
         var stage = new AarisChunkVisualStage();
-        var roots = new GameObject[11];
+        roots = new GameObject[11];
         for (int i = 0; i < roots.Length; i++)
         {
             roots[i] = new GameObject(i.ToString());
@@ -94,7 +95,57 @@ public static class ChunkVisualStageBudgetTests
         var type = stage.GetType();
         type.GetField("visualRoots", Private).SetValue(stage, roots);
         type.GetMethod("Awake", Private).Invoke(stage, null);
-        var update = (Action)Delegate.CreateDelegate(typeof(Action), stage, type.GetMethod("Update", Private));
+        update = (Action)Delegate.CreateDelegate(typeof(Action), stage, type.GetMethod("Update", Private));
+        return stage;
+    }
+    private static void DestroyStage(AarisChunkVisualStage stage)
+    {
+        stage.GetType().GetMethod("OnDestroy", Private).Invoke(stage, null);
+        Events.Trace.Clear();
+        Time.unscaledTime = 0f;
+    }
+#if UNITY_ANDROID && !UNITY_EDITOR
+    private static void CheckPressure(bool thermal, bool enter)
+    {
+        var stage = CreateStage(out var roots, out var update);
+        stage.SetFocus(new Vector3(), false);
+        AarisMobileStreamingFrameGate.allow = true;
+        update();
+        Require(string.Join(",", Events.Trace) == "0+,0 detail", "initial speculative detail");
+        Events.Trace.Clear();
+        int before = AarisMobileStreamingFrameGate.requests;
+        AarisAndroidMemoryPressure.RecentPressure = !thermal;
+        AarisAndroidThermalGovernor.SuspendSpeculativePrefetch = thermal;
+        for (int frame = 0; frame < 60; frame++)
+        {
+            Time.unscaledTime = 1f + frame / 30f;
+            update();
+        }
+        int requests = AarisMobileStreamingFrameGate.requests - before;
+        Console.WriteLine("thermal={0} enter={1} held claims={2} activations={3}",
+            thermal, enter, requests, Events.Trace.Count / 2);
+        Require(requests == 0 && Events.Trace.Count == 0 && !stage.Ready && roots[0].activeSelf,
+            "pressure allowed expired speculative work or changed live detail");
+        if (enter) stage.SetFocus(new Vector3 { x = 10 }, true);
+        else
+        {
+            AarisAndroidMemoryPressure.RecentPressure = false;
+            AarisAndroidThermalGovernor.SuspendSpeculativePrefetch = false;
+        }
+        update();
+        Require(string.Join(",", Events.Trace) == (enter ? "10+,10 detail" : "1+,1 detail"),
+            "required entry or recovery did not resume nearest detail");
+        for (int i = 2; i < roots.Length; i++) update();
+        Require(stage.Ready && stage.ActivationInterrupted, "resumed stage starved or lost its hold");
+        DestroyStage(stage);
+        AarisAndroidMemoryPressure.RecentPressure = false;
+        AarisAndroidThermalGovernor.SuspendSpeculativePrefetch = false;
+    }
+#endif
+    public static int Main(string[] args)
+    {
+        bool baseline = Array.IndexOf(args, "--baseline") >= 0;
+        var stage = CreateStage(out var roots, out var update);
         stage.SetFocus(new Vector3 { x = 7 }, true);
 
         Require(Transform.reads == 0, "position reads stacked onto scene integration");
@@ -102,6 +153,7 @@ public static class ChunkVisualStageBudgetTests
         for (int i = 0; i < 30; i++) update();
         int denied = GameObject.reads;
         Require(Events.Trace.Count == 0, "denied work changed the scene");
+        Require(!stage.ActivationInterrupted, "normal gate pacing invalidated load timing");
         AarisMobileStreamingFrameGate.allow = true;
         int before = AarisMobileStreamingFrameGate.requests;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -164,6 +216,13 @@ public static class ChunkVisualStageBudgetTests
         Console.WriteLine("gate-denied reads={0}, retirement reads={1}", denied, retirement);
         Require(denied == (baseline ? 330 : 0) && retirement == (baseline ? 78 : 12),
             "unexpected property-read budget");
+#if UNITY_ANDROID && !UNITY_EDITOR
+        DestroyStage(stage);
+        AarisMobileStreamingFrameGate.DistrictPrefetchHeld = false;
+        foreach (bool thermal in new[] { false, true })
+            foreach (bool enter in new[] { false, true })
+                CheckPressure(thermal, enter);
+#endif
         return 0;
     }
 }
