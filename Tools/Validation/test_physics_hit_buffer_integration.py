@@ -28,6 +28,22 @@ class PhysicsScratchIntegration(unittest.TestCase):
         self.assertIn('plane != null && contact.IsChildOf(plane.transform)', drop)
         self.assertIn('Mathf.Max(0f, hit.distance - wallGap)', drop)
 
+    def test_distance_precedes_object_lookup_but_only_external_hits_set_the_limit(self):
+        gun = (SCRIPTS / 'AarisEquippedGun.cs').read_text()
+        director = (SCRIPTS / 'AarisOfflineBRDirector.cs').read_text()
+        for source, marker, array, limit in (
+            (gun, 'bool FirstExternalHit(', 'candidates', 'minDistance'),
+            (director, 'bool FirstMuzzleExternalHit(', 'hits', 'nearest'),
+            (director, 'bool TryAcquireAimLock(', 'hits', 'nearest'),
+            (director, 'bool TryAcquireAimFallback(', 'hits', 'nearest'),
+        ):
+            with self.subTest(method=marker):
+                start = source.index('for (int i = 0; i < count; i++)', source.index(marker))
+                loop = source[start:source.index('}', start)]
+                distance = array + '[i].distance'
+                self.assertLess(loop.index(distance), loop.index(array + '[i].collider'))
+                self.assertLess(loop.index('.IsChildOf('), loop.index(limit + ' = ' + distance))
+
     def test_small_scenes_keep_original_initial_sizes(self):
         expected = {'AarisCharacterVisual.cs': [('ankleSupportHits', 12)],
                     'AarisOfflineDrop.cs': [('groundHits', 72), ('cameraHits', 64)]}

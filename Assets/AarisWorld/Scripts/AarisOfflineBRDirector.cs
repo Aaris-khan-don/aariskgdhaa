@@ -2607,9 +2607,9 @@ namespace Aaris.MapReview
             float nearest = float.PositiveInfinity;
             for (int i = 0; i < count; i++)
             {
+                if (hits[i].distance >= nearest) continue;
                 Collider collider = hits[i].collider;
-                if (collider == null || collider.transform.IsChildOf(shooter) ||
-                    hits[i].distance >= nearest) continue;
+                if (collider == null || collider.transform.IsChildOf(shooter)) continue;
                 nearest = hits[i].distance;
                 closest = hits[i];
             }
@@ -2750,10 +2750,12 @@ namespace Aaris.MapReview
                 Vector3 closestPoint = Vector3.zero;
                 for (int i = 0; i < count; i++)
                 {
+                    if (!(hits[i].distance < nearest)) continue;
                     Collider collider = hits[i].collider;
                     if (collider == null || collider.transform.IsChildOf(shooter)) continue;
-                    if (hits[i].distance < nearest)
-                    { nearest = hits[i].distance; closest = collider; closestPoint = hits[i].point; }
+                    nearest = hits[i].distance;
+                    closest = collider;
+                    closestPoint = hits[i].point;
                 }
                 if (closest != null && closest.transform.IsChildOf(candidate.transform) &&
                     AarisCombatFeel.InFrontOfShooter(direction, closestPoint - shooter.position) &&
@@ -2885,9 +2887,9 @@ namespace Aaris.MapReview
                     Vector3 point = Vector3.zero;
                     for (int i = 0; i < count; i++)
                     {
+                        if (hits[i].distance >= nearest) continue;
                         Collider hit = hits[i].collider;
-                        if (hit == null || hit.transform.IsChildOf(shooter) ||
-                            hits[i].distance >= nearest) continue;
+                        if (hit == null || hit.transform.IsChildOf(shooter)) continue;
                         nearest = hits[i].distance;
                         closest = hit;
                         point = hits[i].point;

@@ -1107,9 +1107,11 @@ namespace Aaris.MapReview
             bool found = false;
             for (int i = 0; i < count; i++)
             {
+                // The hit buffer is unordered. Once an external surface wins,
+                // farther hits cannot change it and need no Unity object lookup.
+                if (candidates[i].distance >= minDistance) continue;
                 Collider collider = candidates[i].collider;
                 if (collider == null || collider.transform.IsChildOf(owner)) continue;
-                if (candidates[i].distance >= minDistance) continue;
                 minDistance = candidates[i].distance;
                 nearest = candidates[i];
                 found = true;
