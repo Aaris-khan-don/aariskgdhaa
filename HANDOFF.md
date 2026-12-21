@@ -1,3 +1,11 @@
+## 2026-12-22 — District retirement scene lookups
+
+[PR #460](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/460) from 22722a48b8da58179e3d0841f1c6f32b8e0d2c31 on d6df20e30486003d13818d4256183de8c16a2627 merged as a3010eba9ed1396fba2175a14519c6fee2e149fb. Verified GitHub main and clean audit checkout with tested tree dcbddb0eac3ab5b4339e47492b1717f08435c8a0. Four PR and two branch workflows passed. All six post-merge workflows passed. Native compile and photography skipped. 101 local unit tests and additive source contracts passed with the checked URP High LFS object. Mono-only thermal coroutine skipped.
+
+ReconcileOneLoadedChunk now returns the verified owner index for only that synchronous selection pass. Preserve the independent path check for any other cell, next-poll checks and StartOperation's post-callback handle check. A separate C++ replay of the pre/post selection and dispatch branches counted 25 to 13 path queries for one resident and 11 retiring roots, 145 to 73 with 60 additional held frames. Android Unity 6 conditional C# fixture confirmed 13 and 73, plus replacement and lost-resident cases. Synthetic call counts only. No native or phone timing.
+
+Sync through #460 pending. Cloudflare worker samples showed Durable Objects free-tier request volume errors around #454 and again during this check. Selected terminal heartbeat stale, previous flight job uncertain. Reconcile before agent recovery or Unity. Verify live status, preserve local edits, fast-forward safely and check LFS. Next compare ClockTowerTown west exit (x 104.6 z 220, nearest other boundary about 388 m) and north exit (350.5, 463.4, NorthernRidgeTown about 123 m away) with turn, shot and fixed-step markers. Check actual VisualOut waits and native unload timing under recording.
+
 ## 2026-12-22 — Mixed frame pressure during Fire drag
 
 [PR #459](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/459) merged on 0c94ae79d4392dd40efd176b3952d014932ebfa3 from e59335f844aec964ffe4c47e3e239b2db0c9a2f0 as d6df20e30486003d13818d4256183de8c16a2627. Verified GitHub merged state, main and exact hashes of both files. Five PR workflows, head backup and seven main workflows passed. Native compile skipped by branch condition.
