@@ -460,6 +460,76 @@ internal static class StreamingAdmissionTests
         AarisBattleHUD.HasDueFireInput = false;
     }
 
+    // Called with the same captured drag as FireDuringTurn. Vary the
+    // presentation clock independently of the trigger.
+    private static void TurnPressureCollisions()
+    {
+        var work = AarisMobileStreamingFrameGate.Work.VisualIn;
+        var gateShot = AarisMobileStreamingFrameGate.FrameActivity.Shot;
+        foreach (int hz in new[] { 60, 90, 120 })
+        {
+            int target = hz == 90 ? 60 : 30;
+            int ticks = hz == 90 ? 2 : hz / target;
+            Configure(targetFps: target, refreshHz: hz);
+            int first = -1, last = -10, grants = 0;
+            float now = 120f;
+            for (int n = 0; n < 90; n++)
+            {
+                bool late = n % 5 == 4;
+                float dt = (ticks + (late ? 1 : 0)) / (float)hz;
+                Frame(n + 10, dt);
+                Time.unscaledTime = now += dt;
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                ReadGesture();
+                Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+                    "Pan retry let speculative work through");
+                bool accepted = AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true);
+                AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
+                Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true),
+                    "Same-frame drag report spent another slot");
+                if (!accepted) continue;
+                Check(!late && n - last >= 5, "Retry skipped pressure or banked a slot");
+                if (first < 0) first = n;
+                last = n;
+                grants++;
+            }
+            Console.WriteLine("TURN_PERIODIC hz=" + hz + " first=" + first + " grants=" + grants);
+            Check(first == 15 && grants == 15, "Periodic presents stranded due visuals");
+        }
+
+        // A 520 RPM burst at low cadence has just one unprotected
+        // opening after the first turn cycle. Test the real shot tail.
+        Configure(targetFps: 30, refreshHz: 90);
+        float elapsed = 120f, nextShot = elapsed;
+        int lastShot = -10, shots = 0, admitted = 0;
+        for (int n = 0; n < 48; n++)
+        {
+            float dt = ((n + 3) % 7 == 0 ? 6 : 5) / 90f;
+            Frame(n + 10, dt);
+            if (n > 0) elapsed += dt;
+            Time.unscaledTime = elapsed;
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            bool fire = elapsed >= nextShot;
+            AarisBattleHUD.HasDueFireInput = fire;
+            ReadGesture();
+            if (fire)
+            {
+                nextShot += 60f / 520f;
+                lastShot = n;
+                shots++;
+            }
+            if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true))
+            {
+                Check(n - lastShot > 1 && n == 6, "Retry took a protected frame");
+                admitted++;
+            }
+            if (fire) AarisMobileStreamingFrameGate.ProtectInteraction(gateShot);
+        }
+        AarisBattleHUD.HasDueFireInput = false;
+        Check(shots == 24 && admitted == 1, "Missed the free frame inside the burst");
+    }
+
     private static void FireDuringTurn()
     {
         var turn = AarisMobileStreamingFrameGate.FrameActivity.Turn;
@@ -470,6 +540,7 @@ internal static class StreamingAdmissionTests
         AarisBattleHUD.fireOrigin = new Vector2 { x = 900f, y = 300f };
         Input.touches = new[] { new Touch { phase = TouchPhase.Moved, fingerId = 8,
             position = new Vector2 { x = 940f, y = 300f } } };
+        TurnPressureCollisions();
         DistrictRetryDuringTurn();
         MixedPressureFireDrag(30, 90, 520, 4, 5, 5, 59, 24);
         MixedPressureFireDrag(60, 120, 660, 3, 5, 3, 87, 29);
