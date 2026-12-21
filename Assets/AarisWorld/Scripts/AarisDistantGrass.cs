@@ -243,7 +243,7 @@ namespace Aaris.MapReview
 #if UNITY_EDITOR
                         CandidateTufts += cell.count;
 #endif
-                        AppendPatch(in cell, start, eye, nearestSq, inverseRangeSq);
+                        AppendPatch(in cell, start, eye, inverseRangeSq);
                     }
                 }
             }
@@ -372,23 +372,36 @@ namespace Aaris.MapReview
             else ScopeDecodedRoots += cell.count;
             CandidateTufts += cell.count;
 #endif
-            AppendPatch(in cell, start, eye, cell.bounds.SqrDistance(eye), inverseRangeSq);
+            AppendPatch(in cell, start, eye, inverseRangeSq);
         }
 
-        // Outside the fade interval a blade has zero width and contributes
-        // no pixels. Skip it in both the colour and the depth pass.
-        private void AppendPatch(in Slot cell, int start, Vector3 eye, float nearestSq, float inverseRangeSq)
+        private const float RootMargin = .02f;
+
+        // The shader fades by root position. Undo only the cylinder
+        // expansion from Fill, keeping its rounding margin.
+        // The frustum and draw bounds still include the entire silhouette.
+        private static bool RootRange(Vector3 delta, Vector3 extent, float radius,
+            float inverseRangeSq, float drawRangeSq, out bool allInRange)
         {
-            Vector3 delta = cell.bounds.center - eye;
-            Vector3 extent = cell.bounds.extents;
-            float x = Mathf.Abs(delta.x) + extent.x;
-            float y = Mathf.Abs(delta.y) + extent.y;
-            float z = Mathf.Abs(delta.z) + extent.z;
+            float expansion = radius - RootMargin;
+            float ex = extent.x - expansion, ey = extent.y - expansion, ez = extent.z - expansion;
+            float ax = Mathf.Abs(delta.x), ay = Mathf.Abs(delta.y), az = Mathf.Abs(delta.z);
+            float x = ax + ex, y = ay + ey, z = az + ez;
             float farthestSq = x * x + y * y + z * z;
-            // Leave a small rounding margin at both shader cutoffs.
-            if (farthestSq * inverseRangeSq < .2499f) return;
+            x = Mathf.Max(0f, ax - ex);
+            y = Mathf.Max(0f, ay - ey);
+            z = Mathf.Max(0f, az - ez);
+            float nearestSq = x * x + y * y + z * z;
+            allInRange = nearestSq * inverseRangeSq >= .25f && farthestSq <= drawRangeSq;
+            return !(farthestSq * inverseRangeSq < .2499f || nearestSq > drawRangeSq + 1f);
+        }
+
+        private void AppendPatch(in Slot cell, int start, Vector3 eye, float inverseRangeSq)
+        {
+            if (!RootRange(cell.bounds.center - eye, cell.bounds.extents, cell.radius,
+                    inverseRangeSq, drawRangeSq, out bool allInRange)) return;
             int edge = CuttingPlane(cell.bounds, out int other);
-            if (edge < 0 && nearestSq * inverseRangeSq >= .25f && farthestSq <= drawRangeSq)
+            if (edge < 0 && allInRange)
             {
                 // Every root is already known to be eligible. Even when the
                 // patch straddles a batch boundary, copy two contiguous spans
@@ -405,9 +418,13 @@ namespace Aaris.MapReview
             for (int k = start; k < start + cell.count; ++k)
             {
                 ref readonly Matrix4x4 m = ref resident[k];
-                float dx = m.m03 - eye.x, dy = m.m13 - eye.y, dz = m.m23 - eye.z;
-                float d2 = dx * dx + dy * dy + dz * dz;
-                if (IsCollapsed(d2, inverseRangeSq, drawRangeSq)) continue;
+                // A patch can cross a side plane without crossing a fade boundary.
+                if (!allInRange)
+                {
+                    float dx = m.m03 - eye.x, dy = m.m13 - eye.y, dz = m.m23 - eye.z;
+                    float d2 = dx * dx + dy * dy + dz * dz;
+                    if (IsCollapsed(d2, inverseRangeSq, drawRangeSq)) continue;
+                }
                 if ((edge >= 0 && OutsidePlane(in m, in plane)) ||
                     (other >= 0 && OutsidePlane(in m, in second)))
                 {
@@ -542,7 +559,7 @@ namespace Aaris.MapReview
                 low = Mathf.Min(low, y);
                 high = Mathf.Max(high, y);
             }
-            cell.radius = Mathf.Sqrt(radiusSq) + .02f;
+            cell.radius = Mathf.Sqrt(radiusSq) + RootMargin;
             float half = tile.patchSize * .5f;
             float padding = cell.radius * 2f;
             cell.bounds = new Bounds(new Vector3(corner.x + half, (low + high) * .5f, corner.z + half),

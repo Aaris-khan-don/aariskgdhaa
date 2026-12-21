@@ -105,6 +105,55 @@ def check_graph():
     assert exponent_slots[2]["m_Value"]["x"] == 16.0
 
 
+def grass_range_replay(source):
+    """Run the production patch decision against the per-root fallback in float32."""
+    start = source.index("private const float RootMargin")
+    stop = source.index("private void AppendPatch(", start)
+    predicate = source.index("private static bool IsCollapsed(")
+    return source[start:stop] + source[predicate:source.index(";", predicate) + 1] + """
+    record struct Vector3(float x, float y, float z);
+    static void CheckRootRange() {
+        var rng = new Random(615);
+        float Sample(float length) => (float)rng.NextDouble() * length;
+        int full = 0, empty = 0, mixed = 0;
+        for (int i = 0; i < 60000; ++i) {
+            float step = i % 2 == 0 ? 15.625f : 12f;
+            float half = step * .5f;
+            float radius = RootMargin + Sample(4.73f);
+            float inner = (i % 3) switch { 0 => 32f, 1 => 40f, _ => 64f };
+            float outer = (i & 4) == 0 ? 72f : 260f;
+            float inv = 1f / (inner * inner);
+            float baseX = Sample(2000) - 1000, baseZ = Sample(2000) - 1000;
+            float low = Sample(250), high = low + Sample(20);
+            float cx = baseX + half, cy = (high + low) * .5f, cz = baseZ + half;
+            float eyeX = cx + Sample(32) - 16, eyeY = cy + Sample(16) - 8;
+            float distance = (i % 5) switch {
+                0 => inner * .5f, 1 => outer, 2 => 40f, 3 => 0f, _ => Sample(outer + 32)
+            };
+            float eyeZ = cz + distance + Sample(step * 2) - step;
+            var delta = new Vector3(cx - eyeX, cy - eyeY, cz - eyeZ);
+            var extent = new Vector3(half + radius, (high - low) * .5f + radius, half + radius);
+            bool any = RootRange(delta, extent, radius, inv, outer * outer, out bool all);
+            if (all) ++full; else if (!any) ++empty; else ++mixed;
+            if (all && !any) throw new Exception("Contradictory patch classification");
+            for (int k = 0; k < 64; ++k) {
+                // Include all eight extreme corners and the packed byte grid.
+                int u = k < 8 ? (k & 1) * 255 : rng.Next(256);
+                int v = k < 8 ? ((k >> 1) & 1) * 255 : rng.Next(256);
+                float rootY = k < 8 ? (k < 4 ? low : high) : low + Sample(high - low);
+                float dx = baseX + (u + .5f) * (step / 256f) - eyeX;
+                float dy = rootY - eyeY;
+                float dz = baseZ + (v + .5f) * (step / 256f) - eyeZ;
+                bool keep = !IsCollapsed(dx * dx + dy * dy + dz * dz, inv, outer * outer);
+                if ((all && !keep) || (!any && keep)) throw new Exception("Fade mismatch");
+            }
+        }
+        if (full == 0 || empty == 0 || mixed == 0) throw new Exception("Missing patch case");
+        Console.WriteLine($"GRASS_RANGE full={full} empty={empty} mixed={mixed} roots=3840000");
+    }
+"""
+
+
 def check_scope_cache():
     """Replay candidate IDs after culling. One decode per cold patch in a fixed view."""
     import os
@@ -146,18 +195,19 @@ def check_scope_cache():
         print("Scope selector execution skipped (dotnet SDK unavailable)")
         return
 
-    # Compile the production selector alone, without requiring a Unity install.
+    # Compile the production range and cache decisions without requiring a Unity install.
     start = source.index("private int SelectScopeSlot(")
     end = "\n        }"
     selector = source[start:source.index(end, start) + len(end)]
     program = """
 using System;
+using Mathf = System.MathF;
 class Replay {
     struct Slot { public int tile, patch; }
     Slot[] scopeSlots;
     uint[] scopeUse;
     uint scopePass;
-    """ + selector + """
+    """ + selector + grass_range_replay(source) + """
     int ReplayView(int capacity, int[] patches, int tiles) {
         scopeSlots = new Slot[capacity];
         scopeUse = new uint[capacity];
@@ -179,6 +229,7 @@ class Replay {
         return misses;
     }
     static void Main() {
+        CheckRootRange();
         var replay = new Replay();
         int[] dense = { """ + ",".join(map(str, patches)) + """ };
         int misses = replay.ReplayView(57, dense, 1);
@@ -316,6 +367,14 @@ def check_distant_grass():
     assert 0 < near_cut < .25 and far_margin > 0
     assert "farthestSq * inverseRangeSq < .2499f" in source
     assert "nearestSq * inverseRangeSq >= .25f && farthestSq <= drawRangeSq" in source
+    # A frustum edge does not imply a fade boundary. A complete patch
+    # centred at 40 m is in range even when the camera cuts through it.
+    patch = source.split("private void AppendPatch(", 1)[1].split("private int CuttingPlane(", 1)[0]
+    assert "if (!allInRange)" in patch, "Edge patches still test every root distance"
+    assert patch.index("if (!allInRange)") < patch.index("float dx = m.m03") < patch.index("IsCollapsed(")
+    assert "edge < 0 && allInRange" in patch
+    assert "if (!RootRange(" in patch and "cell.radius" in patch
+    assert "OutsidePlane(in m, in plane)" in patch and "OutsidePlane(in m, in second)" in patch
     assert "AppendFullyVisiblePatch(in cell, start);" in source
     assert "Array.Copy(resident, start, batch, visibleCount, first)" in source
     assert "Array.Copy(resident, start + first, batch, 0, remaining)" in source
