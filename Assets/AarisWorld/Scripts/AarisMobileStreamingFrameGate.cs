@@ -43,6 +43,7 @@ namespace Aaris.MapReview
         private static int turnStart = -1, lastTurn = -1;
 #if UNITY_ANDROID && !UNITY_EDITOR
         private static int turnProgressFrame = -1, lastInteractionBlock = -1;
+        private static int lastPressureBlock = -1, pressureBlockCount;
 
         // A hint to re-evaluate a denied district transition, never a claim.
         // Leave shot tails and slots already taken by other systems alone.
@@ -125,14 +126,29 @@ namespace Aaris.MapReview
                 currentWorkMask == 0)
             {
                 bool interaction = protectedThroughFrame >= turnProgressFrame;
-                bool pressure = pressureDecisionFrame == turnProgressFrame && pressureBlockedThisFrame;
-                // Retry only after an interaction and another blocked opening
-                // within two cycles. Pressure alone keeps its normal cadence.
-                // Restart the cycle at the retry, never bank missed slots.
-                if ((interaction || pressure) && lastInteractionBlock >= 0 &&
-                    turnProgressFrame - lastInteractionBlock <= 2 * TurnPeriod)
-                    turnStart = frame - (TurnPeriod - 1);
-                if (interaction) lastInteractionBlock = turnProgressFrame;
+                bool evaluated = pressureDecisionFrame == turnProgressFrame;
+                bool pressure = evaluated && pressureBlockedThisFrame;
+                bool retry = (interaction || pressure) && lastInteractionBlock >= 0 &&
+                    turnProgressFrame - lastInteractionBlock <= 2 * TurnPeriod;
+                if (interaction)
+                {
+                    // A burst may leave only one free frame after the full
+                    // pressure wait. Do not wait another cycle to try it.
+                    retry |= evaluated && consecutivePressureDeferrals >= MaximumPressureDeferralFrames;
+                    lastInteractionBlock = turnProgressFrame;
+                }
+                else if (pressure)
+                {
+                    // A periodic late present can hit every fifth frame even
+                    // without a shot. Shift only after three consecutive misses.
+                    pressureBlockCount = lastPressureBlock >= 0 &&
+                        turnProgressFrame - lastPressureBlock == TurnPeriod ? pressureBlockCount + 1 : 1;
+                    lastPressureBlock = turnProgressFrame;
+                    retry |= pressureBlockCount >= 3;
+                }
+                // Move the opportunity, never grant work here. All input,
+                // native, measured and pressure checks run again next frame.
+                if (retry) turnStart = frame - (TurnPeriod - 1);
             }
 #endif
             timingFrame = frame;
@@ -244,7 +260,8 @@ namespace Aaris.MapReview
                 {
                     turnStart = frame;
 #if UNITY_ANDROID && !UNITY_EDITOR
-                    lastInteractionBlock = -1;
+                    lastInteractionBlock = lastPressureBlock = -1;
+                    pressureBlockCount = 0;
 #endif
                 }
                 lastTurn = frame;
@@ -1263,7 +1280,8 @@ namespace Aaris.MapReview
             nativeReservationFrame = -1;
             frameStartTicks = 0;
             timingFrame = protectedThroughFrame = -1;
-            turnStart = lastTurn = turnProgressFrame = lastInteractionBlock = -1;
+            turnStart = lastTurn = turnProgressFrame = lastInteractionBlock = lastPressureBlock = -1;
+            pressureBlockCount = 0;
             protectedActivity = activity = priorActivity = FrameActivity.None;
             currentWorkMask = priorWorkMask = 0;
             peakWork = PreviousPeakWork = default;
