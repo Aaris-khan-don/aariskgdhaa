@@ -1,3 +1,11 @@
+## 2026-12-22 — Physics catch-up during sustained turns
+
+[PR #464](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/464) merged as 43475a1d1b2775accf179fb06ebaeefe8be4bf32 from b3e4894b8338079528cd3a23637ab902f1054f9f on d474158c7c02eece5cb23d13de8a3d41d08977b0. Verified remote main and clean audit checkout at tested tree d77d3c75dd87a3033d3a9558e64ad4046f8cc453. Five PR workflows, branch backup and seven main workflows passed. 131 local tests passed, one Mono-only skip. Native compile and photography skipped.
+
+A catch-up reservation can preempt every fifth turn opening before the pressure decision runs. Reconsider the next frame on repeated collisions without advancing a pending pressure wait or granting work directly. Record the third burst even if streaming can proceed. Android-defined gate fixture passed 63,037 checks, other defines 615 each. At 60/90/120 Hz the 90-frame VisualOut tests got 15 opportunities without fire and 11 with 26 shots. The separate C++ scheduling model had zero before in both examples. Three identical sweeps of 206,016 schedules each showed 1,246 formerly blocked cases progressing and none newly blocked. 225 lost one or two grants, gaps grew by up to six frames. No native activation timings, handset results or APK.
+
+Sync through #464 pending. Recent worker telemetry still shows Durable Objects free-tier request quota errors. Prior flight job unresolved with stale terminal heartbeat. Reconcile before recovery, verify live status, edits and LFS, fast-forward only if safe. Next check real VisualOut versus physics/shot markers, slow 50/100 ms cadence, and other native reservations at ClockTowerTown exits. Validate recording on/off, match restarts and thermal behavior on device.
+
 ## 2026-12-22 — Turn streaming under periodic late presents
 
 [PR #463](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/463) merged on e667b27ee8f1ce13d975cf07fd00ce18e1894f53 from b90608b97a12c9dd680963445c9b7aa474f21444 as d474158c7c02eece5cb23d13de8a3d41d08977b0. Verified merged status and both file hashes on main. Five PR workflows on the final head, branch backup and seven main workflows passed. Sync pending through #463.
