@@ -1,3 +1,13 @@
+## 2026-12-22 — Turn streaming under periodic late presents
+
+[PR #463](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/463) merged on e667b27ee8f1ce13d975cf07fd00ce18e1894f53 from b90608b97a12c9dd680963445c9b7aa474f21444 as d474158c7c02eece5cb23d13de8a3d41d08977b0. Verified merged status and both file hashes on main. Five PR workflows on the final head, branch backup and seven main workflows passed. Sync pending through #463.
+
+During sustained Android turns, repeated pressure on every fifth frame could deny every due request. Retry after three consecutive pressure-only misses or an interaction after the two-frame wait. All admission checks still run. 15 source regression tests and 61,846 Android gate assertions passed with 615 each for desktop and Editor defines. The production C# fixture confirmed 15 grants in 90 frames for late presents aligned at each 60/90/120 Hz display clock, plus the only available frame during a 24-shot 520 RPM case.
+
+Separate C++ scheduling replay started at 120 s. At 60/90/120 Hz, periodic aligned misses gave zero before and 15 after. Across the previous 10,830 modeled bursts, 2,603 gained grants and 8,227 tied. Zero grants fell from 163 to 141 (61 lacked an opening and 80 lost the available openings to pressure). The longest gap grew up to five frames in 39 cases with earlier grants. Two other schedules delayed an individual grant by up to four frames. A counterfactual ignoring turn reservations from frame index 4 still left 135 blocked. Three matching 600 s synthetic runs of 23 schedules with 15 s intervals. No phone FPS, Unity compilation or measured activation cost.
+
+The flight job still reports running past its budget with stale heartbeat and #454 recovery unconfirmed. Reconcile before terminal recovery or Unity. Preserve changes, verify checkout, hashes, Unity and LFS and fast-forward only when safe. Next correlate native ActivateVisual and fixed-step contention with the free opportunities. Keep all input and pressure fences. Normal 100-bot matches, three real Play Again restarts and handset profiling remain pending.
+
 ## 2026-12-22 — Equipped player weapon effects
 
 [PR #462](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/462) merged as e667b27ee8f1ce13d975cf07fd00ce18e1894f53 from tested head 4e1efc1e4778275d368dd8325430d8e766c75aeb on 37ec4e11cff297ca61336e63c6b3b5ab10f90346. Verified merged status, matching diff and both blobs on main. Three PR workflows, branch backup and five main workflows passed. Branch-specific native gate, AI native compile and photographer render job skipped.
