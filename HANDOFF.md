@@ -1,3 +1,15 @@
+## 2026-12-21 — Painted vegetation, camera replacement and resolution stability
+
+[PR #421](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/421) merged as 1fe722cf9d27bc25031cfd36291614b70d186ecd from b6a2071d28f5eb5d7c89e9f58643f2fcf877d113 on a072778016dc4f99e96064edb2c41075873f827d. The selected checkout fast-forwarded cleanly. HEAD, origin/main and canonical main matched the reviewed tree 234547ffdba6ec9e9d4f44b3b063434ceac8ab43. All 13 changed files matched. Eight PR, two branch push and eleven main push workflows succeeded.
+
+Six plant palettes fit the original six-byte root and 48-vertex budget. Bare twigs retain gaps and brown stems. Wind cutoff no longer turns the whole canopy toward the sky. A retired camera releases its building exclusions. The first flight budget can find terrain tiles without instancing. A corrupt CPU timer can no longer vote for a GPU-driven resolution drop.
+
+Unity 6000.3.26f1 software GLCore compared 12 plants from three directions at equal framing, 15 m and 45 m. The average absolute difference between the foreground mean RGB channels fell from 15.43 to 8.27 out of 255. Thirty-two of 36 pairs improved. A camera replacement test at 850 m recovered 1,040 foreground pixels after disabling or destroying the previous camera. The final seven-plant sweep, scope and turns passed. The new red bush fixture uses one plant per cell after a dense four-per-cell software rendering run stalled. Four island tiles produced 179,962 roots and 256 warmed submissions allocated zero managed bytes.
+
+The headless 30 and 60 Hz forest routes passed with zero reported camera jumps and an unrelated Editor QuickSearch startup exception. Android-defined release and development C# compilation passed. The merged checkout passed 337,519 diagnostics assertions, 740 visual policy checks, 56 fallback checks, mobile hot paths, foliage and 57 unit tests. No APK was requested or built.
+
+Pending handset validation includes recording through landing and fast turns, watching dense red foliage and the four less consistent colour pairs, and profiling the extra canopy vertex math. These Editor results do not establish device FPS or invisible changes in every lighting condition.
+
 ## 2026-12-21 — District visibility and building transitions
 
 [PR #418](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/418) merged as a072778016dc4f99e96064edb2c41075873f827d from ba3d172e6b3b5683ec6ffe8ad6dfcf45b1629b58 on 33bf1518ce28ef7544f6226852d52295ea9aad86. The selected checkout fast-forwarded cleanly. HEAD, origin/main and canonical main matched the tested tree 3cf2210d47feb133ab987728b4117fa3c05671e9. All 23 files matched. Eight PR checks, one branch push and eleven main push workflows passed.
