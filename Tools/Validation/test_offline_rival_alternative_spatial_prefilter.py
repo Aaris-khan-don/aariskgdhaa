@@ -32,18 +32,20 @@ class AlternativeRivalDormantPrefilter(unittest.TestCase):
     def test_native_transform_and_physical_los_stay_authoritative(self):
         for s in ("rivalSpatialRegistered[i] && bot.IsDormantAimInvisible",
                   "(rivalSpatialPositions[i] - origin).sqrMagnitude >=",
-                  "AarisOfflineRival.PlayerThreatBroadphaseRange", "float sqr = (bot.transform.position - origin).sqrMagnitude",
+                  "AarisOfflineRival.PlayerThreatBroadphaseRange", "float sqr = (target.position - origin).sqrMagnitude",
                   "if (sqr >= maxSqr) continue;", "if (slot >= AlternativeBudget) continue;",
                   "if (used < AlternativeBudget) used++;",
                   "bool openMuzzle = false;",
                   "!hunter.HasAlternativeSight(bot.transform, ref openMuzzle)"):
             self.assertIn(s,SCAN)
-        self.assertLess(SCAN.index("rivalSpatialRegistered[i] &&"),
-                        SCAN.index("bot.transform == blocked"))
-        self.assertLess(SCAN.index("bot.transform == blocked"),
-                        SCAN.index("float sqr = (bot.transform.position"))
-        self.assertLess(SCAN.index("float sqr = (bot.transform.position"),
-                        SCAN.index("hunter.HasAlternativeSight(bot.transform, ref openMuzzle)"))
+        stages = ("ReferenceEquals(bot, null)", "rivalSpatialRegistered[i] &&",
+                  "(rivalSpatialPositions[i] - origin).sqrMagnitude >=",
+                  "bot == null || bot == hunter || !bot.IsAlive",
+                  "Transform target = bot.transform;", "target == blocked",
+                  "float sqr = (target.position", "hunter.HasAlternativeSight(bot.transform, ref openMuzzle)")
+        offsets = [SCAN.index(stage) for stage in stages]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertEqual(SCAN.split("bool openMuzzle = false;", 1)[0].count("bot.transform"), 1)
         self.assertIn("IsDormantAimInvisible => centrallyDormant && !lastCameraRelevant",SRC)
         self.assertIn("rivalSpatialPositions[slot] = position;",SRC)
 

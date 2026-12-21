@@ -96,6 +96,58 @@ class ModelIndex:
 
 
 class SpatialRivalIndexContract(unittest.TestCase):
+    def test_noise_distance_precedes_unity_checks(self):
+        noise = DIRECTOR.split("internal void ReportPlayerNoise(", 1)[1].split(
+            "private bool IsPlayerKill(", 1)[0]
+        steps = ("bool loud = range > 6f;", "now < nextShotSound", "nextShotSound = now + .12f",
+                 "float rangeSquared = range * range;", "rivalSpatialKeys[i] != key",
+                 "!rivalSpatialRegistered[i]", "(rivalSpatialPositions[i] - origin).sqrMagnitude <= rangeSquared",
+                 "var bot = rivals[i]", "if (bot != null) bot.HearPlayer(origin, now, loud)")
+        offsets = [noise.index(step) for step in steps]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertNotIn("bot.IsAlive", noise)
+        hear = RIVAL.split("internal void HearPlayer(", 1)[1].split("internal static bool InPlayerView", 1)[0]
+        self.assertLess(hear.index("if (!IsAlive || !AarisTacticalSoundQueue.Finite(origin)) return;"),
+                        hear.index("contactSearch.Hear("))
+
+    def test_noise_order_and_health_checks_across_cell_edges(self):
+        rng = random.Random(65055)
+        for radius in (5.5, 65.0):
+            for center in (-110., -.01, 0., 109.99, 110.):
+                index = ModelIndex()
+                for i in range(100):
+                    index.set(i, (center + rng.uniform(-95, 95), rng.uniform(-6, 6),
+                                  center + rng.uniform(-95, 95)))
+                    index.alive[i] = i % 7 != 0
+                index.set(1, (center, radius, center))
+                index.set(2, (center, radius + .01, center))
+                index.set(3, (center, 0., center))
+                index.alive[3] = False
+                old, new = [], []
+                previous_checks = current_checks = 0
+                cells = range(cell(center - radius), cell(center + radius) + 1)
+                for x in cells:
+                    for z in cells:
+                        i = index.head[signed_hash(x, z)]
+                        while i >= 0:
+                            if index.key[i] == (x, z):
+                                dx, y, dz = index.pos[i]
+                                inside = (dx-center)**2 + y*y + (dz-center)**2 <= radius**2
+                                previous_checks += 1
+                                if index.alive[i] and inside:
+                                    previous_checks += 1  # HearPlayer checks again
+                                    old.append(i)
+                                if inside:
+                                    current_checks += 1
+                                    if index.alive[i]:
+                                        new.append(i)
+                            i = index.nxt[i]
+                self.assertEqual(new, old)
+                self.assertIn(1, new)
+                self.assertNotIn(2, new)
+                self.assertNotIn(3, new)
+                self.assertLess(current_checks, previous_checks)
+
     def test_one_time_shared_arrays_and_no_all_roster_scan_in_query(self):
         self.assertIn("private const int RivalSpatialBuckets = 256;", DIRECTOR)
         self.assertIn("private readonly int[] rivalBucketHeads =", DIRECTOR)
