@@ -127,8 +127,13 @@ namespace Aaris.MapReview
             {
                 bool interaction = protectedThroughFrame >= turnProgressFrame;
                 bool evaluated = pressureDecisionFrame == turnProgressFrame;
+                // Fixed-step catch-up claims the slot before a due visual
+                // reaches the pressure check. Count that missed opening too,
+                // but not the third burst that permits streaming progress.
+                bool catchupHeld = physicsBurstFrame == turnProgressFrame &&
+                    consecutivePhysicsCatchupDeferrals > 0;
                 bool pressure = evaluated && pressureBlockedThisFrame;
-                bool retry = (interaction || pressure) && lastInteractionBlock >= 0 &&
+                bool retry = (interaction || pressure || catchupHeld) && lastInteractionBlock >= 0 &&
                     turnProgressFrame - lastInteractionBlock <= 2 * TurnPeriod;
                 if (interaction)
                 {
@@ -137,10 +142,12 @@ namespace Aaris.MapReview
                     retry |= evaluated && consecutivePressureDeferrals >= MaximumPressureDeferralFrames;
                     lastInteractionBlock = turnProgressFrame;
                 }
-                else if (pressure)
+                else if (pressure || (catchupHeld && consecutivePressureDeferrals == 0))
                 {
-                    // A periodic late present can hit every fifth frame even
-                    // without a shot. Shift only after three consecutive misses.
+                    // Periodic late presents or physics reservations can hit
+                    // every fifth frame. Shift after three consecutive misses.
+                    // A physics-only miss must not advance a separate, still
+                    // pending pressure wait on an already overloaded phone.
                     pressureBlockCount = lastPressureBlock >= 0 &&
                         turnProgressFrame - lastPressureBlock == TurnPeriod ? pressureBlockCount + 1 : 1;
                     lastPressureBlock = turnProgressFrame;
@@ -1429,6 +1436,8 @@ namespace Aaris.MapReview
                 consecutivePhysicsCatchupDeferrals = 0;
                 return;
             }
+            // Attribute all bursts, including those that overlap streaming.
+            MarkActivity(FrameActivity.Physics);
             physicsBurstFrame = frame;
             if (consecutivePhysicsCatchupDeferrals >= MaximumPhysicsCatchupDeferrals)
             {
@@ -1437,7 +1446,6 @@ namespace Aaris.MapReview
             }
             consecutivePhysicsCatchupDeferrals++;
             PhysicsCatchupDeferredFrames++;
-            MarkActivity(FrameActivity.Physics);
             nativeReservationFrame = frame;
             claimedFrame = frame;
 #endif
