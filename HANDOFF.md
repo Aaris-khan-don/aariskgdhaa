@@ -1,3 +1,11 @@
+## 2026-12-21 — Rival hearing and blocked shots
+
+[PR #436](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/436) merged as 2d73f34383b30f6402e44b45225cc59490b36dd4 from 27378e536f890e81d1e94da059e3f4a844af5d8d on ec5348bfcce684c23e18ae12ecb89c140bfe3841. Verified remote main and the clean detached Codespace at that SHA, with 2,020 hydrated LFS paths.
+
+ReportPlayerNoise now checks distance before accessing Unity objects. HearPlayer retains the health check. TryFindVisibleRivalAlternative rejects distant dormant candidates before Unity checks and reads the candidate Transform once for ranking. 259 focused Python tests passed. Five GitHub workflows passed, one branch-specific gate skipped. Compiled 119 runtime sources with Unity Roslyn and saved Android and Editor response files. Three unused-field Editor warnings outside the change.
+
+Extracted old/new C# methods on Mono with stand-in actors gave identical ordered hearing responses in 1,000 seeded 100-slot layouts per radius (paired events at the same timestamp). IsAlive calls went from 126,764 to 2,160 for sprint and 77,597 to 17,564 for firing. In 2,000 blocked-shot layouts with simulated sight, identical outcomes, Transform getter calls went from 125,290 to 67,502. No handset, PlayMode or frame-time result. Next check simultaneous cover queries triggered by loud gunfire in crowded towns, and profile p95/p99 on Android with and without recording.
+
 ## 2026-12-21 — Uneven Android frames and scoped grass work
 
 [PR #435](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/435) merged as ec5348bfcce684c23e18ae12ecb89c140bfe3841 from 99cfa79feeadb6cc1d8f651107f724d0f434cf8a on d66486700732495074fdf6b9cd224db62935c661. The existing detached Codespace fast-forwarded to the same revision as origin/main, with a clean Git status and 2,020 hydrated LFS paths.
