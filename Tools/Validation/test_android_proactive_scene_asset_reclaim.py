@@ -46,7 +46,8 @@ class AndroidProactiveSceneAssetReclaimTests(unittest.TestCase):
         decision = STREAMER.split("bool retiringTravelPrefetch = ", 1)[1].split(";", 1)[0]
         self.assertIn("staleTravelCell >= 0 && unloadCell < 0 && !loadIsUrgent", decision)
         self.assertIn("memoryPressure ||", decision)
-        camera = STREAMER.split("if (cameraWarmCanYield &&", 1)[1].split("Chunk warm =", 1)[0]
+        start = STREAMER.index("if (cameraWarmCanYield &&")
+        camera = STREAMER[start:STREAMER.index("Chunk warm =", start)]
         self.assertIn("unloadCell < 0 && !loadIsUrgent", camera)
         self.assertIn("memoryPressure ||", camera)
         self.assertIn("(retiringCameraPrefetch || retiringTravelPrefetch) && !memoryPressure", STREAMER)
@@ -117,17 +118,20 @@ class AndroidProactiveSceneAssetReclaimTests(unittest.TestCase):
         self.assertNotIn("GC.Collect", low)
 
     def test_no_visual_quality_or_gameplay_reduction(self):
-        combined = PRESSURE + "\n" + RUNTIME[RUNTIME.index("SceneRetirementCalmSeconds"):
-                                              RUNTIME.index("#if UNITY_EDITOR || DEVELOPMENT_BUILD")]
-        for token in (
-            "renderScale =",
-            "treeDistance =",
-            "detailObjectDistance =",
-            "shadowDistance =",
-            "QualitySettings.SetQualityLevel",
-            "Application.targetFrameRate =",
-        ):
-            self.assertNotIn(token, combined)
+        # Scan the actual critical and proactive reclaim paths. The first
+        # development-build directive follows the constants, before Update.
+        start = RUNTIME.index("bool receivedLowMemory = lowMemoryPending;",
+                              RUNTIME.index("private void Update()"))
+        end = RUNTIME.index("if (assetUnloadCompletionReportPending &&", start)
+        cleanup = RUNTIME[start:end]
+        self.assertIn("if (criticalAssetCleanupPending)", cleanup)
+        self.assertIn("if (proactiveAssetCleanupPending &&", cleanup)
+        self.assertEqual(cleanup.count("Resources.UnloadUnusedAssets()"), 2)
+        combined = PRESSURE + "\n" + cleanup
+        self.assertNotRegex(combined, r"\b(?:renderScale|treeDistance|treeBillboardDistance|"
+                            r"detailObjectDistance|shadowDistance|lodBias|targetFrameRate)\s*"
+                            r"(?:[*/+\-]?=(?!=)|\+\+|--)")
+        self.assertNotIn("QualitySettings.SetQualityLevel", combined)
 
 
 if __name__ == "__main__":

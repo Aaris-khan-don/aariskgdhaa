@@ -88,6 +88,13 @@ namespace Aaris.MapReview
 
         private static void BeforeCamera(ScriptableRenderContext context, Camera view)
         {
+            // A camera can be retired after the budget update but before
+            // culling. Release its exclusions before filtering other views.
+            if (groundCamera == null || (view != groundCamera && !groundCamera.isActiveAndEnabled))
+            {
+                LimitDistantProxies(false, default(Vector3));
+                return;
+            }
             if (view != groundCamera) return;
             if (view.orthographic || !(view.fieldOfView >= 50f && view.aspect > 0f))
             {

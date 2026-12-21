@@ -1903,6 +1903,18 @@ static class MobileDiagnosticsTests
             Require(f.timingSamples == 3 && f.cpuLimitedSamples == 2 &&
                 f.cpuMainTimeTotalMs == 32d && f.cpuRenderTimeTotalMs == 40d &&
                 f.gpuFrameTimeTotalMs == 52d, "Invalid secondary timer poisoned accumulated means");
+            // A surviving timer can prove CPU saturation, but a fast one
+            // cannot rule out a stall on the thread with a corrupt counter.
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity,
+                -2d, 180d, 220d })
+            {
+                var uncertain = new TimingFixture();
+                uncertain.Capture(bad, 12d, 10d);
+                uncertain.Capture(10d, 12d, bad);
+                Require(uncertain.timingSamples == 2 && uncertain.gpuLimitedSamples == 0 &&
+                    uncertain.cpuLimitedSamples == 0 && uncertain.gpuFrameTimeTotalMs == 24d,
+                    "A corrupt CPU counter voted for reducing resolution");
+            }
         }
     }
 

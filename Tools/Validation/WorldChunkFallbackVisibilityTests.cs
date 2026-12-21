@@ -26,6 +26,7 @@ namespace UnityEngine
     public class Camera
     {
         public Transform transform = new Transform();
+        public bool isActiveAndEnabled = true;
         public float fieldOfView = 60, aspect = 1.8f;
         public bool orthographic;
         public float facing = 1, offset;
@@ -370,6 +371,20 @@ internal static class WorldChunkFallbackVisibilityTests
         AarisChunkHlodGroup.LimitOutsideView(otherLens);
         RenderPipelineManager.Render(otherLens);
         Assert(proxy.forceRenderingOff && RenderPipelineManager.Subscribers == 1, "Camera replacement failed");
+        RenderPipelineManager.Render(lens);
+        Assert(proxy.forceRenderingOff && RenderPipelineManager.Subscribers == 1,
+               "An auxiliary view released the active gameplay camera's limit");
+        // The gameplay camera can disappear between LateUpdate and culling.
+        // The next camera must see the skyline even before another budget tick.
+        otherLens.isActiveAndEnabled = false;
+        RenderPipelineManager.Render(lens);
+        Assert(!proxy.forceRenderingOff && !AarisChunkHlodGroup.Limited &&
+               RenderPipelineManager.Subscribers == 0, "Inactive camera left a stale skyline exclusion");
+        otherLens.isActiveAndEnabled = true;
+        AarisChunkHlodGroup.LimitOutsideView(otherLens);
+        RenderPipelineManager.Render(otherLens);
+        Assert(proxy.forceRenderingOff && RenderPipelineManager.Subscribers == 1,
+               "Could not resume exclusions on camera reactivation");
         otherLens.fieldOfView = 28;
         RenderPipelineManager.Render(otherLens);
         Assert(!proxy.forceRenderingOff && RenderPipelineManager.Subscribers == 0, "Late zoom kept exclusions");

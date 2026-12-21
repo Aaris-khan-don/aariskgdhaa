@@ -345,9 +345,36 @@ public static class AarisDistantGrassQA
                 }
             }
 
+            // Compare the same patch with equal framing. Ignore the blue
+            // background and its antialiased edges. Green minus red catches
+            // brown stems or neutral flowers turning into green canopies.
+            void CheckPalette(string plant)
+            {
+                float GreenMinusRed(int metres)
+                {
+                    Sample(plant + "Colour", metres, 0f, false);
+                    long total = 0;
+                    int count = 0;
+                    foreach (Color32 c in image.GetPixels32())
+                    {
+                        if (c.b >= 105 || c.r + c.g <= 20) continue;
+                        total += c.g - c.r;
+                        count++;
+                    }
+                    Check(count > 32, "No foreground colour for " + plant);
+                    return (float)total / count;
+                }
+                float close = GreenMinusRed(15), distant = GreenMinusRed(45);
+                Debug.Log($"AARIS_GRASS_PALETTE plant={plant} close={close:F2} far={distant:F2}");
+                Check(Math.Abs(close - distant) < 10f, "Changed colour family " + plant);
+                if (plant == "Bush_Twig")
+                    Check(distant < 0f, "Bare branches turned green");
+            }
+
             int[] before = Sweep("native", false);
             Call(layer, "OnEnable");
             int[] after = Sweep("mobile", false);
+            CheckPalette("Grass_B");
             int[] widePixels = Sweep("wide", true);
             Check(before[1] > 100 && Math.Abs(before[1] - after[1]) < before[1] * .05f,
                 "Near grass changed");
@@ -394,20 +421,32 @@ public static class AarisDistantGrassQA
             Check(Sample("disabled", 50, 0, false) == 0, "Camera callback leaked");
             Check(Shader.GetGlobalFloat("_AarisPaintedCanopies") == 0f, "Left painted bushes shortened");
 
-            foreach (string name in new[] { "GrassDry_A", "Bush_A", "Fern_A" })
+            foreach (string name in new[] { "GrassDry_A", "Bush_A", "Fern_A", "Bush_Red", "Heather_B", "Bush_Twig" })
             {
                 var plant = Array.Find(prototypes, p => p.prototype && p.prototype.name == name && p.useInstancing);
                 Check(plant != null, "Missing production detail " + name);
                 Object.DestroyImmediate(layer.gameObject);
                 data.detailPrototypes = new[] { plant };
-                data.SetDetailLayer(0, 0, 0, counts);
+                // Keep the same 16 cells for the large red canopy. Use
+                // one native bush per cell to avoid stacking four meshes
+                // over a single distant root in the near-field reference.
+                var planting = counts;
+                if (name == "Bush_Red")
+                {
+                    planting = new int[64, 64];
+                    for (int z = 31; z <= 32; ++z)
+                        for (int x = 28; x < 36; ++x) planting[z, x] = 1;
+                }
+                data.SetDetailLayer(0, 0, 0, planting);
                 tile.Flush();
+                Debug.Log($"AARIS_GRASS_COMPARE plant={name}");
                 int close = Sample(name + "Native", 10, 0, false);
                 layer = AarisDistantGrassBake.Prepare(scene);
                 Check(layer, "Unrepresented detail " + name);
                 Call(layer, "OnEnable");
                 int near = Sample(name, 10, 0, false);
                 Check(close > 100 && Math.Abs(near - close) < close * .05f, "Lost close detail " + name);
+                CheckPalette(name);
                 int[] path = Sweep(name, false);
                 for (int i = 0; i < Stops.Length; ++i)
                     if (Stops[i] <= 60) Check(path[i] > 0, "Missing " + name + " at " + Stops[i]);

@@ -124,17 +124,32 @@ def check_distant_grass():
     assert "m.m20 = -m.m02;" in source and "m.m00 = m.m22 =" in source
     assert "UNITY_MATRIX_M[0].z != 0.0 ? input.crownOS : input.positionOS" in shader
     assert "UNITY_MATRIX_M[0].x + UNITY_MATRIX_M[0].z < 0.0" in shader
-    for dry, shrub, red in [(False, False, False), (True, False, False),
-                            (False, True, False), (True, True, False), (False, True, True)]:
-        for w in (1, 63, 127):
+    assert 'name == "Bush_Twig"' in bake and 'name.StartsWith("Heather_"' in bake
+    assert 'diagonal[i] = name == "Bush_Red" || heather;' in bake
+    assert "shrub && !diagonal ? 0f : signedAxis" in source
+    assert "m.m02 = diagonal ? axis : shrub ? signedAxis : 0f;" in source
+    assert "if (UNITY_MATRIX_M[0].z < 0.0)" in shader and "blade.y = input.positionOS.y;" in shader
+    assert "else if (UNITY_MATRIX_M[0].x < 0.0)" in shader
+    # Independent axis signs distinguish all six families. A nearly zero
+    # width must never change the shape, dry grass or red bush decoding.
+    profiles = [
+        (False, False, False, (1, 0)), (False, False, True, (-1, 0)),
+        (True, False, False, (0, 1)), (True, False, True, (0, -1)),
+        (True, True, False, (1, 1)), (True, True, True, (-1, 1)),
+    ]
+    for shrub, diagonal, alternate, signs in profiles:
+        for w in range(1, 128):
             for h in (1, 63 if shrub else 127):
-                width_code = w | (128 if dry else 0)
-                height_code = h | (128 if shrub else 0) | (64 if red else 0)
+                width_code = w | (128 if alternate else 0)
+                height_code = h | (128 if shrub else 0) | (64 if diagonal else 0)
                 width = (width_code & 127) * (6.4 if height_code >= 128 else 1.6) / 127
-                axis = width / math.sqrt(2) if height_code >= 192 else (-width if width_code >= 128 else width)
-                x = 0 if 128 <= height_code < 192 else axis
-                z = axis if height_code >= 128 else 0
-                assert (z != 0, x + z < 0, z != 0 and x != 0) == (shrub, dry, red)
+                axis = width / math.sqrt(2) if height_code >= 192 else width
+                signed = -axis if width_code >= 128 else axis
+                x = 0 if 128 <= height_code < 192 else signed
+                z = axis if height_code >= 192 else signed if height_code >= 128 else 0
+                assert ((x > 0) - (x < 0), (z > 0) - (z < 0)) == signs
+                assert (z != 0, x + z < 0, z != 0 and x > 0) == (
+                    shrub, alternate and not diagonal, diagonal and not alternate)
                 assert math.isclose(x*x + z*z, width*width)
                 assert height_code & (63 if shrub else 127) == h
     # Each axis wraps independently. No two patches in the live window can
@@ -1372,6 +1387,10 @@ def check_canopy_math():
                  "2.0 * min(dot(n, crown), 0.0)", "dot(projected, projected)",
                  "MotionFade - 0.64", "fade >= 0.999"):
         assert term in hlsl
+    # Finishing the wind animation must not turn all leaf normals skyward.
+    assert "float fade = saturate(DistanceFade);" in hlsl
+    assert "lerp(Profile.x, 1.0, far)" in hlsl
+    assert "volume = AarisUnitOr(gradient," in hlsl
     assert not any(s in hlsl for s in ("SAMPLE_TEXTURE", "tex2D", "sin(", "cos(", "pow(", "Raycast", "ComputeBuffer"))
     def dot(a, b): return sum(x*y for x,y in zip(a,b))
     def add(a,b): return tuple(x+y for x,y in zip(a,b))

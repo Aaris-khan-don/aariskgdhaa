@@ -28,6 +28,16 @@ Shader "Aaris/Distant Grass"
             float nearFade = smoothstep(0.25, 1.0, d2 * _AarisGrassInvRangeSq);
             float farFade = 1.0 - smoothstep(50.0 * 50.0, 72.0 * 72.0, d2);
             float3 blade = UNITY_MATRIX_M[0].z != 0.0 ? input.crownOS : input.positionOS;
+            // Bare twigs have a narrow foot and splayed tips. Retain
+            // height without drawing a closed crown across the dry stems.
+            if (UNITY_MATRIX_M[0].z < 0.0)
+            {
+                // Offset the two sides of each stem inward. Use the
+                // original radial spread for the tips and flowing gaps.
+                blade.xz = input.positionOS.xz * .48 +
+                    blade.xz * (input.positionOS.y > 0.0 ? .22 : -.31);
+                blade.y = input.positionOS.y;
+            }
             // A shrinking clump loses width and height together. Bring its
             // replacement in slightly faster to keep coverage even midway.
             float weight = nearFade * (2.0 - nearFade) * farFade;
@@ -64,15 +74,30 @@ Shader "Aaris/Distant Grass"
                 // Match the orientation codes in Fill. Material and rest
                 // height stay independent of distance and camera rotation.
                 bool bush = UNITY_MATRIX_M[0].z != 0.0;
+                // Use the original plant family throughout the handoff.
+                // Lighting and fog still come from the current scene.
                 half dry = UNITY_MATRIX_M[0].x + UNITY_MATRIX_M[0].z < 0.0 ? 1.0h : 0.0h;
-                half3 baseLeaf = lerp(half3(.037, .071, .015), half3(.085, .062, .025), dry);
-                half3 tip = lerp(half3(.19, .255, .062), half3(.39, .30, .115), dry);
+                half3 baseLeaf = lerp(half3(.045, .083, .033), half3(.079, .059, .032), dry);
+                half3 tip = lerp(half3(.214, .289, .120), half3(.368, .29, .139), dry);
                 half height = bush ? input.crownOS.y : input.positionOS.y;
                 half3 leaf = lerp(baseLeaf, tip, saturate(height + .06h));
-                if (bush && UNITY_MATRIX_M[0].x != 0.0)
-                    leaf = lerp(half3(.027, .015, .009), half3(.19, .085, .037), height);
+                if (bush)
+                {
+                    leaf = lerp(half3(.030, .038, .021), half3(.142, .176, .081), height);
+                    if (UNITY_MATRIX_M[0].z < 0.0)
+                        leaf = lerp(half3(.026, .021, .021), half3(.105, .082, .073), height);
+                    else if (UNITY_MATRIX_M[0].x > 0.0)
+                        leaf = lerp(half3(.023, .016, .012), half3(.154, .083, .052), height);
+                    else if (UNITY_MATRIX_M[0].x < 0.0)
+                        leaf = lerp(half3(.023, .023, .017), half3(.096, .096, .062), height);
+                }
                 Light sun = GetMainLight();
-                half3 light = SampleSH(half3(0, 1, 0)) + sun.color * saturate(sun.direction.y) * .61h;
+                // The sides of a round crown still receive a low sun.
+                // Keep the direct term zero when the sun is below the horizon.
+                half up = saturate(sun.direction.y);
+                half grazing = 1.0h - up;
+                half direct = bush ? .46h * (1.0h - grazing * grazing * grazing) : .61h * up;
+                half3 light = SampleSH(half3(0, 1, 0)) + sun.color * direct;
                 half3 colour = leaf * (.83h + .32h * variation) * light;
                 o.tint = MixFog(colour, ComputeFogFactor(o.positionCS.z));
                 return o;
