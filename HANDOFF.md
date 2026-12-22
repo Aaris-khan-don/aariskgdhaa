@@ -1,3 +1,11 @@
+## 2026-12-22 — #504 first ground frame and ordered supply queries, integration in progress
+
+[PR #504](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/504) head 2e359492832ab50a29a7c3fa2fc37dbfaeb65e92 on 3bb80f15e403298c89c7f84d89923257af9a86b3. Avoid duplicate edits. Four PR and two branch workflows passed. Validating combined tree 2cf1be3968a68336d0e2c97cd417c9f09873c0d9 on 8e557d5b1c7d9347a053dc4c750e34b6b7028a73 after #505–511 including the HUD placement changes. Pending hydrated checks, integrated combat and forest runs, merge, verification and sync.
+
+In disposable headless Unity, forcing the drop at 6 or 24 changed the expensive first on-foot frame to 7 (42.62 ms) or 25 (45.35). Keeping landing at 6 while delaying observation until 24 left f7 at 43.82. Simultaneous first use of HUD, loot, audio and movement. The trace on 955 supply points showed the fixed grid is only a small part of it. Original versus final Mono replay per 256 ordered queries 32,768 to 0 allocated bytes. Identical counts and order. An intermediate slower cold variant was discarded.
+
+Original base and candidate compact headless combat in ABBA order, fixed seeds 123476 and different shot counts. All four passed. Loaded n=1801 each, p50/95/99/max 16.665/16.742/16.771/21.514 vs 16.666/16.736/16.765/21.354 ms. None over 33.33. F7 124045 to 123797 raw bytes each pair but 41.32/43.29 vs 42.22/43.69 ms. LoadedWarmup 3 vs 4 over 33.33. No full-frame or Android speedup established.
+
 ## 2026-12-22 — Blocked terrain retries on partial zoom
 
 [PR #511](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/511) tested head 2b5963b207d9f8abd582716eb59a19d095f38773 on 34abf30f32c6d567858a15f0c51d3e31a3412534, squash 8e557d5b1c7d9347a053dc4c750e34b6b7028a73. Clean fast-forward on the selected checkout, both file digests and tree 05df28e7a5e1fc60e3a45b28eb82d43eb50ac90d verified. 2,020 LFS hashes checked. Five PR workflows and branch backup passed, all seven main workflows green. No APK.
