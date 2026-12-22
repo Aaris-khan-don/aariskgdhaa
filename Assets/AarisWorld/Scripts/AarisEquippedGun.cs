@@ -156,6 +156,11 @@ namespace Aaris.MapReview
         // complete a reload and must remain on the normal gameplay path.
         internal bool CanFireThisFrame(float now) =>
             now >= nextFire && (magazine > 0 || (reloading && reserve > 0 && now >= reloadUntil));
+        // An empty reload cannot be interrupted by fire. Leave a loaded
+        // reload cancellable and let TryFire transfer rounds at the deadline.
+        internal bool WaitingForEmptyReload =>
+            reloading && magazine == 0 && Time.time < reloadUntil;
+
         internal void BreakAutomaticCadence()
         {
             automaticCadence = false;
