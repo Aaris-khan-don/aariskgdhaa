@@ -594,7 +594,7 @@ namespace Aaris.MapReview
             explosionVoice[selected] = explosion;
             if (local)
             {
-                UpdateLocalHeadroom(now, 0f);
+                UpdateLocalHeadroom(now, 0f, selected);
                 voice.volume = gain * localMixScale;
             }
             else
@@ -610,12 +610,15 @@ namespace Aaris.MapReview
             voice.Play();
         }
 
-        private void UpdateLocalHeadroom(double now, float recovery)
+        private void UpdateLocalHeadroom(double now, float recovery, int startingVoice = -1)
         {
             float total = 0f;
             double deadline = double.PositiveInfinity;
             for (int i = 0; i < LocalVoiceCount; i++)
             {
+                // Zero means never started or already retired. Only a live
+                // reservation reaching its deadline can have a DSP tail.
+                if (voiceUntil[i] <= 0d) continue;
                 if (voiceUntil[i] <= now)
                 {
                     if (voices[i] == null || !voices[i].isPlaying)
@@ -632,8 +635,9 @@ namespace Aaris.MapReview
             if (next != localMixScale)
             {
                 localMixScale = next;
+                // OneShot applies the final gain to the starting voice before Play.
                 for (int i = 0; i < LocalVoiceCount; i++)
-                    if (voiceUntil[i] > now && voices[i] != null)
+                    if (i != startingVoice && voiceUntil[i] > now && voices[i] != null)
                         voices[i].volume = voiceGains[i] * localMixScale;
             }
             nextWorldMixAt = now;
