@@ -1024,7 +1024,8 @@ namespace Aaris.MapReview.Editor
             // list owns a spatial index. Otherwise StreamMedicalSites returns
             // before exercising either the denied or successful pickup path.
             Type indexType = typeof(AarisOfflineTacticalHUD).GetField("medicalSiteIndex", Private).FieldType;
-            object medicalIndex = Activator.CreateInstance(indexType, Private, null, new object[] { 1, 64d }, null);
+            // Reflection needs the full signature, including the same island-point mode as PrepareMedicalSites.
+            object medicalIndex = Activator.CreateInstance(indexType, Private, null, new object[] { 1, 64d, true }, null);
             Call(medicalIndex, "Add", 0, visual.transform.position.x,
                 visual.transform.position.z, 0f, 0f);
             Set(hud, "medicalSiteIndex", medicalIndex);
