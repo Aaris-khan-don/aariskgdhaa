@@ -1367,8 +1367,9 @@ namespace Aaris.MapReview
             if (scopedVegetationTier == 0)
                 worldBudget.BlendWideGrass(compactGrass, appliedCompactGrass || vegetationRecoveryPending);
             compactGrass &= worldBudget.CompactGrassReady;
-            bool changed = vegetationRecoveryPending || busy != appliedBusyView || compactGrass != appliedCompactGrass ||
+            bool profileChanged = busy != appliedBusyView || compactGrass != appliedCompactGrass ||
                 highView != appliedHighView || critical != appliedCriticalView || meadow != appliedMeadow;
+            bool changed = vegetationRecoveryPending || profileChanged;
             float now = Time.unscaledTime;
             // An aim begun just after an idle poll used to wait up to
             // 160 ms before even requesting the first tile. The stored
@@ -1389,6 +1390,11 @@ namespace Aaris.MapReview
                     desired = ScopedVegetationTier(zoom, camera.fieldOfView, camera.aspect,
                         scopedVegetationTier);
             }
+            // On release the animated lens stays narrow for several frames.
+            // Keep existing coverage until its normal exit threshold, but do
+            // not start or continue growing tiles for an abandoned sight.
+            bool releasing = desired != 0 && !scopedViewPlayer.AimRequested;
+            if (releasing && desired > scopedVegetationTier) desired = scopedVegetationTier;
             // Poll the wide view slowly, but retry a blocked narrow lens on
             // the next frame. Recompute the tier in case the player unscopes.
             if (desired == 0) nextScopedViewCheck = now + 0.16f;
@@ -1402,6 +1408,8 @@ namespace Aaris.MapReview
             // Growing the native view is optional work. Shrink immediately
             // when the scope closes, the frustum widens or the phone heats up.
             // Finish a pressure transition before admitting a zoom expansion.
+            bool retarget = vegetationRecoveryPending && !profileChanged &&
+                scopedVegetationTier == 1 && desired == 2;
             if (changed && desired > scopedVegetationTier) desired = scopedVegetationTier;
             // Light swipes mark a turn without taking the interaction slot.
             // Hold the first tile to the same turn rule as the remaining ones.
@@ -1415,10 +1423,21 @@ namespace Aaris.MapReview
             // A narrow lens can request its first tile on a slow frame. Give
             // the remaining tiles the same chance or the first stays alone
             // forever at 15-20 FPS and the shared fade never reaches the scope.
-            bool allowRecovery = !recovering ||
-                (!worldBudget.TerrainRecoveryPending && !worldBudget.ExpandedThisFrame &&
-                    (desired != 0 || !worldPressure.RecoveryBlocked) &&
-                    !AarisMobileStreamingFrameGate.CameraTurning && TryClaimWorldBudgetWork(true));
+            bool allowRecovery = !recovering;
+            if (recovering && !releasing && !worldBudget.TerrainRecoveryPending && !worldBudget.ExpandedThisFrame &&
+                (desired != 0 || !worldPressure.RecoveryBlocked) && !AarisMobileStreamingFrameGate.CameraTurning)
+            {
+                // The lens can pass the medium tier before its fourth tile.
+                // Only a fresh speculative grant can promote the target. If
+                // denied, the original medium continuation remains eligible.
+                if (retarget && !worldPressure.RecoveryBlocked && worldBudgetWorkFrame != Time.frameCount &&
+                    TryClaimWorldBudgetWork(false))
+                {
+                    desired = 2;
+                    allowRecovery = true;
+                }
+                else allowRecovery = TryClaimWorldBudgetWork(true);
+            }
             if (!allowRecovery) worldPressure.DeferRecovery();
             int firstTile = allowRecovery && !highView && (desired > scopedVegetationTier ||
                 (recovering && desired == 0 && !busy)) ? PreferredFoliageTile(camera, desired) : 0;
