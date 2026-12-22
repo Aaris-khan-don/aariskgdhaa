@@ -540,8 +540,11 @@ namespace Aaris.MapReview
                 subtree.GetComponentsInChildren<MeshFilter>(true, filters);
                 foreach (var filter in filters)
                 {
-                    if (filter == null || filter.sharedMesh == null ||
-                        filter.sharedMesh.vertexCount == 0) continue;
+                    if (filter == null) continue;
+                    // Read each native mesh reference once per query. A streamed
+                    // model can replace its mesh before the next fit.
+                    Mesh mesh = filter.sharedMesh;
+                    if (mesh == null || mesh.vertexCount == 0) continue;
                     // Imported FBXs can contain disabled helper/LOD meshes that
                     // are much larger than the visible shell. Fitting collider,
                     // lamps and wheels to those hidden bounds makes cars tiny or
@@ -550,7 +553,7 @@ namespace Aaris.MapReview
                     if (renderer == null || !renderer.enabled ||
                         renderer.forceRenderingOff ||
                         !renderer.gameObject.activeInHierarchy) continue;
-                    AccumulateLocalBounds(filter.sharedMesh.bounds,
+                    AccumulateLocalBounds(mesh.bounds,
                         toLocal * filter.transform.localToWorldMatrix,
                         ref combined, ref found);
                 }
@@ -558,10 +561,10 @@ namespace Aaris.MapReview
                 subtree.GetComponentsInChildren<SkinnedMeshRenderer>(true, skins);
                 foreach (var skinned in skins)
                 {
-                    if (skinned == null || skinned.sharedMesh == null ||
-                        skinned.sharedMesh.vertexCount == 0 || !skinned.enabled ||
-                        skinned.forceRenderingOff ||
+                    if (skinned == null || !skinned.enabled || skinned.forceRenderingOff ||
                         !skinned.gameObject.activeInHierarchy) continue;
+                    Mesh skinMesh = skinned.sharedMesh;
+                    if (skinMesh == null || skinMesh.vertexCount == 0) continue;
                     AccumulateLocalBounds(skinned.localBounds,
                         toLocal * skinned.transform.localToWorldMatrix,
                         ref combined, ref found);

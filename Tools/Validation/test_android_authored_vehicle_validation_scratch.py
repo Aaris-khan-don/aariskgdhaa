@@ -48,7 +48,8 @@ class AuthoredVehicleValidationScratch(unittest.TestCase):
             "[ThreadStatic] private static List<Transform> namedWheelQueryScratch;"),1)
         self.assertIn("root.GetComponentsInChildren<Transform>(true, all);",SRC)
         self.assertIn("try\n            {",SRC)
-        self.assertIn("AccumulateLocalBounds(filter.sharedMesh.bounds,",SRC)
+        self.assertIn("Mesh mesh = filter.sharedMesh;",SRC)
+        self.assertIn("AccumulateLocalBounds(mesh.bounds,",SRC)
         self.assertIn("HasEmbeddedWheelSet(authoredBody)",SRC)
         self.assertIn("TryGetAuthoredLampBodyBounds(root.transform, mesh.transform,",SRC)
 
