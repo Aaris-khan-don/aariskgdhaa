@@ -1,3 +1,9 @@
+## 2026-12-22 — Sleeping vehicle support and 100-bot scene validation
+
+[PR #468](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/468) merged as febddbf7183b253707e348ae0c1eefaf598fbf67. Remote main and clean existing Codespace matched. Verified 2,020 LFS payload hashes before isolated Unity 6000.3.26f1 checks. Pre-physics support collection now reuses the envelope only at exactly unchanged sleeping positions. Native preview scene measured 100 to 0 envelope evaluations in 100 parked callbacks, same 15 rolling support changes. 34 physics and 41 vehicle Play checks, 285 Python tests, 4 PR and 8 push workflows passed.
+
+For full-scene validation initialize Editor Search before Play and request compact HUD explicitly. Clean 15 s headless 100-bot combat runs on base and candidate gave p99 16.754 and 16.763 ms, zero frames over 33.3 ms during loaded combat. No device inference. Each had 3 setup spikes above 33.3 ms. Investigate prewarm frame 7 (40.50 and 40.87 ms, about 247 KB, only 2 controller allocation events, VisualIn work bit only in candidate). Separate the 19,205 QA controller allocation events on first loaded warmup from game costs. Candidate also saw 35.74 ms during accelerated spawn. Check unaccelerated flight through landing next, including Android captures when available. No APK.
+
 ## 2026-12-22 — Avoid redundant Android collider reads after reacquisition
 
 [PR #467](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/467) merged on c061d9a5f91dc793254c5f02886fcb73d728e8e3 from tested head 557a44af4da015b9a2a0c370e64a8a53dec36609 as 073a6a5bc531c3044d79117e5a66a2867bcbbf89. Verified merged state, main SHA and both file blobs. Four PR workflows, branch backup and six main workflows passed. Native AI compile and photograph jobs skipped.
