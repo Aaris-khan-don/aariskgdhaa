@@ -470,6 +470,31 @@ namespace Aaris.MapReview
                 !cover.TryGetInactiveCoverHit(pickupRay, distance, out _);
         }
 
+        // One stack entry per pooled record at most. Never retain Drop references
+        // across a pickup, recycle or Play Again. Equal distances keep list order.
+        private struct PickupCandidate
+        {
+            internal float distanceSquared;
+            internal int index;
+
+            internal bool Before(PickupCandidate other) =>
+                distanceSquared < other.distanceSquared ||
+                (distanceSquared == other.distanceSquared && index < other.index);
+        }
+
+        private static void SiftPickupDown(System.Span<PickupCandidate> heap, int root)
+        {
+            PickupCandidate item = heap[root];
+            for (int child = root * 2 + 1; child < heap.Length; child = root * 2 + 1)
+            {
+                if (child + 1 < heap.Length && heap[child + 1].Before(heap[child])) child++;
+                if (!heap[child].Before(item)) break;
+                heap[root] = heap[child];
+                root = child;
+            }
+            heap[root] = item;
+        }
+
         private Drop Nearest(Vector3 point, float radius, bool mustReach,
             int excludeProbe = 0, bool actionableOnly = false)
         {
@@ -487,6 +512,9 @@ namespace Aaris.MapReview
                 inventory.CanPickupDeathCrateGun;
             AarisOfflineHealth armorHealth = null;
             if (actionableOnly && player != null) player.TryGetComponent(out armorHealth);
+            bool proximityOnly = !mustReach && !actionableOnly;
+            System.Span<PickupCandidate> candidates = stackalloc PickupCandidate[proximityOnly ? 0 : drops.Count];
+            int count = 0;
             float best = radius * radius;
             Drop selected = null;
             for (int i = 0; i < drops.Count; i++)
@@ -499,6 +527,29 @@ namespace Aaris.MapReview
                     continue;
                 float d2 = (drop.position - point).sqrMagnitude;
                 if (d2 >= best) continue;
+                if (proximityOnly)
+                {
+                    best = d2;
+                    selected = drop;
+                    continue;
+                }
+                candidates[count++] = new PickupCandidate { distanceSquared = d2, index = i };
+            }
+            // The distance-only hint needs no physics. For PICK, heapify once
+            // and stop at the first reachable crate. A nearer blocked crate
+            // must not hide another, even at exactly the same distance.
+            if (proximityOnly) return selected;
+            var heap = candidates.Slice(0, count);
+            for (int i = count / 2 - 1; i >= 0; i--) SiftPickupDown(heap, i);
+            for (int remaining = count; remaining > 0; remaining--)
+            {
+                if (remaining < count)
+                {
+                    // Only repair the heap after a rejected candidate.
+                    heap[0] = heap[remaining];
+                    SiftPickupDown(heap.Slice(0, remaining), 0);
+                }
+                Drop drop = drops[heap[0].index];
                 if (actionableOnly)
                 {
                     bool takeGun = drop.gun != null && canTakeGun;
@@ -512,10 +563,9 @@ namespace Aaris.MapReview
                     if (!takeGun && !takeAmmo && !takeMedkits && !takeArmor) continue;
                 }
                 if (mustReach && !Reachable(point, drop.position)) continue;
-                best = d2;
-                selected = drop;
+                return drop;
             }
-            return selected;
+            return null;
         }
 
         // A full 4.1 m beam on a nearby kill crossed the centre of the
