@@ -1400,7 +1400,7 @@ namespace Aaris.MapReview
             if (desired == 0) nextScopedViewCheck = now + 0.16f;
             if (!changed && desired == scopedVegetationTier)
             {
-                if (desired != 0)
+                if (desired != 0 && !releasing)
                     worldBudget.AdvanceGrassRange(ScopedVegetationDistance(
                         AarisMobileWorldBudget.WideDetails, float.PositiveInfinity, desired));
                 return;
@@ -1528,7 +1528,7 @@ namespace Aaris.MapReview
             // Do not expose the seam between a newly grown and a waiting tile.
             if (!vegetationRecoveryPending || desired == 0)
                 worldBudget.AdvanceGrassRange(ScopedVegetationDistance(
-                    AarisMobileWorldBudget.WideDetails, float.PositiveInfinity, desired));
+                    AarisMobileWorldBudget.WideDetails, float.PositiveInfinity, desired), allowGrowth: !releasing);
         }
 
         // Android rounds requested FPS down to a divisor of the display rate.

@@ -956,6 +956,61 @@ static class MobileDiagnosticsTests
 
         private static float GrassEnd() => 1f / (float)Math.Sqrt(Shader.GrassRange);
 
+        private static void TestGrassDuringScopeRelease()
+        {
+            AarisDistantGrass.Available = true;
+            foreach (int fps in new[] { 30, 60, 90, 120 })
+            {
+                var f = BudgetPhone(12f, 720);
+                var p = f.scopedViewPlayer;
+                float dt = 1f / fps;
+                int frame = 0;
+                f.Tick(++frame, true, dt, fps);
+                p.AimPresentation = 1f;
+                p.AimLookScale = .25f;
+                p.AimCamera.fieldOfView = 16f;
+                for (int i = 0; i < 4; i++) f.Tick(++frame, true, dt, fps);
+                float partialEnd = GrassEnd();
+                Require(f.scopedVegetationTier == 2 && !f.vegetationRecoveryPending &&
+                    partialEnd > 40f && partialEnd < 53f, "Expected prepared tiles and partial fade");
+
+                // The input can end before the animated lens leaves either tier.
+                int writes = Shader.Writes;
+                p.AimRequested = false;
+                f.Tick(++frame, false, dt, fps);
+                Require(GrassEnd() == partialEnd && Shader.Writes == writes,
+                    "Released deep sight continued widening grass");
+                p.AimLookScale = .46f;
+                p.AimCamera.fieldOfView = 30f;
+                f.Tick(++frame, false, dt, fps);
+                f.Tick(++frame, true, dt, fps);
+                Require(f.scopedVegetationTier == 1 && GrassEnd() == partialEnd &&
+                    Shader.Writes == writes, "Widened grass during release through medium tier");
+
+                p.AimRequested = true;
+                f.Tick(++frame, true, dt, fps);
+                Require(GrassEnd() > partialEnd && GrassEnd() <= partialEnd + 100f * dt + .001f,
+                    "Re-aim stalled or caught up skipped fade steps");
+
+                // A fully opened sight must still contract on the release frame.
+                p.AimLookScale = .25f;
+                p.AimCamera.fieldOfView = 16f;
+                for (int i = 0; i < fps / 2; i++) f.Tick(++frame, true, dt, fps);
+                Require(GrassEnd() == 64f, "Held sight lost its full grass range");
+                p.AimRequested = false;
+                p.AimLookScale = .46f;
+                p.AimCamera.fieldOfView = 30f;
+                f.Tick(++frame, false, dt, fps);
+                Require(Math.Abs(GrassEnd() - 53.6f) < .001f, "Missed medium fade contraction");
+                p.AimLookScale = 1f;
+                p.AimCamera.fieldOfView = 60f;
+                f.Tick(++frame, false, dt, fps);
+                Require(GrassEnd() == 40f, "Blocked wide frame missed immediate fade contraction");
+                f.worldBudget.Restore();
+            }
+            AarisDistantGrass.Available = false;
+        }
+
         private static void TestScopedGrassRamp()
         {
             AarisDistantGrass.Available = true;
@@ -2079,6 +2134,7 @@ static class MobileDiagnosticsTests
             TestFoliageViewPriority();
             TestScopeTierChangeDuringTurn();
             TestLensRetarget();
+            TestGrassDuringScopeRelease();
             TestScopedGrassRamp();
             TestGrassTransition();
             TestSustainedGroundLoad();
