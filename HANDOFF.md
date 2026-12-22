@@ -1,3 +1,19 @@
+## 2026-12-22 — #506 hidden rival deaths and damage timing
+
+[PR #506](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/506) tested 24524a39a9fa4a9c7844bfcc4d3770682a1b66ce on a17fc0479a58e68366c16ec5f0048dd57fc42704. GitHub squash 43d47a18beac2ff233ef934dae21e6b619295d92 matches both source blobs. Two branch, three PR and six post-merge workflows passed. No APK.
+
+An active rig can have detailed skin rendering suppressed behind the player. Death stops live AI updates before the sibling weapon is hidden. The fix skips hidden pose restoration, bounds and fall work, hides that weapon immediately and retains visible fall and retirement. Unity 6000.3.26f1 reproduced hidden transform writes and stale weapon before, neither after. Five synthetic batches of 300 hidden deaths × 96 ticks had median 25.34 → 2.14 ms per batch. Reused humanoid death regression passed graphical Play Mode (software OpenGL), plus 377 targeted source checks and mobile hotpath validation.
+
+Headless baseline probes on the first visible lethal frame measured 7.25 ms in damage, including 2.55 ms for presentation/graph, 1.85 ms removal/announcement and 1.68 ms loot, with logging 0.27 ms. The frame interval was 16.675 ms. Next isolate first-use versus warmed visible kills and correlate thread time, waits and GPU/thermal traces on device. No proof yet of the source of the reported 2–10 minute handset lag.
+
+Selected checkout fast-forwarded from a17fc047 to 43d47a18 with matching tree 1a5088f75b71cf57760a11456c90aec71a02a815, clean local hashes and 2,020 LFS byte checks. Subsequent #507 main cd8446ff642f475636c06234f540d847629ef571 retained both blobs and matched the clean checkout and LFS manifest.
+
+Headless scripted 180 s Loaded combat with 100 spawned rivals, 12 full 15 s intervals. Setup accelerates spawn, reserves health and forces landing. Baseline with extra timing probes vs merged code P50/P95/P99/max in ms 16.666/16.734/16.759/19.435 → 16.666/16.732/16.753/20.406, GC B/frame 131.6 → 129.6, frames >16.667 ms 5371/10801 → 5354/10800 (longest 6 each). Different combat events preclude a whole-game speedup claim. The 20.41 ms sample followed a shot/hit with TryFire 9.46 ms.
+
+Separate scripted headless Editor route at #506 with unchanged health and time scale. Invoked the enabled result button after its fade and then lobby Start three times, four distinct actors, 100 spawned each. Durations 220.48, 66.99, 78.79, 600 s. Last stopped at the harness time limit (exit 2), 553.8 s after full spawn. No missing frames in 36,001 samples, 40 complete windows. P99 at 105–120 s, 120–135 s and 585–600 s was 17.679, 17.678 and 17.724 ms. Peak 23.733 ms, 17 frames above 20 ms. No sustained late slowdown reproduced. This is neither manual play nor Android.
+
+Next prioritize first-touchdown CPU. Cold Editor touchdown 33.14 and 38.87 ms with ~16 KB recorded GC allocations, zero observed gen-0 collections. Replays 19.28, 19.33 and 19.25 ms. A separate cold glide peak of 54.75 ms had 54.73 ms main-thread CPU. Split first rival Begin/TrySpawnSlot from Drop.Land, RestoreFootControls, on-foot Update and HUD activation with per-frame scopes. Another Unity session was active after capture. No handset, GLES3/Vulkan device, multi-touch, thermal or GPU confirmation.
+
 ## 2026-12-22 — Nearby death loot after a fast approach
 
 [PR #507](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/507) head c0df97d2ed9cca66835780faa120798435ea3531 on 43d47a18beac2ff233ef934dae21e6b619295d92, squash cd8446ff642f475636c06234f540d847629ef571. Tested tree 74f4b5cf6468479e3e803ae495741de570d13284 verified in the selected checkout. Clean before and after ff-only sync, 2,020 LFS payload hashes verified. Three PR checks, both backup triggers and all six main workflows passed. The branch-specific native gate skipped. No APK or Android performance claim.
