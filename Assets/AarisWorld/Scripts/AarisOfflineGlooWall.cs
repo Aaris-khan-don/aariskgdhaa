@@ -998,6 +998,20 @@ namespace Aaris.MapReview
             cube.GetComponent<Renderer>().sharedMaterial = material;
         }
 
+        // Reading a cold Material on the first bullet initializes both property
+        // tables during TryFire. Mirror the two fixed resource colors here.
+        // test_character_pose_and_curved_ice checks them against the .mat files.
+        private static readonly Color ArcticBlue = new Color(0.94f, 0.97f, 0.98f, 1f);
+        private static readonly Color FrostHighlight = new Color(0.855f, 0.91f, 0.925f, 1f);
+
+        private static Color DamageBaseColor(Material finish)
+        {
+            if (ReferenceEquals(finish, cachedIce)) return ArcticBlue;
+            if (ReferenceEquals(finish, cachedFrost)) return FrostHighlight;
+            // Replacement and procedural materials retain their own live color.
+            return finish.HasProperty(BaseColorId) ? finish.GetColor(BaseColorId) : finish.color;
+        }
+
         // Damage preserves two authored material tones. Only the preview uses a
         // single color; no duplicated material instances are allocated.
         public static void TintDamage(Renderer[] renderers, float healthFraction)
@@ -1019,8 +1033,7 @@ namespace Aaris.MapReview
                     }
                     Material finish = damageSlots[slot];
                     if (finish == null) continue;
-                    Color authored = finish.HasProperty(BaseColorId)
-                        ? finish.GetColor(BaseColorId) : finish.color;
+                    Color authored = DamageBaseColor(finish);
                     Color tint = authored * damage;
                     block.Clear();
                     block.SetColor(BaseColorId, tint);
