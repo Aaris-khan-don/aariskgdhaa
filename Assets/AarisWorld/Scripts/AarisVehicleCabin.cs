@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -42,7 +41,7 @@ namespace Aaris.MapReview
             float rearZ = profile == 1 ? -.23f : -.28f;
             float seatTop = pickup ? .065f : .11f;
             float cushionDepth = pickup ? .23f : .15f;
-            var mesh = new CabinMesh();
+            var mesh = new CabinMesh(pickup ? 9 : 13);
             Color32 liner = new Color32(15, 18, 20, 255);
             Color32 dash = new Color32(23, 25, 26, 255);
             Color32 cloth = new Color32(34, 36, 35, 255);
@@ -52,8 +51,9 @@ namespace Aaris.MapReview
             mesh.Trim(0, -.41f, .23f, .84f, .11f, .18f, 0, dash);
             mesh.Trim(0, -.377f, .13f, .13f, .15f, .24f, 0, liner);
             // The source body already has a modeled steering wheel.
-            foreach (float x in new[] { -.258f, .258f })
+            for (int side = 0; side < 2; side++)
             {
+                float x = side == 0 ? -.258f : .258f;
                 mesh.Trim(x, -.308f, seatZ + cushionDepth * .37f, .32f, .125f,
                     cushionDepth, 0, bolster);
                 mesh.Trim(x, -.074f, seatZ, .315f, .32f + seatTop,
@@ -73,15 +73,26 @@ namespace Aaris.MapReview
 
         private sealed class CabinMesh
         {
-            private readonly List<Vector3> vertices = new List<Vector3>(320);
-            private readonly List<Color32> colours = new List<Color32>(320);
-            private readonly List<int> indices = new List<int>(1500);
+            private readonly Vector3[] vertices;
+            private readonly Color32[] colours;
+            private readonly ushort[] indices;
+            private int vertexCount, indexCount;
+
+            internal CabinMesh(int trimCount)
+            {
+                // Each trim has four octagonal rings, three strips of eight
+                // quads and two caps of six triangles. Even the four-seat
+                // cabin has only 416 vertices, so use the native 16-bit format.
+                vertices = new Vector3[trimCount * 4 * 8];
+                colours = new Color32[vertices.Length];
+                indices = new ushort[trimCount * (3 * 8 * 2 + 2 * 6) * 3];
+            }
 
             // Chamfered upholstery, with tilted backrests and no separate trim submeshes.
             internal void Trim(float x, float y, float z, float width, float height,
                 float depth, float tilt, Color32 tint)
             {
-                int first = vertices.Count;
+                int first = vertexCount;
                 float halfX = width * .5f, halfY = height * .5f, halfZ = depth * .5f;
                 float cornerX = Mathf.Min(halfX * .24f, .045f);
                 float cornerZ = halfZ * .33f;
@@ -114,30 +125,32 @@ namespace Aaris.MapReview
             private void Ring(float x, float y, float z, float hx, float hz,
                 float cx, float cz, Color32 tint)
             {
-                vertices.Add(new Vector3(x - hx + cx, y, z - hz));
-                vertices.Add(new Vector3(x + hx - cx, y, z - hz));
-                vertices.Add(new Vector3(x + hx, y, z - hz + cz));
-                vertices.Add(new Vector3(x + hx, y, z + hz - cz));
-                vertices.Add(new Vector3(x + hx - cx, y, z + hz));
-                vertices.Add(new Vector3(x - hx + cx, y, z + hz));
-                vertices.Add(new Vector3(x - hx, y, z + hz - cz));
-                vertices.Add(new Vector3(x - hx, y, z - hz + cz));
-                for (int i = 0; i < 8; i++) colours.Add(tint);
+                vertices[vertexCount++] = new Vector3(x - hx + cx, y, z - hz);
+                vertices[vertexCount++] = new Vector3(x + hx - cx, y, z - hz);
+                vertices[vertexCount++] = new Vector3(x + hx, y, z - hz + cz);
+                vertices[vertexCount++] = new Vector3(x + hx, y, z + hz - cz);
+                vertices[vertexCount++] = new Vector3(x + hx - cx, y, z + hz);
+                vertices[vertexCount++] = new Vector3(x - hx + cx, y, z + hz);
+                vertices[vertexCount++] = new Vector3(x - hx, y, z + hz - cz);
+                vertices[vertexCount++] = new Vector3(x - hx, y, z - hz + cz);
+                for (int i = vertexCount - 8; i < vertexCount; i++) colours[i] = tint;
             }
 
             private void Face(int a, int b, int c)
             {
-                indices.Add(a);
-                indices.Add(b);
-                indices.Add(c);
+                indices[indexCount++] = (ushort)a;
+                indices[indexCount++] = (ushort)b;
+                indices[indexCount++] = (ushort)c;
             }
 
             internal Mesh Finish()
             {
+                if (vertexCount != vertices.Length || indexCount != indices.Length)
+                    throw new System.InvalidOperationException("Vehicle cabin topology does not match its buffers");
                 var mesh = new Mesh { name = "Aaris shared road car cabin" };
                 mesh.SetVertices(vertices);
                 mesh.SetColors(colours);
-                mesh.SetTriangles(indices, 0);
+                mesh.SetIndices(indices, MeshTopology.Triangles, 0);
                 mesh.RecalculateNormals();
                 mesh.UploadMeshData(true);
                 return mesh;

@@ -110,6 +110,24 @@ namespace Aaris.MapReview.Editor
         { try { action(); } catch (Exception e) { report.errors.Add(context + ": " + e.GetBaseException()); } }
         static void Save() => File.WriteAllText(Path.Combine(directory, "vehicle-rolling-native-evidence.json"), JsonUtility.ToJson(report, true));
 
+        static void CheckCabin(string id)
+        {
+            int count = 0;
+            foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (filter.name != "Cabin upholstery and dash") continue;
+                count++;
+                Mesh mesh = filter.sharedMesh;
+                int pieces = id == "Utility" ? 9 : 13;
+                Need(mesh != null && mesh.vertexCount == pieces * 32 && mesh.subMeshCount == 1 &&
+                    mesh.indexFormat == IndexFormat.UInt16 && mesh.GetIndexCount(0) == pieces * 180 &&
+                    mesh.GetTopology(0) == MeshTopology.Triangles &&
+                    mesh.HasVertexAttribute(VertexAttribute.Normal) && mesh.HasVertexAttribute(VertexAttribute.Color),
+                    "Cabin geometry or interior shader inputs changed for " + id);
+            }
+            Need(count == (id == "GT" ? 0 : 1), "Unexpected generated cabin count for " + id);
+        }
+
         static Rig Build(int index, Subject subject)
         {
             object item = Activator.CreateInstance(Fixture.GetNestedType("Subject", BindingFlags.NonPublic), true);
@@ -118,6 +136,7 @@ namespace Aaris.MapReview.Editor
             // BuildCar measures real native wheel geometry against Fixture.floor.
             Need(ReferenceEquals(FixtureRead("floor"),floor) && floorCollider != null, "Production fixture floor was not bound");
             root = (GameObject)FixtureCall("BuildCar",world,item);
+            CheckCabin(subject.id);
             subject.factoryBuilt = (bool)Read(item,"factoryBuilt"); subject.fallbackUsed = (bool)Read(item,"usedFallback");
             subject.fourWheelsSettled = (bool)Read(item,"groundedFourWheels");
             subject.sourceBody = (string)Read(item,"actualBodyAsset"); subject.sourceWheels = (string)Read(item,"actualWheelAsset");
