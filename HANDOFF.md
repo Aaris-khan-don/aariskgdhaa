@@ -1,3 +1,9 @@
+## 2026-12-22 — #502 validation active, keep one PR
+
+[PR #502](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/502) ready head f425992fd746721cf09cb26b8472f7fcb8392b68 on f1c5252b990fa06eeb0b9b7bb6dd006959963ba2. Five files, one-pass WheelCollider setup. Nine PR workflows and one push passed. Integration with afb36a066e549fdcab5d14f2a268f135567664d1 (#503) produces tree 59cde968fbd365e74ae2d3ad1f99807664fd9d2d. Rechecking that integration in the selected machine queue. Pending merge, main checks and sync.
+
+Native rolling on all four cars and 15 seconds compact headless combat with 100 bots and 71 accepted shots passed on the PR tree. After 3 x 512 alternating wall time pairs, 2 x 512 Linux main-thread CPU pairs in disposable Unity verified the same wheel profiles after simulation. CPU setup median 220.50 to 211.56 and 225.08 to 215.18 microseconds. No change in setup GC counter, 0 bytes on both paths. Combined fit, setup and first simulation median 424.30 to 414.51 and 430.45 to 423.21 microseconds, inconsistent p99. No proven reduction of the full cold hitch.
+
 ## 2026-12-22 — Grass during rapid turns and scope transitions
 
 [PR #503](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/503) head ac932c4825d7026be14ae4d8c02010d15df0a7ad on f1c5252b990fa06eeb0b9b7bb6dd006959963ba2, squash afb36a066e549fdcab5d14f2a268f135567664d1. All 3 PR, 1 branch and 5 main workflows green. All three merged blob hashes match the tested files. AarisDistantGrass.CuttingPlane projects the padded root box onto the two candidate normals. Keep the farther cutting plane when the closer one contains every root. Full silhouette bounds, per-root fallback and fade unchanged.
