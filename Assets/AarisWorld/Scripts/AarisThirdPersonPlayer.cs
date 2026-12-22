@@ -1694,6 +1694,14 @@ namespace Aaris.MapReview
             hasPendingAerialLook = true;
         }
 
+        internal void CarryLandingSwipe(float yawDelta, float previousPitch)
+        {
+            // Resume already set the target angles. Only rotate the carried
+            // camera arm and aim, using ground-space pitch at both endpoints.
+            pendingOrbitYaw = yawDelta;
+            pendingOrbitPitch = pitch - Mathf.Clamp(previousPitch, minLookPitch, maxLookPitch);
+        }
+
         internal void ContinueAerialMove(Touch steering, Vector2 offset)
         {
             // Flight uses local Y-up units. Ground uses scaled GUI Y-down

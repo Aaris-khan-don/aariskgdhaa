@@ -1405,6 +1405,12 @@ namespace Aaris.MapReview
                 float impactSpeed = phase == DropPhase.Landing
                     ? Mathf.Max(0f, -downwardSpeed) : 0f;
                 footMotor.ResumeFromAerialDrop(impactSpeed);
+                // Landed skips flight LateUpdate. Carry the last unread turn
+                // even if the look finger lifted on this contact frame.
+                // Recovery and abort already snapped directly to the target.
+                if (impactSpeed > 0f)
+                    footMotor.CarryLandingSwipe(dragYaw, dragPitch - pitch);
+                dragYaw = dragPitch = 0f;
                 if (carryMove) footMotor.ContinueAerialMove(steering, offset);
                 // The next sample of a held swipe will be Moved, not Began.
                 // Aborting the drop restores controls without inheriting input.

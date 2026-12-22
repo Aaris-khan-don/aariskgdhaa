@@ -275,7 +275,7 @@ internal sealed class PlayerStepFixture
     }
     internal Vector3 horizontalVelocity;
     private const float horizontalBraking = 19f, horizontalAcceleration = 13f, airborneSteering = .78f;
-    private static class Screen { public const int width = 1280; }
+    private static class Screen { public const int width = 1280, height = 720; }
     private sealed class EventSystem
     {
         internal static readonly EventSystem current = new EventSystem();
@@ -290,9 +290,40 @@ internal sealed class PlayerStepFixture
     private Vector2 lastLookPosition;
     internal int lookFinger = -1;
     internal Vector2 travel;
-    private void ApplyLookDrag(Vector2 delta) => travel += delta;
+    private enum DropPhase { InPlane, Gliding, Landing, Landed }
+    private DropPhase phase = DropPhase.Gliding;
+    private float yaw, pitch, dragYaw, dragPitch;
+    private float pendingAerialYaw, pendingAerialPitch, pendingOrbitYaw, pendingOrbitPitch;
+    private bool hasPendingAerialLook;
+    private const float minLookPitch = -70f, maxLookPitch = 70f;
+    private void ApplyLookDrag(Vector2 pixels)
+    {
+        travel += pixels;
+        /* APPLY_FLIGHT_DRAG */
+    }
+    private void ResumeFromAerialDrop(float impactSpeed)
+    {
+        if (!hasPendingAerialLook) throw new Exception("Missing landing pose");
+        yaw = pendingAerialYaw;
+        pitch = Mathf.Clamp(pendingAerialPitch, minLookPitch, maxLookPitch);
+        hasPendingAerialLook = false;
+    }
+    internal PlayerStepFixture Touchdown(float downwardSpeed, bool abort)
+    {
+        phase = abort ? DropPhase.Landed : DropPhase.Landing;
+        var footMotor = new PlayerStepFixture();
+        /* LANDING_TRANSFER */
+        return footMotor;
+    }
+    internal Vector2 TakeSwipe()
+    {
+        /* TAKE_SWIPE */
+        return new Vector2(swipe, verticalSwipe);
+    }
     internal void FlightFrame(bool earlyScan, params Touch[] touches)
     {
+        // The preceding frame's LateUpdate already presented its turn.
+        dragYaw = dragPitch = 0f;
         Time.frameCount++;
         Input.contacts = touches;
         Input.reads = 0;
@@ -699,6 +730,30 @@ internal static class RuntimeNativeWorkTests
         }
     }
 
+    private static void LandingSwipe()
+    {
+        foreach (TouchPhase phase in new[] { TouchPhase.Moved, TouchPhase.Ended, TouchPhase.Canceled, TouchPhase.Stationary })
+        foreach (float speed in new[] { -9.5f, 0f })
+        foreach (bool abort in new[] { false, true })
+        {
+            var f = new PlayerStepFixture();
+            var t = new Touch { fingerId = 1, phase = TouchPhase.Began, position = new Vector2(800, 100) };
+            f.FlightFrame(true, t);
+            t.phase = TouchPhase.Moved;
+            t.position = new Vector2(820, 130);
+            f.FlightFrame(true, t);
+            t.phase = phase;
+            if (phase != TouchPhase.Stationary) t.position = new Vector2(870, 155);
+            f.FlightFrame(true, t);
+            var motor = f.Touchdown(speed, abort);
+            Vector2 delta = motor.TakeSwipe();
+            bool carry = !abort && speed < 0 && (phase == TouchPhase.Moved || phase == TouchPhase.Ended);
+            Check(Math.Abs(delta.x - (carry ? 6f : 0f)) < .0001f &&
+                  Math.Abs(delta.y - (carry ? -2.5f : 0f)) < .0001f, "Wrong first grounded swipe");
+            Check(motor.TakeSwipe().sqrMagnitude == 0f, "Landing replayed the swipe");
+        }
+    }
+
     private static void TouchControls()
     {
         // The HUD may stop at its own finger, the motor reads the full
@@ -1088,6 +1143,7 @@ internal static class RuntimeNativeWorkTests
         DropSteps();
         UpwardCamera();
         FlightLook();
+        LandingSwipe();
         TouchControls();
         PlayerSteps();
         Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Guide(); Gait();

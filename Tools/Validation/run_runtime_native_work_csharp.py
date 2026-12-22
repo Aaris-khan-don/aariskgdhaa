@@ -109,6 +109,20 @@ def fixture_source():
     motor.append(probe.replace('private', 'internal') + '\n{' + braced(drop, probe) + '\n}')
     look = 'private void ReadLookInput()'
     motor.append(look + '\n{' + braced(drop, look) + '\n}')
+    # Touchdown happens after ReadLookInput, before the flight camera can
+    # consume its drag. Exercise the real transfer and single-use dequeue.
+    def segment(body, start, stop):
+        i = body.index(start)
+        return body[i:body.index(stop, i)]
+
+    transfer = segment(braced(drop, 'private void RestoreFootControls()'),
+                       'footMotor.PrepareAerialCameraHandoff', 'if (carryMove)')
+    take = segment(braced(player, 'private void PlaceCamera(bool instant)'),
+                   'float swipe = pendingOrbitYaw;', 'if (followCamera == null)')
+    for signature in ('public static Vector2 SwipeDegrees(Vector2 pixels, int screenHeight)',
+                      'public void PrepareAerialCameraHandoff(float lookYaw, float lookPitch)',
+                      'internal void CarryLandingSwipe(float yawDelta, float previousPitch)'):
+        motor.append(signature + '\n{' + braced(player, signature) + '\n}')
     sink = 'internal static float IntegrateSink(ref float speed, float target, float rate, float dt)'
     motor.append(sink + '\n{' + braced(drop, sink) + '\n}')
     template = (ROOT / 'Tools/Validation/RuntimeNativeWorkTests.cs').read_text()
@@ -125,6 +139,9 @@ def fixture_source():
         '/* LIVE_ENCOUNTER */': live,
         '/* GAIT_METHODS */': '\n'.join(gait),
         '/* PLAYER_STEP_METHODS */': '\n'.join(motor),
+        '/* APPLY_FLIGHT_DRAG */': braced(drop, 'private void ApplyLookDrag(Vector2 pixels)'),
+        '/* LANDING_TRANSFER */': transfer,
+        '/* TAKE_SWIPE */': take,
     }.items():
         assert template.count(marker) == 1, marker
         template = template.replace(marker, text)
