@@ -24,6 +24,8 @@ def fixture():
     # Keep actual planning, obstacle decisions, roster handoff and counters.
     bodies = routes[routes.index("internal const int ContestantCapacity"):
                     routes.index("private IEnumerator PrewarmPassengerModels")]
+    bodies += routes[routes.index("private void CollectFlightPoses("):
+                     routes.index("private void DrawFlights(")]
     for source, signature in (
             (director, "private void TrySpawnSlot(int index)"),
             (match, "private static float HorizontalDistanceSquared(Vector3 a, Vector3 b)"),

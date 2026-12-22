@@ -10,6 +10,7 @@ namespace UnityEngine
     {
         internal float x, y, z;
         internal Vector3(float x, float y, float z) { this.x=x; this.y=y; this.z=z; }
+        internal static readonly Vector3 one = new Vector3(1,1,1);
         internal static readonly Vector3 up = new Vector3(0,1,0), down = new Vector3(0,-1,0);
         internal float sqrMagnitude => x*x+y*y+z*z;
         internal float magnitude => (float)Math.Sqrt(sqrMagnitude);
@@ -23,7 +24,45 @@ namespace UnityEngine
     struct Quaternion
     {
         internal static Quaternion identity;
+        internal static int eulers;
+        internal float pitch, yaw;
+        internal static Quaternion Euler(float x, float y, float z)
+        {
+            eulers++;
+            return new Quaternion { pitch=x, yaw=y };
+        }
+        public static Quaternion operator *(Quaternion a, Quaternion b) =>
+            new Quaternion { pitch=a.pitch+b.pitch, yaw=a.yaw+b.yaw };
         internal static Quaternion LookRotation(Vector3 d) { if (!(d.sqrMagnitude>0)) throw new Exception("heading"); return identity; }
+    }
+    // Record the inputs to native matrix construction. No renderer is simulated.
+    struct Matrix4x4
+    {
+        internal static int builds;
+        internal float m03, m13, m23, scale, pitch, yaw;
+        internal static Matrix4x4 TRS(Vector3 p, Quaternion q, Vector3 s)
+        {
+            builds++;
+            return new Matrix4x4 { m03=p.x, m13=p.y, m23=p.z, scale=s.x, pitch=q.pitch, yaw=q.yaw };
+        }
+    }
+    class Camera
+    {
+        internal Camera transform => this;
+        internal Vector3 position => default;
+    }
+    struct Plane
+    {
+        internal Vector3 normal;
+        internal float distance;
+        internal float GetDistanceToPoint(Vector3 point) => point.z + distance;
+    }
+    static class GeometryUtility
+    {
+        internal static void CalculateFrustumPlanes(Camera camera, Plane[] planes)
+        {
+            for (int i=0; i<planes.Length; i++) planes[i] = new Plane { normal = new Vector3(0,0,1) };
+        }
     }
     static class Mathf
     {
@@ -58,13 +97,63 @@ namespace Aaris.MapReview
         int plannedFlights, siteAttempts, landingSlot = -1, spawnedRivals, activeRivals, playerEliminations;
         float transportClock;
         bool blocked, failed;
-        int glideReads;
+        int glideReads, renderStep;
+        static int views, visible, priorMatrices, matrixCalls, pitchCalls;
+        readonly Camera view = new Camera();
         static int slicedFrames, peakThirtyHz;
         Vector3? occupied;
         static readonly float[][] terrain = new float[4][];
         Fixture(int seed) { random = new Random(seed); matchEnd = nearbyColliders = this; }
 
+        readonly Plane[] flightFrustum = new Plane[6];
+        readonly Matrix4x4[] airborneBodies = new Matrix4x4[RivalCount], airborneWings = new Matrix4x4[RivalCount];
+
         /* PRODUCTION */
+
+        void CheckPoses()
+        {
+            var camera = view;
+            plannedFlights = RivalCount;
+            for (int i=0; i<RivalCount; i++)
+            {
+                flights[i] = new AarisRivalFlight {
+                    exit = new Vector3(i,120,100), destination = new Vector3(i,0,100),
+                    heading = new Quaternion { yaw=i }, exitAt=1, openAt=3, landAt=10
+                };
+            }
+            foreach (float clock in new[] { .5f, 1f, 3f, 3.3f, 4f, 10f })
+            {
+                transportClock = clock;
+                Quaternion.eulers = Matrix4x4.builds = 0;
+                CollectFlightPoses(camera, out int people, out int wings);
+                float open = Mathf.Clamp01((clock-3f)/.6f);
+                Check(people == (clock<1 ? 0 : 100), "exit clock");
+                Check(wings == (clock>3 && clock<10 ? 100 : 0), "canopy lifetime");
+                for (int i=0; i<people; i++)
+                {
+                    var feet = flights[i].Position(clock);
+                    var body = airborneBodies[i];
+                    Check(body.pitch == 72f*(1-open) && body.yaw == i && body.scale == 1 &&
+                        body.m03 == feet.x && body.m13 == feet.y && body.m23 == feet.z, "body pose");
+                    if (i>=wings) continue;
+                    var wing = airborneWings[i];
+                    Check(wing.pitch == 0 && wing.yaw == i && wing.scale == open &&
+                        wing.m03 == feet.x && wing.m13 == feet.y+1.3f && wing.m23 == feet.z, "wing pose");
+                }
+                int expected = people + (open<1 ? wings : 0);
+                Check(Matrix4x4.builds == expected, "TRS calls " + Matrix4x4.builds + " expected " + expected);
+                Check(Quaternion.eulers <= (open==0 ? 1 : open==1 ? 0 : people),
+                    "redundant Euler calls " + Quaternion.eulers);
+            }
+            // Culling and diversion leave different indices in the two output arrays.
+            transportClock = 2;
+            populatedSlots[0] = true;
+            flights[2].exit.z = flights[2].destination.z = -100;
+            flights[3].openAt = flights[3].exitAt;
+            CollectFlightPoses(camera, out int mixed, out int deployed);
+            Check(mixed == 98 && deployed == 1 && airborneBodies[1].yaw == 3 &&
+                airborneWings[0].yaw == 3, "compacted mixed poses");
+        }
 
         class AarisOfflineHealth { internal bool IsDead; }
         class AarisOfflineRival { internal void Initialize(params object[] args) { } }
@@ -175,6 +264,20 @@ namespace Aaris.MapReview
                     TrySpawnSlot(i);
                     Check(!populatedSlots[i], "combat in flight");
                 }
+                // Sample staggered real flight phases as well as the 100-person
+                // stress case. Counts are for this fixture's synthetic view.
+                if ((renderStep++ & 15) == 0)
+                {
+                    Matrix4x4.builds = Quaternion.eulers = 0;
+                    CollectFlightPoses(view, out int people, out int wings);
+                    Check(Matrix4x4.builds >= people && Matrix4x4.builds <= people+wings &&
+                        Quaternion.eulers <= people, "unexpected pose work");
+                    views++;
+                    visible += people;
+                    priorMatrices += people + wings;
+                    matrixCalls += Matrix4x4.builds;
+                    pitchCalls += Quaternion.eulers;
+                }
                 lastPlanned = plannedFlights;
                 if (due)
                 {
@@ -223,6 +326,7 @@ namespace Aaris.MapReview
         }
         public static void Main(string[] args)
         {
+            new Fixture(0).CheckPoses();
             if (args.Length>0)
                 for (int i=0;i<4;i++)
                 {
@@ -235,6 +339,9 @@ namespace Aaris.MapReview
             for (int i=0;i<120;i++) new Fixture(i).Run(i,1f/(i%2==0?10:60));
             AarisMobileStreamingFrameGate.IsInteractionFrame = false;
             for (int i=0;i<24;i++) new Fixture(i).Run(i,1f/30);
+            Check(matrixCalls < priorMatrices && pitchCalls < visible, "no steady flight reuse");
+            Console.WriteLine("SYNTHETIC_VIEW samples=" + views + " bodies=" + visible +
+                " Euler=" + pitchCalls + " previous_TRS=" + priorMatrices + " TRS=" + matrixCalls);
             Check(slicedFrames > 10000 && peakThirtyHz == 5, "glide slicing was not exercised");
             Console.WriteLine("PACED_FLIGHTS extra_seats=2400 partial_frames=" + slicedFrames +
                 " peak_glide_reads_at_30_or_60=" + peakThirtyHz);
