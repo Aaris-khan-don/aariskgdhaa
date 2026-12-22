@@ -1,3 +1,11 @@
+## 2026-12-22 — Settlement tree clearance
+
+[PR #517](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/517) tested head a18de4995fe1786295d5a3e9d50b0103381b2922 on b09a31a80e8d418ed7ef2ceedb8f70957ff7f842, squash 6c48eb32a25bd0ad066d25387bdadfcf3132141c. Verified remote main and all three blob digests. Candidate tree e5412c30c071b3cf711eac36f3553b337bc98b58. All three PR, two branch and five post-merge workflows passed. No APK.
+
+AarisTreeClearanceIndex.Blocks skips empty snapshots and bounds grid lookups by the same grouped half extent plus maximum margin as the strict predicate. 41 Python checks, 33,830 production Mono comparisons on CI, 4M synthetic float32 boundary checks. Strengthened the obsolete settlement panel test for the existing wall-only branch, three negative mutations rejected. Offline replay using 7,508 exported instances plus 1,100 planned forest records. Original 23 locations 321 → 30 dictionary probes, all 48 potential relocations 658 → 67. Same exhaustive answers. These counts describe the replay workload only. Real placement and phone timings remain unmeasured.
+
+Selected terminal handover pause still active with a job reported running past deadline. No flags changed, no duplicate soak. Pending clean ff-only checkout sync, LFS hashes and Unity/Android verification. Reconcile prior jobs on the verified selection before new captures. Four prior compact headless runs all had a 41–44 ms frame 7 but warmup peaks varied. No attribution of #511's frame 38 to placement. Rival visual prewarm waits two seconds. Next separate cold setup from loaded warmup with matched thread CPU, wall and native integration markers, check actual placement and relocation in Play Mode.
+
 ## 2026-12-22 — #504 merged, selected checkout sync pending
 
 [PR #504](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/504) integrated main a94b0a34a3dc0a478c9e6b7aa758210efd7571bc into the same PR. Tested head 4f71700840dcc68af79a8300f0aa9cb8c21ab58b, squash 57634afcb9685aac2ca3184bcbdcfc9143af3a1f. Verified exact tree 5d2ad6ecb19a9953cc5be04cf2d5506a56359e72, both blob digests, four PR workflows, three branch workflows and all six post-merge workflows. No second PR. Small ordered windows now use bounded insertion sort. The fixed point grid skips sparse allocation and redundant range work.
