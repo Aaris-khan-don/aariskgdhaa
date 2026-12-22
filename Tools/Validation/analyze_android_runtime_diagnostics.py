@@ -30,7 +30,9 @@ EXIT_REASON_LABELS = {
 LIMITATIONS = (
     "Statistics summarize Unity's emitted records, not full frame traces, "
     "Android PSS, native crash logs or a proof of causation. Repeated rolling "
-    "frame maxima can refer to the same hitch. Absence of a signal does not "
+    "frame maxima can refer to the same hitch. Views partition frames. "
+    "Activities overlap and must not be summed. Timing comparisons on legacy "
+    "records may lack the render thread and paired votes. Absence of a signal does not "
     "rule out an ANR, LMK or graphics-driver failure."
 )
 
@@ -105,6 +107,71 @@ def slow_frames(window):
     }
 
 
+VIEWS = ("loadingOrUnknown", "plane", "freefall", "canopy", "ground")
+ACTIVITIES = ("turn", "loot", "botWake", "shot")
+
+
+def frame_groups(window, names):
+    """Keep the runtime's disjoint views separate from overlapping actions."""
+    total = window["frames"]
+    if type(total) is not int or total <= 0:
+        return None
+    groups = {}
+    for name in names:
+        raw = window.get(name)
+        if not isinstance(raw, dict):
+            return None
+        counts = {k: raw.get(k) for k in
+                  ("frames", "atLeast50Ms", "atLeast100Ms", "slowWithStreaming")}
+        peak = number(raw, "maxMs")
+        if peak is None or any(type(n) is not int or n < 0 for n in counts.values()):
+            return None
+        if not (max(counts["atLeast100Ms"], counts["slowWithStreaming"]) <=
+                counts["atLeast50Ms"] <= counts["frames"] <= total):
+            return None
+        if not counts["frames"] and peak:
+            return None
+        groups[name] = dict(counts, maxMs=peak)
+    if names == VIEWS and sum(g["frames"] for g in groups.values()) != total:
+        return None
+    return groups
+
+
+def timing_dominance(row):
+    """A conservative window signal, never a per-frame attribution."""
+    samples = row.get("gpuTimingSamples")
+    if type(samples) is not int or samples < 5:
+        return None
+    gpu = number(row, "meanGpuFrameMs")
+    main = number(row, "meanCpuMainMs")
+    # Legacy reports omitted render time. Zero is also a valid single-thread
+    # backend reading. A present but corrupt timer must not imply zero work.
+    render = number(row, "meanCpuRenderMs") if "meanCpuRenderMs" in row else 0
+    if None in (main, render, gpu) or not 0 < gpu < 180:
+        return None
+    cpu = max(main, render)
+    if not 0 < cpu < 180:
+        return None
+    if cpu >= 16.7 and cpu > gpu * 1.35:
+        dominant = "cpu"
+    elif gpu >= 16.7 and gpu > cpu * 1.35:
+        dominant = "gpu"
+    else:
+        return None
+
+    # Max of thread means can hide alternating main/render stalls. When
+    # available require agreement with the runtime's paired per-frame votes.
+    if "cpuLimitedSamples" in row or "gpuLimitedSamples" in row:
+        cpu_votes, gpu_votes = row.get("cpuLimitedSamples"), row.get("gpuLimitedSamples")
+        if (type(cpu_votes) is not int or type(gpu_votes) is not int or
+                min(cpu_votes, gpu_votes) < 0 or cpu_votes + gpu_votes > samples):
+            return None
+        agree, other = (cpu_votes, gpu_votes) if dominant == "cpu" else (gpu_votes, cpu_votes)
+        if agree < 3 or agree < 2 * other:
+            return None
+    return dominant
+
+
 def analyze(lines):
     reasons = Counter()
     # Keep the latest half hour at the normal 15-second cadence. Export
@@ -163,6 +230,8 @@ def analyze(lines):
                 "over50Ms", "over100Ms", "atLeastOneSecond")}
             trend["endUnscaledSeconds"] = number(row, "seconds")
             trend["slowFrames"] = slow_frames(interval)
+            trend["views"] = frame_groups(interval, VIEWS)
+            trend["activities"] = frame_groups(interval, ACTIVITIES)
             trend["pacing"] = pacing(row, interval)
             for key in ("managedBytes", "unityAllocatedBytes", "androidThermalStatus",
                         "androidForecastThermalHeadroom", "gpuTimingSamples"):
@@ -170,6 +239,7 @@ def analyze(lines):
             if trend["gpuTimingSamples"]:
                 trend["meanGpuFrameMs"] = number(row, "meanGpuFrameMs")
                 trend["meanCpuMainMs"] = number(row, "meanCpuMainMs")
+                trend["meanCpuRenderMs"] = number(row, "meanCpuRenderMs")
             intervals.append(trend)
         max_frame = maximum(max_frame, number(row, "maxFrameMs"))
         max_p95 = maximum(max_p95, number(row, "p95FrameMs"))
@@ -186,14 +256,12 @@ def analyze(lines):
         started = max(started, int(number(row, "assetUnloadStartedCount") or 0))
         completed = max(completed, int(number(row, "assetUnloadCompletedCount") or 0))
         suppressed = max(suppressed, int(number(row, "assetUnloadSuppressedCount") or 0))
-        if reason == "sample" and (number(row, "gpuTimingSamples") or 0) >= 5:
-            gpu = number(row, "meanGpuFrameMs")
-            cpu = number(row, "meanCpuMainMs")
-            if gpu is not None and cpu is not None:
-                if cpu >= 16.7 and cpu > gpu * 1.35:
-                    cpu_limited_windows += 1
-                elif gpu >= 16.7 and gpu > cpu * 1.35:
-                    gpu_limited_windows += 1
+        if reason == "sample":
+            dominant = timing_dominance(row)
+            if dominant == "cpu":
+                cpu_limited_windows += 1
+            elif dominant == "gpu":
+                gpu_limited_windows += 1
         code = number(row, "previousExitReasonCode")
         if code is not None and code <= 1000:
             previous_exit_reason_codes.add(int(code))
@@ -213,7 +281,7 @@ def analyze(lines):
         )
     if cpu_limited_windows:
         signals.append(
-            "At least one sampled window was CPU-main-time dominant; Unity profiler required"
+            "At least one sampled window was CPU-time dominant (main or render); Unity profiler required"
         )
     if gpu_limited_windows:
         signals.append(
