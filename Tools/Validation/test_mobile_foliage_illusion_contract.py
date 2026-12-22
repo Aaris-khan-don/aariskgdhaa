@@ -119,6 +119,12 @@ def grass_range_replay(source):
     static void CheckRootRange() {
         var rng = new Random(615);
         float Sample(float length) => (float)rng.NextDouble() * length;
+        // The old 4 m silhouette padding admitted a band 2 m past the
+        // fade. The squared-distance tolerance must still keep a grazing root.
+        if (ScopeRootsInRange(new Vector3(0, 0, 270), 8, 1, 260 * 260) ||
+            ScopeRootsInRange(new Vector3(0, 263, 0), 8, 1, 260 * 260) ||
+            !ScopeRootsInRange(new Vector3(268.021f, 0, 0), 8, 1, 260 * 260))
+            throw new Exception("Incorrect scope root boundary");
         int full = 0, empty = 0, mixed = 0;
         for (int i = 0; i < 60000; ++i) {
             float step = i % 2 == 0 ? 15.625f : 12f;
@@ -137,6 +143,7 @@ def grass_range_replay(source):
             float eyeZ = cz + distance + Sample(step * 2) - step;
             var delta = new Vector3(cx - eyeX, cy - eyeY, cz - eyeZ);
             var extent = new Vector3(half + radius, (high - low) * .5f + radius, half + radius);
+            bool admitted = ScopeRootsInRange(delta, half, (high - low) * .5f, outer * outer);
             bool any = RootRange(delta, extent, radius, inv, outer * outer, out bool all);
             if (all) ++full; else if (!any) ++empty; else ++mixed;
             if (all && !any) throw new Exception("Contradictory patch classification");
@@ -149,6 +156,7 @@ def grass_range_replay(source):
                 float dy = rootY - eyeY;
                 float dz = baseZ + (v + .5f) * (step / 256f) - eyeZ;
                 bool keep = !IsCollapsed(dx * dx + dy * dy + dz * dz, inv, outer * outer);
+                if (keep && !admitted) throw new Exception("Scope filter lost a visible root");
                 if ((all && !keep) || (!any && keep)) throw new Exception("Fade mismatch");
             }
         }
@@ -244,6 +252,7 @@ def check_scope_cache():
         direct[slot] = patch
     assert misses == 2908
     assert "int slot = SelectScopeSlot(" in source, f"Direct mapping re-decodes {misses - len(patches)} patches"
+    assert source.index("if (!ScopeRootsInRange(") < source.index("int slot = SelectScopeSlot(")
     assert "scopeUse[slot] = scopePass;" in source and "++scopePass" in source
     assert "scopeUse = new uint[scopeSlots.Length]" in source
     assert "cell.tile == tileIndex + 1 && cell.patch == patch" in source
