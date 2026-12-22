@@ -57,6 +57,7 @@ namespace Aaris.MapReview
         // contains solid buildings whose PhysX colliders were unloaded.
         private AarisThirdPersonPlayer playerMotor;
         private float nextPoll;
+        private Drop pickupApproach;
         private int pickupProbeSerial;
         // A death can arrive with all shells busy and 100 logical drops.
         // Keep only the shell owners here, in the same order as drops so
@@ -86,6 +87,7 @@ namespace Aaris.MapReview
         private void RecycleDrop(Drop drop)
         {
             Release(drop);
+            if (ReferenceEquals(pickupApproach, drop)) pickupApproach = null;
             if (ReferenceEquals(latestSupply, drop)) latestSupply = null;
             drop.supplyId = 0;
             drop.supplyHelmet = drop.supplyVest = drop.externalVisual = false;
@@ -183,7 +185,10 @@ namespace Aaris.MapReview
             if (!externalVisual && !deferGroundSnap && player != null &&
                 (position - player.position).sqrMagnitude <= VisualRadius * VisualRadius)
                 AdmitVisual(record);
-            nextPoll = 0f;
+            // Remote deaths cannot change the local PICK hint or shell set.
+            // Waking the scan here also pushes the next due poll back by
+            // up to 250 ms when the player is approaching existing loot.
+            if (!deferGroundSnap) nextPoll = 0f;
             return record;
         }
 
@@ -586,8 +591,18 @@ namespace Aaris.MapReview
 
         private void Update()
         {
-            if (player == null || Time.timeScale <= 0f ||
-                Time.time < nextPoll) return;
+            if (player == null || Time.timeScale <= 0f) return;
+            if (Time.time < nextPoll)
+            {
+                // Check one nearby boundary between scans. On entry use the
+                // normal inventory and cover rules once, even if blocked.
+                if (pickupApproach == null) return;
+                Vector3 point = player.position;
+                if ((pickupApproach.position - point).sqrMagnitude >= PickupRadius * PickupRadius) return;
+                pickupApproach = null;
+                cachedPickupNear = Nearest(point, PickupRadius, true, 0, true) != null;
+                return;
+            }
             nextPoll = Time.time + 0.25f;
             Vector3 here = player.position;
             // At most two formerly-distant floor probes per 250ms scan.
@@ -598,6 +613,21 @@ namespace Aaris.MapReview
             float firstDistance = (VisualRadius + 20f) * (VisualRadius + 20f);
             float secondDistance = firstDistance;
             bool contentWithinReach = false;
+            // Watch the closest crate just outside reach, up to one more
+            // pickup radius away. Nothing to check on empty or distant routes.
+            pickupApproach = null;
+            float approachDistance = 4f * PickupRadius * PickupRadius;
+            void ConsiderPickup(Drop candidate, float squared)
+            {
+                if (squared >= approachDistance || !candidate.HasContent) return;
+                if (squared < PickupRadius * PickupRadius)
+                    contentWithinReach = true;
+                else
+                {
+                    pickupApproach = candidate;
+                    approachDistance = squared;
+                }
+            }
             int bestIndex = -1;
             float bestDistance = VisualRadius * VisualRadius;
             float furthestVisualDistance = -1f;
@@ -631,8 +661,7 @@ namespace Aaris.MapReview
                 // Until floor admission finishes, never draw or let the
                 // player take a crate at stale vertical coordinates.
                 if (drop.pendingGroundSnap) continue;
-                if (drop.HasContent && distance < PickupRadius * PickupRadius)
-                    contentWithinReach = true;
+                ConsiderPickup(drop, distance);
                 // The scheduled event already owns this exact physical crate.
                 // Never overlap it with a second pooled death-crate renderer.
                 if (drop.externalVisual) continue;
@@ -683,8 +712,7 @@ namespace Aaris.MapReview
                 drop.pendingGroundSnap = false;
                 groundSnapBudget--;
                 float distance = (drop.position - here).sqrMagnitude;
-                if (drop.HasContent && distance < PickupRadius * PickupRadius)
-                    contentWithinReach = true;
+                ConsiderPickup(drop, distance);
                 if (distance < bestDistance || (distance == bestDistance && i < bestIndex))
                 {
                     bestIndex = i;
@@ -696,6 +724,7 @@ namespace Aaris.MapReview
                 cachedPickupNear = Nearest(here, PickupRadius, true, 0, true) != null;
             else
                 cachedPickupNear = false;
+            if (cachedPickupNear) pickupApproach = null;
             if (bestIndex < 0) return;
             // When all 16 visuals are in use, recycle the farthest one for
             // a nearer unseen crate. A single swap per 0.25s poll keeps the
