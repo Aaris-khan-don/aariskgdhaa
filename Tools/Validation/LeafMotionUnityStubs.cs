@@ -34,8 +34,16 @@ namespace UnityEngine
         public static Vector4 zero => new Vector4(0, 0, 0, 0);
     }
 
+    public sealed class TextAsset
+    {
+        public readonly byte[] bytes;
+        public TextAsset(byte[] data) { bytes = data; }
+    }
+
     public static class Mathf
     {
+        public static int FloorToInt(float x) => (int)Math.Floor(x);
+        public static int Max(int a, int b) => Math.Max(a, b);
         public static float Min(float a, float b) => Math.Min(a, b);
         public static int Min(int a, int b) => Math.Min(a, b);
         public static float Max(float a, float b) => Math.Max(a, b);

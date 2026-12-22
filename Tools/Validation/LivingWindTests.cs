@@ -16,6 +16,7 @@ internal static class LivingWindTests
         TestFrontTravel();
         TestClock();
         TestAuthoredWeatherChange();
+        TestRustleIndex();
         TestAudioAssets();
         Console.WriteLine("AARIS_LIVING_WIND_CS_PASS assertions=" + checks);
     }
@@ -288,6 +289,35 @@ internal static class LivingWindTests
         Assert(seam <= steps[(steps.Length - 1) * 95 / 100],
             clip + " has a wrap discontinuity above ordinary adjacent samples");
         Console.WriteLine("AARIS_AUDIO_PCM_LOOP_PASS clip=" + clip + " wrap_q16=" + seam);
+    }
+
+    private static void TestRustleIndex()
+    {
+        byte[] data = File.ReadAllBytes("Assets/Resources/SFX/forest_rustle_trees.bytes");
+        var asset = new TextAsset(data);
+        var index = AarisWindTreeIndex.Read(asset);
+        Assert(index != null, "baked forest index rejected");
+        int count = BitConverter.ToUInt16(data, 12);
+        int records = data.Length - count * AarisWindTreeIndex.RecordSize;
+        var wind = new AarisLandscapeWind(new WindZone { windMain = .22f });
+        wind.Enable();
+        for (int i = 0; i < count; i++)
+        {
+            int at = records + i * AarisWindTreeIndex.RecordSize;
+            var ear = new Vector3(BitConverter.ToSingle(data, at),
+                (BitConverter.ToInt16(data, at + 8) + data[at + 10]) / 16f,
+                BitConverter.ToSingle(data, at + 4));
+            Assert(index.Sample(wind, ear, out _) > 0f, "silent tree at record " + i);
+        }
+        wind.Disable();
+
+        // Corrupt only the high byte, including the terminal cell sentinel.
+        foreach (int at in new[] { AarisWindTreeIndex.HeaderSize + 1, records - 1 })
+        {
+            data[at] ^= 1;
+            Assert(AarisWindTreeIndex.Read(asset) == null, "invalid forest offset accepted");
+            data[at] ^= 1;
+        }
     }
 
     private static void TestAudioAssets()
