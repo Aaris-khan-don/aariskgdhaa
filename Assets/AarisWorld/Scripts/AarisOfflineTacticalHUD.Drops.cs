@@ -5,8 +5,18 @@ namespace Aaris.MapReview
 {
     public sealed partial class AarisOfflineTacticalHUD
     {
+        // Keep per-drop state off every field, room and preallocated runtime
+        // site. A discarded supply still occupies just one object.
+        private sealed class OwnerSupply : MedicalSite
+        {
+            public float recoveredDurability;
+            public AarisWeaponSpec ammoSource;
+            public AarisOwnerDropLock ownerLock;
+            public Quaternion dropRotation;
+        }
+
         private const int MaximumOwnerDrops = 32;
-        private readonly List<MedicalSite> ownerDrops = new List<MedicalSite>(MaximumOwnerDrops);
+        private readonly List<OwnerSupply> ownerDrops = new List<OwnerSupply>(MaximumOwnerDrops);
         private MedicalSite manualSupply;
         internal int BackpackLevel => backpackLevel;
 
@@ -27,7 +37,7 @@ namespace Aaris.MapReview
             if (!CanUseBag || gun == null || gun.Spec == null || gun.Reserve <= 0 ||
                 inventory == null || (gun != inventory.Current && gun != inventory.Stowed)) return false;
             int rounds = Mathf.Min(gun.Reserve, gun.Spec.magazineSize);
-            var site = new MedicalSite { kind = AarisSupplyKind.Ammo, rounds = rounds, ammoSource = gun.Spec };
+            var site = new OwnerSupply { kind = AarisSupplyKind.Ammo, rounds = rounds, ammoSource = gun.Spec };
             if (!PlaceOwnerDrop(site)) return false;
             gun.RemoveReserve(rounds);
             return true;
@@ -36,7 +46,7 @@ namespace Aaris.MapReview
         internal bool DropBagSupply(AarisSupplyKind kind)
         {
             if (!CanUseBag) return false;
-            var site = new MedicalSite { kind = kind };
+            var site = new OwnerSupply { kind = kind };
             bool helmet = kind == AarisSupplyKind.Helmet;
             switch (kind)
             {
@@ -75,13 +85,12 @@ namespace Aaris.MapReview
             return true;
         }
 
-        private bool PlaceOwnerDrop(MedicalSite site)
+        private bool PlaceOwnerDrop(OwnerSupply site)
         {
             if (ownerDrops.Count >= MaximumOwnerDrops || compoundLootWorld == null ||
                 !compoundLootWorld.TryFindDropSpot(out site.position, out site.dropRotation, requireReachable: true))
                 return false;
 
-            site.ownerDropped = true;
             site.ownerLock = new AarisOwnerDropLock(Time.unscaledTime);
             if (!TrySpawnMedicalCase(site, out _, immediateDrop: true)) return false;
             ownerDrops.Add(site);
@@ -93,7 +102,7 @@ namespace Aaris.MapReview
         {
             for (int i = 0; i < ownerDrops.Count; i++)
             {
-                MedicalSite site = ownerDrops[i];
+                OwnerSupply site = ownerDrops[i];
                 Vector3 delta = site.position - playerPosition;
                 float distanceSquared = delta.x * delta.x + delta.z * delta.z;
                 site.ownerLock.AllowsAutoPickup(distanceSquared, now);
