@@ -590,10 +590,13 @@ namespace Aaris.MapReview
         // A prepared scope can reveal up to 32 m of denser detail. Move
         // both shaders together without re-opening the native tile queue.
         // Contractions must fit the new native range in this very frame.
-        internal void AdvanceGrassRange(float metres)
+        internal void AdvanceGrassRange(float metres, bool allowGrowth = true)
         {
             float end = GrassEndFor(metres);
             if (ownsGrassRange && end == appliedGrassEnd) return;
+            // A released lens can cross into a lower tier whose target is
+            // still above the unfinished fade. Keep contractions immediate.
+            if (!allowGrowth && ownsGrassRange && end > appliedGrassEnd) return;
             if (metres > WideDetails && ownsGrassRange && end > appliedGrassEnd &&
                 AarisDistantGrass.Available)
             {
