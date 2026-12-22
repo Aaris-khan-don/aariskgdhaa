@@ -1,3 +1,11 @@
+## 2026-12-22 — CD resume during a Codespace switch
+
+The Termux update channel first picked up #515 through [#516](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/516) at b09a31a80e8d418ed7ef2ceedb8f70957ff7f842. [#518](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/518) added early local identification of the two machines, bounded observation if the previous heartbeat stops changing and a locked check for a verified abort when preparation expires. [#519](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/519) at 7200675f0ae84f05356bbfe2e0817d27bc3ab5d7 pins reviewed source 276154950f7900d4a9af64cf5fd91721a1bad815. The installer digest is unchanged.
+
+All 490 local bootstrap tests passed, along with the Worker SQLite suites and Codespaces protocol checks. Both PR workflows and post-merge checks passed for #518 and #519. Verified the installer and 22 runtime downloads against the pinned source. The offline phone and Worker simulation reproduced the previous rejection, recovered immediate and delayed stops, accepted a late completion, reconciled a lost SSH response and rejected a live takeover and a bad pwd. Expiration led to a single same-selection retry after verified abort. The provider and VM were simulated.
+
+Live activation still requires the saved phone operation. Use `cd --resume` with the selected host. Preserve the original work and unfinished claim evidence. Never replay unknown work or clear pause flags. Before checkout sync, rediscover the selected machine and generation, confirm a successful Cloudflare command, then check local changes and fast-forward safely. No APK build or power action was requested by this release.
+
 ## 2026-12-22 — Settlement tree clearance
 
 [PR #517](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/517) tested head a18de4995fe1786295d5a3e9d50b0103381b2922 on b09a31a80e8d418ed7ef2ceedb8f70957ff7f842, squash 6c48eb32a25bd0ad066d25387bdadfcf3132141c. Verified remote main and all three blob digests. Candidate tree e5412c30c071b3cf711eac36f3553b337bc98b58. All three PR, two branch and five post-merge workflows passed. No APK.
