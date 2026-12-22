@@ -571,6 +571,66 @@ namespace Aaris.MapReview.Editor
             Set(vehicle, "driver", null);
             car.SetActive(false);
             target.SetActive(false);
+            VerifyShotgunIce(root, actor, camera, gun, target.transform.position);
+        }
+
+        private static void VerifyShotgunIce(GameObject root, GameObject actor, Camera camera,
+            AarisEquippedGun gun, Vector3 position)
+        {
+            var art = typeof(AarisGlooWallHealth).Assembly.GetType("Aaris.MapReview.AarisGlooWallVisuals", true);
+            var ice = (GameObject)art.GetMethod("Create").Invoke(null, new object[] { "Pellet cover", false });
+            ice.transform.SetParent(root.transform, true);
+            ice.transform.position = position;
+            var wall = ice.AddComponent<AarisGlooWallHealth>();
+            wall.Initialize(600f, 90f);
+            ice.SetActive(true);
+            Physics.SyncTransforms();
+            camera.transform.LookAt(ice.GetComponent<BoxCollider>().bounds.center);
+            var shotgun = AarisWeaponCatalog.Get("Shotgun");
+            gun.Configure(shotgun, 213u);
+            var block = new MaterialPropertyBlock();
+            var parts = ice.GetComponentsInChildren<Renderer>();
+            for (int shot = 1; shot <= 2; shot++)
+            {
+                Set(gun, "nextFire", Time.time - .01f);
+                Check(gun.TryFire(camera, actor) &&
+                    wall.CurrentHealth == 600f - shot * shotgun.pellets * shotgun.damage,
+                    "All shotgun pellets immediately reduce wall HP");
+                int passes = (int)Read(wall, "damageTintPasses");
+                report.AppendLine($"ICE_PELLETS shot={shot} hp={wall.CurrentHealth} passes={passes}");
+                Check(passes == shot, "One tint per discharge on a single wall");
+                foreach (var part in parts)
+                {
+                    var layers = part.sharedMaterials;
+                    for (int layerIndex = 0; layerIndex < layers.Length; layerIndex++)
+                    {
+                        part.GetPropertyBlock(block, layerIndex);
+                        Color expected = layers[layerIndex].color * Color.Lerp(Color.white,
+                            new Color(1f, .53f, .48f), 1f - wall.CurrentHealth / 600f);
+                        Check(block.GetColor("_BaseColor") == expected && block.GetColor("_Color") == expected,
+                            "Each ice layer reflects the last pellet before TryFire returns");
+                    }
+                }
+            }
+            wall.Initialize(600f, 90f);
+            foreach (var part in parts)
+            {
+                int layerCount = part.sharedMaterials.Length;
+                for (int layerIndex = 0; layerIndex < layerCount; layerIndex++)
+                {
+                    part.GetPropertyBlock(block, layerIndex);
+                    Check(block.isEmpty, "Reused wall clears every damaged layer");
+                }
+            }
+            wall.ApplyDamage(20f, actor);
+            Check(wall.CurrentHealth == 580f && (int)Read(wall, "damageTintPasses") == 3,
+                "Non-pellet damage applies its tint immediately");
+            wall.Initialize(15f, 90f);
+            Set(gun, "nextFire", Time.time - .01f);
+            Check(gun.TryFire(camera, actor) && wall.CurrentHealth == 0f &&
+                !(bool)Read(wall, "initialized") && (int)Read(wall, "damageTintPasses") == 3,
+                "Lethal pellet retires cover immediately without a stale tint");
+            ice.SetActive(false);
         }
 
         private static void VerifyOpticTravel(AarisThirdPersonPlayer motor, Camera camera,

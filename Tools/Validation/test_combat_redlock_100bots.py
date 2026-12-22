@@ -141,8 +141,10 @@ class CombatEndToEndContract(unittest.TestCase):
                     return " ".join(source[start + 1:end].split())
             self.fail("Unclosed method: " + signature)
 
-        damage = method_body(GUN, "Vector3? hitPosition, uint round, AarisWeaponSpec playerWeapon, float headshotMultiplier)")
-        self.assertIn("round, spec, spec.headshotMultiplier);", GUN)
+        damage = method_body(GUN, "Vector3? hitPosition, ref AarisGlooWallHealth pendingTint, uint round,")
+        self.assertIn("ref pendingTint, round, spec, spec.headshotMultiplier);", GUN)
+        self.assertIn("if (round != 0 && damageable is AarisGlooWallHealth wall)", damage)
+        self.assertIn("if (!ReferenceEquals(pendingTint, wall) && pendingTint != null) pendingTint.FlushDamageTint();", damage)
         self.assertIn("hitPosition, 0, playerWeapon, headshotMultiplier);", GUN)
         self.assertIn("playerWeapon != null && node.TryGetComponent<AarisOfflineRival>", damage)
         self.assertIn("damage = playerWeapon.RivalPelletDamage(headshot, damage);", damage)
