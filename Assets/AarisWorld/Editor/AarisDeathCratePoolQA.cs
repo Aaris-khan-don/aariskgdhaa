@@ -257,6 +257,7 @@ namespace Aaris.MapReview.Editor
                 "Saturated floor query preserves grounded position without allocating an All result");
             report.AppendLine("MEASUREMENT_SCOPE=managed event dispatch, not canvas rebuild or whole Android frame");
             VerifyArrival(spawn, gun, drops, observer);
+            VerifyRemoteDeaths(spawn, supply, gun, drops, observer);
         }
 
         // All deaths happen outside the 115 m floor admission band. Drive at
@@ -293,6 +294,65 @@ namespace Aaris.MapReview.Editor
                 Mathf.Abs(((Vector3)Read(target, "position")).y) < .001f,
                 "Nearest loot is grounded and reachable on arrival without starving older drops");
             VerifyVisualOwners(drops, 16);
+        }
+
+        private static void VerifyRemoteDeaths(Spawn spawn, Supply supply, AarisWeaponSpec gun,
+            IList drops, Transform observer)
+        {
+            // The observer has no weapon inventory. Use real equippable armor
+            // to exercise the actionable PICK cache across the 2.55 m edge.
+            observer.gameObject.AddComponent<AarisOfflineHealth>();
+            supply(observer.position + Vector3.forward * 2.7f, gun, 991u);
+            Call(crates, "Update");
+            Check(!(bool)Read(crates, "cachedPickupNear"), "Supply starts outside pickup reach");
+
+            // Hold the clock fixed. Neither distant kills nor crossing
+            // the pickup boundary should restart the world scan.
+            var poll = typeof(AarisDeathCrateWorld).GetField("nextPoll", Hidden);
+            float deadline = (float)poll.GetValue(crates);
+            int start = drops.Count, wakes = 0;
+            for (int i = 0; i < 8; ++i)
+            {
+                spawn(observer.position + Vector3.right * (150f + i), gun, 3, 17, 0, (uint)i);
+                if ((float)poll.GetValue(crates) != deadline) ++wakes;
+                Call(crates, "Update");
+            }
+            observer.position += Vector3.forward * .2f;
+            Call(crates, "Update");
+            bool ready = (bool)Read(crates, "cachedPickupNear");
+            report.AppendLine("REMOTE_SCAN_WAKES=" + wakes + " PICK_ON_TIME=" + ready);
+            Check(wakes == 0 && ready && (float)poll.GetValue(crates) == deadline &&
+                Read(crates, "pickupApproach") == null,
+                "PICK wakes on approach without restarting the world scan");
+
+            // Repeat with blocked sight. A failed entry must not schedule
+            // a physics retry every frame for a stationary player.
+            observer.position -= Vector3.forward * .2f;
+            var wall = new GameObject("Pickup cover");
+            wall.transform.SetParent(root.transform, false);
+            wall.transform.position = observer.position + new Vector3(0f, .8f, 1.5f);
+            wall.AddComponent<BoxCollider>().size = new Vector3(2f, 2f, .1f);
+            Physics.SyncTransforms();
+            poll.SetValue(crates, 0f);
+            Call(crates, "Update");
+            Check(Read(crates, "pickupApproach") != null, "Watching supply just beyond reach");
+            observer.position += Vector3.forward * .2f;
+            Call(crates, "Update");
+            Check(!(bool)Read(crates, "cachedPickupNear") && Read(crates, "pickupApproach") == null,
+                "Covered pickup remains blocked until the normal poll");
+            wall.SetActive(false);
+
+            spawn(observer.position + Vector3.forward * .5f, gun, 3, 17, 0, 990u);
+            object nearby = drops[drops.Count - 1];
+            Check((float)poll.GetValue(crates) == 0f && Read(nearby, "visual") != null &&
+                ReferenceEquals(Call(crates, "Nearest", observer.position, 2.55f, true, 0, false), nearby),
+                "Local death still wakes PICK with a reachable shell");
+            observer.position += Vector3.right * 150f;
+            Call(crates, "Update");
+            Check(!(bool)Read(drops[start], "pendingGroundSnap") &&
+                !(bool)Read(drops[start + 1], "pendingGroundSnap") &&
+                (bool)Read(drops[start + 2], "pendingGroundSnap"),
+                "Arrival still admits the nearest two deferred floors");
         }
 
         private static void Finish(int exit)
