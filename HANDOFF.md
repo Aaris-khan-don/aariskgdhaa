@@ -1,3 +1,11 @@
+## 2026-12-22 — Rival glide pose collection
+
+[PR #478](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/478) merged from 7d89b5a41e755a0f46fb83afe7fc8b3851af988f on 8be3fd433dc38c5a38992f294f261a0bc8ae11f8 as c2782ef020001ae04a53d1d4e1e2944f61c56cd4. Verified both blobs, tree, clean selected checkout fast-forward and 2,020 hydrated LFS files. Three PR checks, branch backup and all six main push workflows passed. No APK.
+
+CollectFlightPoses now shares dive pitch per collection and reuses upright transforms for deployed wings. A controlled headless Unity 6000.3.26f1 comparison matched matrices for 1/12/50/100 visible passengers. Median µs per collection for 100 in dive 36.49 to 30.40, inflating 45.13 to 45.09, full span 45.06 to 32.06. One inflating passenger 1.61 to 1.96. 209 Editor checks including the combined audio change, 284 targeted Python tests and production flight fixture on flat and four native Editor-exported height fields passed. Each terrain run used 120 routes twice, 24,000 seats plus pacing coverage.
+
+Compact headless scene before integrating #477 had forced landing, accelerated spawn and health reserve restored, 100 bots, 63 shot frames. 900 loaded intervals p50/95/99/max 16.667/16.728/16.852/18.570 ms, none above 20 ms, mean raw GC 255.86 B/frame. Prewarm frame 7 reached 67.87 ms with unavailable main duration, 187 reached 34.21 ms. Loaded warmup frame 876 reached 60.47 ms. Isolate callback work and resource integration there. Do not attribute the earlier 106.65 ms glide frame to pose math. Next capture normal flight with per-stage markers and correlate GC, native loads, rival admission and first touchdown. No handset, GPU or input-latency conclusion.
+
 ## 2026-12-22 — Spatial gain updates during firing
 
 [PR #477](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/477) merged from 11f9367946fc46f4d9d05ea600cfac672a9f80ce on d54a1439bfc4edeacd36ebda8da6b50a03dfa1d3 as 8be3fd433dc38c5a38992f294f261a0bc8ae11f8. Verified GitHub merge, three blobs, same clean detached Codespace fast-forward, identical status hash and LFS manifest, 2,020 hydrated assets checked. Three PR checks plus branch backup and five main push workflows passed. No APK.
