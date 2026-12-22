@@ -68,6 +68,22 @@ class AndroidFlightTacticalHud(unittest.TestCase):
         self.assertLess(awake.index("ResetForNewMatch();"), awake.index("canvas.gameObject.SetActive(true)"))
         self.assertLess(awake.index("canvas.gameObject.SetActive(true)"), awake.index("RefreshSafeArea();"))
 
+    def test_diagnostic_label_tables_warm_only_with_the_detailed_compass(self):
+        hud = (ROOT / "Assets/AarisWorld/Scripts/AarisTacticalAwareness.cs").read_text()
+        labels = hud.split("private static class DetailedLabels", 1)[1].split("\n        }", 1)[0]
+        # An explicit type initializer prevents beforefieldinit on the nested cache.
+        self.assertIn("static DetailedLabels()", labels)
+        for table in ("Headings", "HuntMetres", "RivalLabels", "EliminationCounts",
+                      "SoundDistanceLabels"):
+            initializer = f"= Build{table}();"
+            self.assertIn(initializer, labels)
+            self.assertEqual(hud.count(initializer), 1)
+        self.assertIn("if (AarisMobileHudStyle.DetailedHud) BuildDetailedCompass();", hud)
+        self.assertEqual(hud.count("DetailedLabels.Warm();"), 1)
+        compass = hud.split("private void BuildDetailedCompass()", 1)[1].split("\n        }", 1)[0]
+        self.assertIn("DetailedLabels.Warm();", compass)
+        self.assertIn("private static readonly string[] ScoreDigits = BuildScoreDigits();", hud)
+
     def test_match_panels_are_inactive_before_content_is_attached(self):
         panels = (ROOT / "Assets/AarisWorld/Scripts/AarisTacticalAwareness.Map.cs").read_text()
         build = panels.split("private void BuildMapsAndBag()", 1)[1].split("private void BuildLeaveControls()", 1)[0]

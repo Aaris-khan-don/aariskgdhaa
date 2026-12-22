@@ -2094,15 +2094,18 @@ namespace Aaris.MapReview.Editor
             if (awareness == null || !AarisTacticalAwareness.IsVisible ||
                 !((RectTransform)Read(awareness, "radarRoot")).gameObject.activeInHierarchy)
                 throw new InvalidOperationException("COMPACT_MINIMAP_NOT_VISIBLE_" + context);
-            foreach (string name in new[] { "compassRoot", "enemyLayer", "huntGuide", "eliminationBadge", "headshotLabel", "environmentDamage" })
-                if (((Component)Read(awareness, name)).gameObject.activeInHierarchy)
-                    throw new InvalidOperationException("COMPACT_DIAGNOSTIC_TACTICAL_VISIBLE_" + name);
+            if (((Component)Read(awareness, "environmentDamage")).gameObject.activeInHierarchy)
+                throw new InvalidOperationException("COMPACT_DIAGNOSTIC_TACTICAL_VISIBLE_environmentDamage");
+            foreach (string name in new[] { "compassRoot", "enemyLayer", "huntGuide", "eliminationBadge", "headshotLabel", "bearingCanvas" })
+                if (!ReferenceEquals(Read(awareness, name), null))
+                    throw new InvalidOperationException("COMPACT_DIAGNOSTIC_TACTICAL_BUILT_" + name);
+            foreach (string name in new[] { "edgeSounds", "feedRows", "compassTicks", "enemyCues" })
+                foreach (Component item in (Array)Read(awareness, name))
+                    if (!ReferenceEquals(item, null))
+                        throw new InvalidOperationException("COMPACT_DIAGNOSTIC_POOL_BUILT_" + name);
             foreach (MaskableGraphic arc in (Array)Read(awareness, "damageArcs"))
                 if (arc.raycastTarget)
                     throw new InvalidOperationException("COMPACT_ARC_BLOCKS_INPUT_" + context);
-            foreach (RectTransform row in (RectTransform[])Read(awareness, "feedRows"))
-                if (row.gameObject.activeInHierarchy)
-                    throw new InvalidOperationException("COMPACT_DIAGNOSTIC_FEED_VISIBLE_" + context);
             Note("PASS shipping compact HP " + expectedHp.ToString("F0", CultureInfo.InvariantCulture) +
                 " medkit ring=" + expectedFill.ToString("F2", CultureInfo.InvariantCulture) +
                 " nonblocking, minimap visible, diagnostic overlays hidden; " + context);
