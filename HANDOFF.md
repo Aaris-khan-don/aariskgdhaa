@@ -1,3 +1,13 @@
+## 2026-12-22 — Scope fade during fast turns
+
+[PR #508](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/508) tested head 3b8d47a56d5d4c585af552b18cca5b80a0e582ed on cd8446ff642f475636c06234f540d847629ef571, squash e0736f033e71fb8b1184840bc5a478592b811a52. Verified matching tree 223e683c7a96340ca59211ee8f6c1e1c064e7a80, both file digests and clean ff-only selected checkout. 2,020 LFS hashes checked. All 3 PR, 1 branch and 5 main workflows passed. Graphical AarisDistantGrassQA passed 5 GLES3 and 5 Vulkan variants, 158,998 travel submissions and 955 batches. Foliage contract passed locally (28 groups) and on CI with dotnet. No APK.
+
+In a scoped turn AppendScopePatch used the same 4 m expansion for visibility and root fade. Patches completely beyond the fade could evict useful data and decode up to 64 matrices before RootRange discarded them. Test nearest distance to the baked elevation band with the root margin and squared-distance tolerance before slot selection. Keep the full silhouette box for the frustum. No cache growth or changes to shaders, range or near residency.
+
+Unity 6000.3.26f1 paired Editor replay on all four baked tiles, 72 bearings at 140 m and 8 m up from the densest patch, 16:9 and 20:9, FOV 16.43° and 8.26°, twelve 47° turns per view. Independent cache state, alternating order. Across 13,824 paired frames all 13,354,085 ordered instance matrices matched. Decoded roots 16,011,938 → 15,192,826 (−5.1%). Total roots considered by the scope cache 17,008,105 → 16,205,843. With 24 warmup frames excluded, zero managed allocations in either path. CPU submission including capture, excluding draw, p50/p95/p99 211.7/573.0/2782.8 → 210.0/565.0/2835.2 µs. Shared host, mixed timings including higher p99. This demonstrates less decoding. Handset FPS, GPU load, thermal and screen recording effects remain unmeasured.
+
+Next isolate native terrain detail and tree updates during sustained swipes across a seam with ADS release. Check GPU overdraw and CPU tails separately. No ADB, full match PlayMode or phone recording validation this run.
+
 ## 2026-12-22 — #506 hidden rival deaths and damage timing
 
 [PR #506](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/506) tested 24524a39a9fa4a9c7844bfcc4d3770682a1b66ce on a17fc0479a58e68366c16ec5f0048dd57fc42704. GitHub squash 43d47a18beac2ff233ef934dae21e6b619295d92 matches both source blobs. Two branch, three PR and six post-merge workflows passed. No APK.
