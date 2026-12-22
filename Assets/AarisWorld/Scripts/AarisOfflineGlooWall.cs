@@ -695,6 +695,9 @@ namespace Aaris.MapReview
     public sealed class AarisGlooWallHealth : MonoBehaviour, IAarisDamageableWithHealth
     {
         private float health, maximum, expiry;
+#if UNITY_EDITOR
+        private int damageTintPasses;
+#endif
         private Transform visual;
         private Renderer[] renderers;
         // The collider is full height immediately. Show the bulk of the ice
@@ -740,13 +743,29 @@ namespace Aaris.MapReview
 
         public void ApplyDamage(float amount, GameObject attacker)
         {
+            if (ApplyPelletDamage(amount)) FlushDamageTint();
+        }
+
+        internal bool ApplyPelletDamage(float amount)
+        {
             if (!initialized || health <= 0f || float.IsNaN(amount) ||
-                float.IsInfinity(amount) || amount <= 0f) return;
+                float.IsInfinity(amount) || amount <= 0f) return false;
             health = Mathf.Max(0f, health - amount);
+            if (health > 0f) return true;
+            Retire();
+            return false;
+        }
+
+        internal void FlushDamageTint()
+        {
+            // A later pellet can retire the wall before the discharge ends.
+            if (!initialized || health >= maximum) return;
             // Preserve the authored ice and frost submaterials even after damage.
             // Damage shifts each existing layer independently toward cracked ice.
+#if UNITY_EDITOR
+            damageTintPasses++;
+#endif
             AarisGlooWallVisuals.TintDamage(renderers, health / maximum);
-            if (health <= 0f) Retire();
         }
 
         private void Retire()
@@ -769,6 +788,8 @@ namespace Aaris.MapReview
         private static bool finishesResolved;
         private static readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
         private static readonly List<Material> damageSlots = new List<Material>(2);
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetAuthoredArtCache()
@@ -982,12 +1003,12 @@ namespace Aaris.MapReview
                     }
                     Material finish = damageSlots[slot];
                     if (finish == null) continue;
-                    Color authored = finish.HasProperty("_BaseColor")
-                        ? finish.GetColor("_BaseColor") : finish.color;
+                    Color authored = finish.HasProperty(BaseColorId)
+                        ? finish.GetColor(BaseColorId) : finish.color;
                     Color tint = authored * damage;
                     block.Clear();
-                    block.SetColor("_BaseColor", tint);
-                    block.SetColor("_Color", tint);
+                    block.SetColor(BaseColorId, tint);
+                    block.SetColor(ColorId, tint);
                     renderer.SetPropertyBlock(block, slot);
                 }
                 damageSlots.Clear();

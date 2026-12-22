@@ -1247,6 +1247,7 @@ namespace Aaris.MapReview
                 if (round == 0) round = ++pelletSequence;
             }
             AarisNearbyColliders cover = cachedMotor != null ? cachedMotor.CombatCover : null;
+            AarisGlooWallHealth pendingTint = null;
             for (int pellet = 0; pellet < spec.pellets; pellet++)
             {
                 Vector2 spread = new Vector2(AarisWeaponRandom.Next01(ref spreadSeed) * 2f - 1f,
@@ -1335,8 +1336,9 @@ namespace Aaris.MapReview
                 }
                 if (targetFound)
                     ApplyDamage(target.collider, spec.damage, owner, target.point,
-                        round, spec, spec.headshotMultiplier);
+                        ref pendingTint, round, spec, spec.headshotMultiplier);
             }
+            if (pendingTint != null) pendingTint.FlushDamageTint();
             float recoilMultiplier = cachedActions != null
                 ? cachedActions.WeaponRecoilMultiplier : 1f;
             if (Time.time - previousRecoilShotAt > Mathf.Max(.3f, spec.ShotInterval * 2.5f))
@@ -1396,6 +1398,17 @@ namespace Aaris.MapReview
 
         private static bool ApplyDamage(Collider collider, float amount, GameObject attacker,
             Vector3? hitPosition, uint round, AarisWeaponSpec playerWeapon, float headshotMultiplier)
+        {
+            AarisGlooWallHealth pendingTint = null;
+            bool accepted = ApplyDamage(collider, amount, attacker, hitPosition,
+                ref pendingTint, round, playerWeapon, headshotMultiplier);
+            if (pendingTint != null) pendingTint.FlushDamageTint();
+            return accepted;
+        }
+
+        private static bool ApplyDamage(Collider collider, float amount, GameObject attacker,
+            Vector3? hitPosition, ref AarisGlooWallHealth pendingTint, uint round,
+            AarisWeaponSpec playerWeapon, float headshotMultiplier)
         {
             if (collider == null || amount <= 0f || float.IsNaN(amount) ||
                 float.IsInfinity(amount)) return false;
@@ -1472,7 +1485,15 @@ namespace Aaris.MapReview
                         IAarisDamageableWithHealth tracked =
                             damageable as IAarisDamageableWithHealth;
                         float before = tracked != null ? tracked.CurrentHealth : 0f;
-                        damageable.ApplyDamage(damage, attacker);
+                        // Resolve HP, breakage and feedback per pellet. Only the
+                        // final ice color is visible during a synchronous shot.
+                        if (round != 0 && damageable is AarisGlooWallHealth wall)
+                        {
+                            if (!ReferenceEquals(pendingTint, wall) && pendingTint != null)
+                                pendingTint.FlushDamageTint();
+                            pendingTint = wall.ApplyPelletDamage(damage) ? wall : null;
+                        }
+                        else damageable.ApplyDamage(damage, attacker);
                         if (tracked != null)
                         {
                             float loss = before - tracked.CurrentHealth;
