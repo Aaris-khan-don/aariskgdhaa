@@ -605,7 +605,7 @@ namespace Aaris.MapReview
             // Reserve gain before starting this cue, including an entire volley
             // in one frame. This bounds the combat bus, not an unmeasured
             // hardware output limiter or a promise about every source in scene.
-            UpdateWorldHeadroom(now, 0f);
+            UpdateWorldHeadroom(now, 0f, selected);
             if (!local) voice.volume = gain * WorldScale(selected);
             voice.Play();
         }
@@ -663,9 +663,11 @@ namespace Aaris.MapReview
         private float WorldScale(int index) => index >= WorldStepVoiceStart ? worldStepMixScale :
             GrenadeVoice(index) ? grenadeMixScale : worldMixScale;
 
-        private void UpdateWorldHeadroom(double now, float recovery)
+        private void UpdateWorldHeadroom(double now, float recovery, int startingVoice = -1)
         {
             float total = 0f, footstepTotal = 0f, grenadeTotal = 0f;
+            // Reuse this pass's classification across the 16 pooled voices.
+            int grenadeSlots = 0;
             double deadline = double.PositiveInfinity;
             for (int i = LocalVoiceCount; i < VoiceCount; i++)
             {
@@ -682,7 +684,11 @@ namespace Aaris.MapReview
                     worldVoiceUntil[i] = end = now + 0.022d;
                 }
                 if (i >= WorldStepVoiceStart) footstepTotal += worldVoiceGains[i];
-                else if (GrenadeVoice(i)) grenadeTotal += worldVoiceGains[i];
+                else if (GrenadeVoice(i))
+                {
+                    grenadeSlots |= 1 << i;
+                    grenadeTotal += worldVoiceGains[i];
+                }
                 else total += worldVoiceGains[i];
                 deadline = Math.Min(deadline, end);
             }
@@ -707,14 +713,37 @@ namespace Aaris.MapReview
             float next = target < worldMixScale ? target : Mathf.MoveTowards(worldMixScale, target, recovery);
             nextWorldMixAt = next < target || nextStep < stepTarget || nextGrenade < grenadeTarget
                 ? now : deadline;
-            if (next == worldMixScale && nextStep == worldStepMixScale && nextGrenade == grenadeMixScale)
-                return;
+            bool shotsChanged = next != worldMixScale;
+            bool stepsChanged = nextStep != worldStepMixScale;
+            bool grenadesChanged = nextGrenade != grenadeMixScale;
+            if (!shotsChanged && !stepsChanged && !grenadesChanged) return;
             worldMixScale = next;
             worldStepMixScale = nextStep;
             grenadeMixScale = nextGrenade;
             for (int i = LocalVoiceCount; i < VoiceCount; i++)
-                if (worldVoiceUntil[i] > now && voices[i] != null)
-                    voices[i].volume = worldVoiceGains[i] * WorldScale(i);
+            {
+                // The caller sets a new cue's volume before Play, even when
+                // it replaces a different category. Only remix other voices
+                // whose own scale changed. Keep the same DSP deadlines.
+                if (i == startingVoice || worldVoiceUntil[i] <= now) continue;
+                float scale;
+                if (i >= WorldStepVoiceStart)
+                {
+                    if (!stepsChanged) continue;
+                    scale = nextStep;
+                }
+                else if ((grenadeSlots & (1 << i)) != 0)
+                {
+                    if (!grenadesChanged) continue;
+                    scale = nextGrenade;
+                }
+                else
+                {
+                    if (!shotsChanged) continue;
+                    scale = next;
+                }
+                if (voices[i] != null) voices[i].volume = worldVoiceGains[i] * scale;
+            }
         }
 
         // Reserve a saturated cue queue for mechanically meaningful sounds:
@@ -961,7 +990,7 @@ namespace Aaris.MapReview
             director.worldVoiceUntil[slot] = director.voiceUntil[slot];
             director.voiceGains[slot] = director.worldVoiceGains[slot] = .48f;
             director.explosionVoice[slot] = false;
-            director.UpdateWorldHeadroom(now, 0f);
+            director.UpdateWorldHeadroom(now, 0f, slot);
             voice.volume = .48f * director.worldMixScale;
             voice.Play();
         }

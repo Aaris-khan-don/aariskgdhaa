@@ -38,6 +38,11 @@ def fixture_source():
     assert 'UpdateAnimationBlend(wanted, dt);' in rival
     template = (ROOT / 'Tools/Validation/IdleAudioAnimationTests.cs').read_text()
     items = {
+        '/* WORLD_MIX */': '\n'.join(re.findall(
+            r'private const (?:int|float) (?:VoiceCount|LocalVoiceCount|WorldStepVoiceStart|WorldMixCeiling) = [^;]+;',
+            audio)) + '\n' + audio[audio.index('private bool GrenadeVoice('):
+                                    audio.index('{', audio.index('private void UpdateWorldHeadroom(')) + 1] +
+            braced(audio, 'private void UpdateWorldHeadroom(') + '}',
         '/* VOICE_BUSY */': 'private bool VoiceBusy(int index, double now) {' +
             braced(audio, 'private bool VoiceBusy(') + '}',
         '/* SELECT_VOICE */': 'private int SelectVoice(int start, int count, int cursor, int priority, ' +
