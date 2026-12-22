@@ -37,7 +37,14 @@ def fixture_source():
     assert 'graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);' in rival
     assert 'UpdateAnimationBlend(wanted, dt);' in rival
     template = (ROOT / 'Tools/Validation/IdleAudioAnimationTests.cs').read_text()
+    local_mix = audio.index('private void UpdateLocalHeadroom(')
+    dispatch = braced(audio, 'private void OneShot(')
+    dispatch = dispatch[dispatch.index('voiceGains[selected] = gain;'):]
     items = {
+        '/* LOCAL_MIX */': re.search(r'private const float LocalMixCeiling = [^;]+;', audio).group() +
+            '\n' + audio[local_mix:audio.index('{', local_mix) + 1] +
+            braced(audio, 'private void UpdateLocalHeadroom(') + '}',
+        '/* LOCAL_START */': braced(dispatch, 'if (local)'),
         '/* WORLD_MIX */': '\n'.join(re.findall(
             r'private const (?:int|float) (?:VoiceCount|LocalVoiceCount|WorldStepVoiceStart|WorldMixCeiling) = [^;]+;',
             audio)) + '\n' + audio[audio.index('private bool GrenadeVoice('):

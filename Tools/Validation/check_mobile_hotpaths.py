@@ -1005,7 +1005,8 @@ def audit():
     assert "new " not in local_policy
     assert "voiceFilters[i] = voices[i].gameObject.AddComponent<AudioLowPassFilter>();" in audio
     assert "worldStepMixScale" in audio and "footstepTotal * nextStep" in audio
-    assert "UpdateLocalHeadroom(now, 0f);" in one_shot
+    assert (one_shot.index("UpdateLocalHeadroom(now, 0f, selected);") <
+            one_shot.index("voice.volume = gain * localMixScale;") < one_shot.index("voice.Play();"))
 
     # Brass now sounds at its first supported contact, not a guessed timer
     # from the player's muzzle. Both contact and finite-path passby feedback
