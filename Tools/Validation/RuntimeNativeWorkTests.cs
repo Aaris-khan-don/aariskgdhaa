@@ -93,7 +93,9 @@ namespace UnityEngine
     {
         public Vector3 center, extents;
         public Bounds(Vector3 c, Vector3 e) { center=c; extents=e; }
-        public Vector3 ClosestPoint(Vector3 p) => new Vector3(
+        // Oracle only. A production call back into Bounds.ClosestPoint must
+        // fail compilation here instead of silently using the managed stub.
+        public Vector3 ReferenceClosestPoint(Vector3 p) => new Vector3(
             Math.Max(center.x-extents.x, Math.Min(center.x+extents.x,p.x)),
             Math.Max(center.y-extents.y, Math.Min(center.y+extents.y,p.y)),
             Math.Max(center.z-extents.z, Math.Min(center.z+extents.z,p.z)));
@@ -143,6 +145,7 @@ internal sealed class ColliderFixture
     private int[] visited=new int[1], wanted=new int[1];
     private List<int> nextActive=new List<int>();
     internal Vector3 lastPosition;
+    /* HORIZONTAL_OFFSET */
     internal bool Grid(float enterLimit,float retainLimit)
     {
         visited[0]=wanted[0]=0; nextActive.Clear();
@@ -386,8 +389,10 @@ internal static class RuntimeNativeWorkTests
                     var f=new ColliderFixture { lastPosition=player };
                     f.obstacles[0]=c; f.worldBounds[0]=bounds;
                     f.disabledByStreaming[0]=mode==2;
-                    Vector3 q=bounds.ClosestPoint(player);
+                    Vector3 q=bounds.ReferenceClosestPoint(player);
                     float dx=q.x-player.x, dz=q.z-player.z;
+                    ColliderFixture.HorizontalOffset(bounds,player,out float actualX,out float actualZ);
+                    Check(actualX==dx && actualZ==dz,"XZ offset differs from clamped bounds");
                     float d2=dx*dx+dz*dz;
                     bool expected=mode>=2 && d2 <= (mode==3 ? 61f*61f : 55f*55f);
                     AarisMobileStreamingFrameGate.ResetClaims();
@@ -430,6 +435,19 @@ internal static class RuntimeNativeWorkTests
                 f.worldBounds[0]=new Bounds(new Vector3(distance,200,0),new Vector3(0,1,0));
                 Check(f.Grid(55f*55f,61f*61f)==(distance<=(active?61f:55f)),"Boundary changed");
             }
+        // Corners at 33/44 and 11/60 are exactly 55 and 61 metres away.
+        foreach(int sign in new[]{-1,1})
+            foreach(bool active in new[]{false,true})
+                foreach(float extra in new[]{-.001f,0f,.001f})
+                {
+                    var f=new ColliderFixture { lastPosition=new Vector3(-480,-500,720) };
+                    f.obstacles[0]=new Collider { state=active };
+                    f.disabledByStreaming[0]=!active;
+                    float x=-480+sign*((active ? 11f : 33f)+4f);
+                    float z=720-sign*((active ? 60f : 44f)+7f+extra);
+                    f.worldBounds[0]=new Bounds(new Vector3(x,300,z),new Vector3(4,2,7));
+                    Check(f.Oversized(55f*55f,61f*61f)==(extra<=0f),"Corner boundary changed");
+                }
         var externallyDisabled = new ColliderFixture();
         externallyDisabled.obstacles[0] = new Collider { state=false };
         AarisMobileStreamingFrameGate.ResetClaims();

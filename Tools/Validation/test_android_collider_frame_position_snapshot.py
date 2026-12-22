@@ -16,6 +16,18 @@ def section(start, end):
 
 
 class ColliderFrameSnapshot(unittest.TestCase):
+    def test_residency_uses_cached_horizontal_bounds_without_native_projection(self):
+        phases = (
+            ("private IEnumerator DeactivateDistantAcrossFrames()", "private int Cell(", "framePosition", 1),
+            ("private void RefreshWithVehicleBounds(", "private void FlushPendingColliderReleases()", "lastPosition", 2),
+            ("private IEnumerator ReleaseDistantAcrossFrames()", "internal bool HasPotentialInactiveObstacle(", "framePosition", 1),
+        )
+        for start, stop, position, count in phases:
+            with self.subTest(phase=start):
+                body = section(start, stop)
+                self.assertEqual(body.count(".ClosestPoint("), 0)
+                self.assertEqual(body.count(f"HorizontalOffset(worldBounds[i], {position},"), count)
+
     def test_startup_deactivation_uses_one_position_read_per_batch(self):
         body = section(
             "private IEnumerator DeactivateDistantAcrossFrames()",
