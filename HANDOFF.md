@@ -1,3 +1,11 @@
+## 2026-12-22 — Terrain recovery and forest drop
+
+[PR #469](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/469) resumed after a cancelled telemetry check. Integrated f0eeb1f, validated 2f30ca6efdb546ea02c007370e5ae0edc0be3c1c and merged as f217871308c21e47c6f4a78d898691e03ac0b54e. Remote main, scratch tree and clean existing Codespace matched. Verified 2,020 LFS hashes before isolated Unity work. Three PR and five push workflows passed. No APK.
+
+On blocked critical-to-heavy recovery, defer growth-only ownership checks to admission. 720 to 0 simulated getter calls over 180 denied updates. Fully superseded properties may leave a retry until admission. 350,197 diagnostics, 740 visual policy, 63,037 Android admission checks and 135 Python tests including the separately rerun Mono thermal worker passed. Unity 6000.3.26f1 shared host, four native test terrains and one restored tile, nine alternating batches of 20,000 calls. Median blocked call 0.7605 to 0.1169 microseconds. Tiny effect, no device inference or attribution of large hitches.
+
+Async forest Play Mode through lobby and aircraft, fixed 30 Hz fire and 60 Hz iron sight. 114/234 contacts, zero camera jumps. Bench and 60 Hz wrapper failures were checked independently against Unity exit 0, verified source and passing log markers, no exceptions. Next trace first touchdown versus replay and prewarm frame 7 separately as described in #473. Headless timings exclude Android GPU and recording.
+
 ## 2026-12-22 — Combat voice reservation and Play Again
 
 [PR #473](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/473) merged as f0eeb1f11d05d3dbd09c07f019cfe2b29bd3b767 from tested 50e29979a2e1659d7535d19d0e25061c79946e80 on e7d1627d7a3593ed5b65f3dc11abc016d4ddbd1d. Confirmed main and all three blobs, three PR and five main workflows plus branch backup green. Conditional AI native and photographer render jobs skipped. Clean existing detached Codespace fast-forwarded, HEAD and origin/main matched, staged, unstaged and untracked fingerprints unchanged. 2,020 LFS payload hashes verified before testing. No APK.
