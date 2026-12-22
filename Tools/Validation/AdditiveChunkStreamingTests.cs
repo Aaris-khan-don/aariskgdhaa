@@ -1547,6 +1547,17 @@ internal static class AdditiveChunkStreamingTests
         outside.Add(1, 1024f, -1024f, 0f, 0f);
         Check(outside.Query(1024f, -1024f, 2f) == -1, "off-grid supply must request full scan");
 
+        var lastLink = new AarisChunkSpatialIndex(ushort.MaxValue, 64d, islandPoints: true);
+        for (int i = 0; i < ushort.MaxValue; i++)
+            lastLink.Add(i, i % 32 * 64 - 1024, i / 32 % 32 * 64 - 1024, 0f, 0f);
+        int lastCount = lastLink.Query(896f, 960f, 0f);
+        Check(lastCount == 64 && lastLink.CandidateAt(lastCount - 1) == ushort.MaxValue - 1,
+            "highest compact link must not wrap to the empty sentinel");
+        var wide = new AarisChunkSpatialIndex(ushort.MaxValue + 1, 64d, islandPoints: true);
+        wide.Add(ushort.MaxValue, 0f, 0f, 0f, 0f);
+        Check(wide.Query(0f, 0f, 0f) == 1 && wide.CandidateAt(0) == ushort.MaxValue,
+            "larger inventories must retain full-width sparse indices");
+
         var supplies = new AarisChunkSpatialIndex(5, 64d);
         supplies.Add(0, 1f, 1f, 0f, 0f);
         supplies.Add(1, -64f, -64f, 0f, 0f);

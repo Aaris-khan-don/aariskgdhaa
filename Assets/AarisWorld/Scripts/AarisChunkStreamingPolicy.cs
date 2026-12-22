@@ -153,8 +153,8 @@ namespace Aaris.MapReview
         // Zero is the empty link, so no fill pass is needed. Other callers
         // keep their sparse, multi-bucket bounds index.
         private const int GridSide = 32;
-        private struct PointBucket { internal int first, last; }
-        private struct PointLink { internal int index, next; }
+        private struct PointBucket { internal ushort first, last; }
+        private struct PointLink { internal ushort index, next; }
         private readonly PointBucket[] pointBuckets;
         private readonly PointLink[] pointLinks;
 
@@ -178,7 +178,8 @@ namespace Aaris.MapReview
             this.bucketMeters = bucketMeters;
             visited = new int[cellCount];
             candidates = new int[cellCount];
-            if (islandPoints)
+            // Links are one-based. Keep larger indexes on the sparse path.
+            if (islandPoints && cellCount <= ushort.MaxValue)
             {
                 pointBuckets = new PointBucket[GridSide * GridSide];
                 pointLinks = new PointLink[cellCount];
@@ -230,8 +231,8 @@ namespace Aaris.MapReview
                     fullScan = true;
                     return;
                 }
-                int link = ++entryCount;
-                pointLinks[link - 1].index = index;
+                ushort link = (ushort)++entryCount;
+                pointLinks[link - 1].index = (ushort)index;
                 int tail = pointBuckets[slot].last;
                 if (tail == 0) pointBuckets[slot].first = link;
                 else pointLinks[tail - 1].next = link;
