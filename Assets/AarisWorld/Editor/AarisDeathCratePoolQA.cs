@@ -299,12 +299,15 @@ namespace Aaris.MapReview.Editor
         private static void VerifyRemoteDeaths(Spawn spawn, Supply supply, AarisWeaponSpec gun,
             IList drops, Transform observer)
         {
+            var hasPickup = typeof(AarisDeathCrateWorld).GetMethod("HasPickupNear",
+                BindingFlags.NonPublic | BindingFlags.Static);
+            bool OpenShown() => (bool)hasPickup.Invoke(null, new object[] { observer });
             // The observer has no weapon inventory. Use real equippable armor
             // to exercise the actionable PICK cache across the 2.55 m edge.
             observer.gameObject.AddComponent<AarisOfflineHealth>();
             supply(observer.position + Vector3.forward * 2.7f, gun, 991u);
             Call(crates, "Update");
-            Check(!(bool)Read(crates, "cachedPickupNear"), "Supply starts outside pickup reach");
+            Check(!OpenShown(), "Supply starts outside pickup reach");
 
             // Hold the clock fixed. Neither distant kills nor crossing
             // the pickup boundary should restart the world scan.
@@ -319,11 +322,20 @@ namespace Aaris.MapReview.Editor
             }
             observer.position += Vector3.forward * .2f;
             Call(crates, "Update");
-            bool ready = (bool)Read(crates, "cachedPickupNear");
+            bool ready = OpenShown();
             report.AppendLine("REMOTE_SCAN_WAKES=" + wakes + " PICK_ON_TIME=" + ready);
             Check(wakes == 0 && ready && (float)poll.GetValue(crates) == deadline &&
                 Read(crates, "pickupApproach") == null,
                 "PICK wakes on approach without restarting the world scan");
+
+            // Movement can finish after Update, before the HUD reads the
+            // prompt. Do not steal the next ground item tap for a stale OPEN.
+            observer.position -= Vector3.forward * .2f;
+            Check(!OpenShown() && (float)poll.GetValue(crates) == deadline,
+                "Leaving reach releases OPEN in the same HUD frame");
+            observer.position += Vector3.forward * .2f;
+            Check(OpenShown() && (float)poll.GetValue(crates) == deadline,
+                "Returning before the next poll restores OPEN");
 
             // Repeat with blocked sight. A failed entry must not schedule
             // a physics retry every frame for a stationary player.
@@ -338,7 +350,7 @@ namespace Aaris.MapReview.Editor
             Check(Read(crates, "pickupApproach") != null, "Watching supply just beyond reach");
             observer.position += Vector3.forward * .2f;
             Call(crates, "Update");
-            Check(!(bool)Read(crates, "cachedPickupNear") && Read(crates, "pickupApproach") == null,
+            Check(!OpenShown() && Read(crates, "pickupApproach") == null,
                 "Covered pickup remains blocked until the normal poll");
             wall.SetActive(false);
 

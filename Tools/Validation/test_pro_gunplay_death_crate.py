@@ -439,7 +439,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("shownWeapon = usable && !shownCrate && !shownSupply.HasValue ? inventory.NearbyWeapon : null;", HUD)
         self.assertIn("shownSwap = shownWeapon != null && inventory.RequiresExchangeDrop;", HUD)
         self.assertIn("inventory.RequestContextPickup(shownCrate, shownSupply, shownWeapon, shownCandidateIndex, shownSwap);", HUD)
-        self.assertIn("instance.cachedPickupNear = false;", CRATE)
+        self.assertIn("instance.cachedPickupNear = null;", CRATE)
 
     def test_ground_weapon_pickup_cannot_peek_over_cover_in_prone(self):
         loot = read("AarisWeaponLootWorld.cs")
