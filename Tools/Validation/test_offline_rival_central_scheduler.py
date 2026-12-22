@@ -158,7 +158,7 @@ class CentralDormantSchedulerTests(unittest.TestCase):
         self.assertIn("director.enabled = false;", qa)
         self.assertIn("if ((stage == 4 || stage == 5) && director != null && !director.enabled)", qa)
         self.assertIn("director.TickDormantRivals(Time.time);", qa)
-        loaded = qa.split("private static void MoveToCombatAndMeasure()", 1)[1].split(
+        loaded = qa.split("private static void MoveToCombatAndMeasure(out long playerFireTicks, out long tryFireTicks)", 1)[1].split(
             "private static Func<T> FieldReader<T>", 1)[0]
         self.assertIn("if (!director.isActiveAndEnabled)", loaded)
         self.assertIn('throw new InvalidOperationException("LOADED_PRODUCTION_DIRECTOR_DISABLED")', loaded)
