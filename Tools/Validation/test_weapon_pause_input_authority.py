@@ -19,6 +19,22 @@ def section(src, start, end):
 
 
 class OfflineWeaponPauseAndLandingAuthority(unittest.TestCase):
+    def test_empty_reload_cannot_push_a_ready_shot_past_the_tap_window(self):
+        gun = (ROOT / "AarisEquippedGun.cs").read_text("utf-8")
+        # Loaded reloads must remain interruptible. A dry trigger must still
+        # reach TryFire once to start reloading, including the last round of a burst.
+        self.assertIn("reloading && magazine == 0 && Time.time < reloadUntil", gun)
+        shot = section(ACTIONS, "private bool ShootEquippedWeapon()", "// A nearby bush")
+        wait = shot.index("if (equippedGun.WaitingForEmptyReload) return false;")
+        self.assertLess(wait, shot.index("equippedGun.TryFire("))
+        self.assertLess(wait, shot.index("nextAttack ="))
+        self.assertLess(wait, shot.index("semiShotQueued = touchShotQueued = false;"))
+        fire = section(ACTIONS, "internal void FireAfterCamera()", "private void QueuePunch()")
+        self.assertLess(fire.index("if (!bufferedSemi && semiShotQueued)"),
+                        fire.index("if (!ShootEquippedWeapon()) return;"))
+        self.assertLess(fire.index("if (!ShootEquippedWeapon()) return;"),
+                        fire.index("equippedGun.Automatic && fireHeld"))
+
     def test_tactical_callbacks_reject_paused_or_inactive_owners(self):
         authority = section(TACTICAL, "private bool HasTacticalAuthority =>",
                             "[RuntimeInitializeOnLoadMethod(")

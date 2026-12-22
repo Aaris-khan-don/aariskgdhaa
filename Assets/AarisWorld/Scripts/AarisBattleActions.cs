@@ -720,7 +720,7 @@ namespace Aaris.MapReview
             bool bufferedTouch = touchShotQueued && bufferedSemi;
             if ((!fireHeld && !bufferedSemi) || Time.time < nextAttack) return;
             if (equippedGun.Automatic ? !fireHeld && !bufferedTouch : !bufferedSemi) return;
-            ShootEquippedWeapon();
+            if (!ShootEquippedWeapon()) return;
             // Keep catch-up bounded after a long hitch.
             if (IsArmed && equippedGun.Automatic && fireHeld && Time.time >= nextAttack)
                 ShootEquippedWeapon();
@@ -734,8 +734,11 @@ namespace Aaris.MapReview
             attackSequence++;
         }
 
-        private void ShootEquippedWeapon()
+        private bool ShootEquippedWeapon()
         {
+            // A failed retry would extend nextAttack past reload completion,
+            // delaying held fire or expiring a still-valid buffered tap.
+            if (equippedGun.WaitingForEmptyReload) return false;
             if (equippedGun.Automatic)
             {
                 if (automaticShotFrame != Time.frameCount)
@@ -743,7 +746,7 @@ namespace Aaris.MapReview
                     automaticShotFrame = Time.frameCount;
                     automaticShotsThisFrame = 0;
                 }
-                if (automaticShotsThisFrame >= MaximumAutomaticShotsPerFrame) return;
+                if (automaticShotsThisFrame >= MaximumAutomaticShotsPerFrame) return false;
             }
             // One trigger edge consumes at most one shot. Shared by the HUD
             // press path and the held-fire Update path, so their cooldown and
@@ -762,8 +765,10 @@ namespace Aaris.MapReview
                 attackSequence++;
                 lastShootTime = Time.time;
                 nextAttack = equippedGun.NextFireTime;
+                return true;
             }
-            else nextAttack = Time.time + 0.04f;
+            nextAttack = Time.time + 0.04f;
+            return false;
         }
 
         // A nearby bush/rock/house collider is not a damage target. Select a
