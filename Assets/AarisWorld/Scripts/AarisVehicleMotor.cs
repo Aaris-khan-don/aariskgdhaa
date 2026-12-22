@@ -106,7 +106,11 @@ namespace Aaris.MapReview
         private static readonly List<AarisVehicleMotor> physicsResidents =
             new List<AarisVehicleMotor>(44);
         private Bounds physicsResidencyBounds;
+        private Vector3 physicsResidencyPosition;
         private bool hasPhysicsResidencyBounds;
+#if UNITY_EDITOR
+        internal int PhysicsResidencyEnvelopeEvaluations { get; private set; }
+#endif
         internal static int TrackedPhysicsResidentCount => physicsResidents.Count;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -131,9 +135,18 @@ namespace Aaris.MapReview
         private Bounds PhysicsResidencyBounds()
         {
             Vector3 position = body.position;
-            Vector3 velocity = body.IsSleeping() ? Vector3.zero : body.linearVelocity;
-            float leadSeconds = Mathf.Max(.12f, Time.fixedDeltaTime * 2f);
-            Vector3 lead = velocity * leadSeconds;
+            bool sleeping = body.IsSleeping();
+            // Every accepted envelope covers the chassis at its sampled position
+            // even with a velocity lead. Check the native position on every step
+            // for sleeping teleports, and always recompute the lead on wake.
+            if (sleeping && hasPhysicsResidencyBounds &&
+                position.Equals(physicsResidencyPosition)) return physicsResidencyBounds;
+#if UNITY_EDITOR
+            PhysicsResidencyEnvelopeEvaluations++;
+#endif
+            physicsResidencyPosition = position;
+            Vector3 lead = sleeping ? Vector3.zero :
+                body.linearVelocity * Mathf.Max(.12f, Time.fixedDeltaTime * 2f);
             Vector3 extent = Vector3.one * 4.25f;
             Vector3 minimum = position - extent + Vector3.Min(lead, Vector3.zero);
             Vector3 maximum = position + extent + Vector3.Max(lead, Vector3.zero);

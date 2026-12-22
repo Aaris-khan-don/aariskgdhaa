@@ -113,7 +113,13 @@ namespace Aaris.MapReview.Editor
                     "native-parked-car-stays-on-elevated-bridge");
                 body.Sleep();
                 int refreshes = Property(index, "VehicleSupportRefreshCount");
+                int baseline = Property(car, "PhysicsResidencyEnvelopeEvaluations");
                 for (int i = 0; i < 100; i++) FixedCollider.Invoke(index, null);
+                int evaluations = Property(car, "PhysicsResidencyEnvelopeEvaluations") - baseline;
+                report.AppendLine("SLEEPING_ENVELOPE_EVALUATIONS=" + evaluations);
+                // The last physics.Simulate may have changed the sampled position once.
+                check(body.IsSleeping() && evaluations <= 1,
+                    "sleeping-car-reuses-unchanged-envelope-across-fixed-steps");
                 check(Property(index, "VehicleSupportRefreshCount") == refreshes,
                     "sleeping-car-does-not-rescan-collider-grid");
 
@@ -248,6 +254,25 @@ namespace Aaris.MapReview.Editor
                 int passes = Property(index, "VehicleSupportGridPasses") - before;
                 report.AppendLine("EMPTY_SUPPORT_RESCANS=" + passes);
                 check(passes == 0, "stationary-empty-footprint-skips-repeat-grid-search");
+
+                // A sleeping teleport and a wake at identical coordinates must
+                // both be observed before the next simulation, even if disabled.
+                body.position = new Vector3(105f, 20.72f, 0f);
+                body.Sleep();
+                FixedCollider.Invoke(index, null);
+                check(body.IsSleeping() && bridgeA.enabled && !bridgeB.enabled,
+                    "sleeping-teleport-reacquires-bridge");
+                body.WakeUp();
+                body.linearVelocity = new Vector3(25f, 0f, 0f);
+                FixedCollider.Invoke(index, null);
+                check(bridgeA.enabled && bridgeB.enabled,
+                    "same-position-wake-restores-forward-velocity-lead");
+                body.linearVelocity = Vector3.zero;
+                body.position = new Vector3(400f, 20.72f, 0f);
+                body.Sleep();
+                FixedCollider.Invoke(index, null);
+                check(!bridgeA.enabled && !bridgeB.enabled,
+                    "sleeping-teleport-releases-both-former-supports");
 
                 // A later grid insertion must become resident even without motion.
                 lateFloor.enabled = true;
