@@ -1,3 +1,7 @@
+## 2026-12-22 — Combat soak instrumentation follow-up to #492
+
+[PR #494](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/494) in progress. Do not duplicate. Initial head aa5311ab06f118d99ed0d300741fd0b7178a6a94, fixed loot and director seeds 123476 on #492. Real scene compact headless 100 bots 15s, old/new/new/old passed. CacheRivalObservations took 140.80/2.24/2.20/25.37 ms with first LoadedWarmup intervals 206.37/17.92/17.43/45.32 ms. First old run system noisy. No measured roster GC events, bytes unavailable. 47 tests passed. Separate 5s no-fire run failed in Fixture with Temporary Helmet lacking MeshFilter. VerifyClusteredSupplies inserts empty GameObjects into activeMedicalSites and the reuse pool requires a full supply shell. Use AarisSupplyGeometry.Create via reflection and repeat both modes on latest main including #493 before merging. No phone inference.
+
 ## 2026-12-22 — Emergency starter frame protection
 
 [PR #492](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/492) head bfcf279c056d159a84ecdd75743edea258a526ae merged onto e1f38a2926a540d047172abe3236451f8ba51830 as 83f565ec1e0419880190ea459be562bd919a9b1f. GitHub merge tree a9a1e06a2ea8c758a219a5991332be1eb34e93b9 matches tested integration. Five PR workflows and two branch pushes passed, unrelated gunplay gate skipped by branch. Seven post-merge checks passed. Clean selected checkout synchronized, three digests and 2,020 hydrated LFS objects verified. No APK.
