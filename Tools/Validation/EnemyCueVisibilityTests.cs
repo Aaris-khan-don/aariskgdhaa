@@ -134,6 +134,45 @@ internal sealed class EnemyCueFixture
     { sounds.TryPush(AarisTacticalSoundKind.Gunfire,position,transform.position,id,false,Time.time); }
 }
 
+internal sealed class VehicleMarkerFixture
+{
+    internal const int VehicleMarkerCount = 10;
+    internal readonly RectTransform[] miniVehicles = new RectTransform[VehicleMarkerCount];
+    internal readonly RectTransform[] overviewVehicles = new RectTransform[VehicleMarkerCount];
+    private readonly Vector3[] mapVehicles = new Vector3[VehicleMarkerCount];
+    private int mapVehicleCount;
+    internal int projections, hides;
+
+    internal VehicleMarkerFixture()
+    {
+        for (int i=0; i<VehicleMarkerCount; i++)
+        {
+            miniVehicles[i]=new RectTransform();
+            overviewVehicles[i]=new RectTransform();
+        }
+    }
+
+    private void PlaceMini(RectTransform marker, bool live, Vector3 position)
+    { projections++; marker.gameObject.activeSelf=live; }
+    private void PlaceOverview(RectTransform marker, bool live, Vector3 position)
+    { projections++; marker.gameObject.activeSelf=live; }
+    private void SetActive(GameObject marker, bool live)
+    { hides++; marker.activeSelf=live; }
+
+    internal void Tick(int count, bool full)
+    {
+        int previousCount=mapVehicleCount;
+        mapVehicleCount=count;
+        projections=hides=0;
+        DrawVehicleMarkers(full, previousCount);
+    }
+
+    private void DrawVehicleMarkers(bool full, int previousCount)
+    {
+        /* VEHICLE_MARKERS */
+    }
+}
+
 internal static class EnemyCueVisibilityTests
 {
     private static int checks;
@@ -261,8 +300,30 @@ internal static class EnemyCueVisibilityTests
         Check(!f.Visible,"Finished match left enemy labels visible");
     }
 
+    private static void VehicleMarkers()
+    {
+        var f=new VehicleMarkerFixture();
+        f.Tick(0,false);
+        Check(f.projections==0 && f.hides==0,"Empty radar touched unused vehicle slots");
+        f.Tick(10,true);
+        Check(f.projections==20,"Both maps must show all ten vehicles");
+        f.Tick(2,false);
+        Check(f.projections==2 && f.hides==16,"Shrink must retire both tails exactly once");
+        for (int i=2; i<10; i++)
+            Check(!f.miniVehicles[i].gameObject.activeSelf && !f.overviewVehicles[i].gameObject.activeSelf,
+                "A retired vehicle survived while the overview was closed");
+        f.Tick(2,false);
+        Check(f.projections==2 && f.hides==0,"Keep live camera tracking without idle work");
+        f.Tick(4,true);
+        Check(f.projections==8 && f.overviewVehicles[3].gameObject.activeSelf,
+            "Reopening the overview lost a reused marker");
+        f.Tick(0,true);
+        Check(f.projections==0 && f.hides==8,"Last vehicles were not removed");
+    }
+
     private static void Main()
     {
+        VehicleMarkers();
         StreamedCover(); PhysicalCover(); SmoothMotionAndCadence();
         ChangedIdentityAndCamera(); ImmediateInvalidation(); LifecycleAndEngagedSlots();
         Console.WriteLine("AARIS_ENEMY_CUE_VISIBILITY_PASS checks="+checks);

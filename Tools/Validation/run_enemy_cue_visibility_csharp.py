@@ -19,6 +19,7 @@ SRC = ROOT / "Assets/AarisWorld/Scripts"
 
 
 def fixture_source():
+    maps = (SRC / "AarisTacticalAwareness.Map.cs").read_text()
     enemy = (SRC / "AarisTacticalAwareness.Enemies.cs").read_text()
     director = (SRC / "AarisOfflineBRDirector.cs").read_text()
     tactical = (SRC / "AarisTacticalAwareness.cs").read_text()
@@ -47,6 +48,7 @@ def fixture_source():
         director_methods.append(signature + "\n{" + braced(director, signature) + "\n}")
     template = (ROOT / "Tools/Validation/EnemyCueVisibilityTests.cs").read_text()
     for marker, value in {
+        "/* VEHICLE_MARKERS */": braced(maps, "private void DrawVehicleMarkers("),
         "/* SOUND_QUEUE */": queue[queue.index("namespace Aaris.MapReview"):],
         "/* ENEMY_SIGHT_FIELDS */": enemy[fields_start:fields_end],
         "/* ENEMY_CUE_METHODS */": "\n".join(methods),
