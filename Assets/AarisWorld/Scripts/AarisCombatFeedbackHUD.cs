@@ -23,6 +23,8 @@ namespace Aaris.MapReview
         private readonly RectTransform[] numberRects = new RectTransform[DamageNumberCapacity];
         private readonly float[] numberUntil = new float[DamageNumberCapacity];
         private readonly Vector2[] numberOrigin = new Vector2[DamageNumberCapacity];
+        // Last values sent to the pooled RectTransform and CanvasRenderer.
+        private readonly Vector2[] numberScaleAlpha = new Vector2[DamageNumberCapacity];
         private readonly bool[] numberHeadshots = new bool[DamageNumberCapacity];
         private struct PelletTotal
         {
@@ -596,6 +598,7 @@ namespace Aaris.MapReview
             numberOrigin[index] = origin;
             numberRects[index].anchoredPosition = origin;
             label.canvasRenderer.SetAlpha(1f);
+            numberScaleAlpha[index].y = 1f;
             if (numberUntil[index] == 0f) activeNumberCount++;
             numberUntil[index] = Time.unscaledTime + AarisCombatFeel.DamageNumberSeconds;
             if (!label.gameObject.activeSelf) label.gameObject.SetActive(true);
@@ -609,7 +612,30 @@ namespace Aaris.MapReview
             numbers[index].text = DamageLabels[rounded];
             numbers[index].color = AarisCombatFeel.DamageNumberColor(headshot, amount);
             numberHeadshots[index] = headshot;
-            numberRects[index].localScale = Vector3.one * AarisCombatFeel.DamageNumberScale(0f, headshot);
+            float scale = AarisCombatFeel.DamageNumberScale(0f, headshot);
+            numberRects[index].localScale = Vector3.one * scale;
+            numberScaleAlpha[index].x = scale;
+        }
+
+        private void AnimateNumber(int index, float age)
+        {
+            // Position keeps rising throughout the lifetime. Pop and fade have
+            // separate plateaus. Compare exactly so no animation step is lost.
+            numberRects[index].anchoredPosition =
+                numberOrigin[index] + Vector2.up * (age * 47f);
+            ref Vector2 applied = ref numberScaleAlpha[index];
+            float scale = AarisCombatFeel.DamageNumberScale(age, numberHeadshots[index]);
+            if (scale != applied.x)
+            {
+                numberRects[index].localScale = Vector3.one * scale;
+                applied.x = scale;
+            }
+            float alpha = AarisCombatFeel.DamageNumberAlpha(age);
+            if (alpha != applied.y)
+            {
+                numbers[index].canvasRenderer.SetAlpha(alpha);
+                applied.y = alpha;
+            }
         }
 
         private void LateUpdate()
@@ -650,11 +676,7 @@ namespace Aaris.MapReview
                     continue;
                 }
                 float age = AarisCombatFeel.DamageNumberSeconds - remaining;
-                numberRects[i].anchoredPosition =
-                    numberOrigin[i] + Vector2.up * (age * 47f);
-                numberRects[i].localScale = Vector3.one *
-                    AarisCombatFeel.DamageNumberScale(age, numberHeadshots[i]);
-                label.canvasRenderer.SetAlpha(AarisCombatFeel.DamageNumberAlpha(age));
+                AnimateNumber(i, age);
             }
             if (inventory == null) inventory = GetComponent<AarisWeaponInventory>();
             // Keep the Red-Lock marker honest: if fire input is suspended,

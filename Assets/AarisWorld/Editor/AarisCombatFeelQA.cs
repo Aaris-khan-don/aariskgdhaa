@@ -942,6 +942,27 @@ namespace Aaris.MapReview.Editor
                 Mathf.Abs(scale(.3f, false) - 1f) < .001f &&
                 Mathf.Abs(scale(.3f, true) - 1.38f) < .001f,
                 "Damage pop reaches its peak then settles at stable body and head scales");
+            Call(hud, "AnimateNumber", bodySlot, .3f);
+            Call(hud, "AnimateNumber", headSlot, .3f);
+            Vector2 settled = bodyNumber.rectTransform.anchoredPosition;
+            Call(hud, "AnimateNumber", bodySlot, .4f);
+            Check(bodyNumber.rectTransform.anchoredPosition.y > settled.y &&
+                bodyNumber.rectTransform.localScale.x == scale(.4f, false) &&
+                headNumber.rectTransform.localScale.x == scale(.3f, true) &&
+                bodyNumber.canvasRenderer.GetAlpha() == 1f,
+                "Pooled numbers keep rising at settled scale before fading");
+            Call(hud, "AnimateNumber", bodySlot, .62f);
+            Check(Mathf.Abs(bodyNumber.canvasRenderer.GetAlpha() - .5f) < .001f,
+                "A settled number still fades at half of the fade interval");
+            for (int i = 0; i < numbers.Length; i++)
+                AarisCombatFeedbackHUD.NotifyOutgoingDamage(actor, 10f, true, body);
+            Check(bodyNumber.canvasRenderer.GetAlpha() == 1f &&
+                bodyNumber.rectTransform.localScale.x == scale(0f, true),
+                "Pool wrap resets faded body digits to a fresh critical hit");
+            Call(hud, "AnimateNumber", bodySlot, .62f);
+            Check(Mathf.Abs(bodyNumber.canvasRenderer.GetAlpha() - .5f) < .001f &&
+                bodyNumber.rectTransform.localScale.x == scale(.62f, true),
+                "A reused number reaches the same fade again with its new scale");
             // Measure only event dispatch; canvas rebuild/whole-frame/device
             // allocation evidence is reported separately by the frame soak.
             for (int i = 0; i < 64; i++)
