@@ -1438,7 +1438,14 @@ namespace Aaris.MapReview
                 }
                 else allowRecovery = TryClaimWorldBudgetWork(true);
             }
-            if (!allowRecovery) worldPressure.DeferRecovery();
+            if (!allowRecovery)
+            {
+                worldPressure.DeferRecovery();
+                // The previous pass already applied every contraction. While
+                // this same lens and profile are waiting for a growth slot,
+                // retain the retry without walking the terrain array again.
+                if (!profileChanged && desired == scopedVegetationTier) return;
+            }
             int firstTile = allowRecovery && !highView && (desired > scopedVegetationTier ||
                 (recovering && desired == 0 && !busy)) ? PreferredFoliageTile(camera, desired) : 0;
             scopedVegetationTier = desired;
