@@ -121,6 +121,51 @@ internal sealed class AudioFixture
     /* ADJUST_METHOD */
     /* BEGIN_METHOD */
 }
+internal sealed class VolleyFixture
+{
+    private readonly AudioSource[] voices = new AudioSource[16];
+    private readonly string[] voiceKeys = new string[16];
+    private readonly double[] voiceStartedAt = new double[16], voiceUntil = new double[16];
+    private readonly int[] voicePriorities = new int[16];
+    private readonly bool[] explosionVoice = new bool[16];
+    /* VOICE_BUSY */
+    /* SELECT_VOICE */
+
+    internal void Run()
+    {
+        for (int i = 6; i < 14; i++)
+        {
+            voices[i] = new AudioSource { rawPlaying = i % 2 == 0 };
+            voiceKeys[i] = "ar_shot";
+            voicePriorities[i] = 90;
+            voiceUntil[i] = .5;
+        }
+        // Eight occupied world slots. Some have not reached their first DSP block.
+        for (int shot = 0; shot < 100; shot++)
+            if (SelectVoice(6, 8, 6 + shot % 8, 90, false, .029) != -1)
+                throw new Exception("Equal priority displaced a protected attack");
+        int reads = 0;
+        for (int i = 6; i < 14; i++) reads += voices[i].reads;
+        Console.WriteLine("Reserved volley playback reads=" + reads);
+        if (reads != 0) throw new Exception("Polled reserved voices");
+
+        explosionVoice[6] = true;
+        if (SelectVoice(6, 8, 6, 40, false, .029) != 7 ||
+            SelectVoice(6, 8, 6, 40, true, .029) != -1)
+            throw new Exception("Explosion protection or replacement policy changed");
+        if (SelectVoice(6, 8, 6, 90, true, .030) != 7 ||
+            voices[6].reads != 1 || voices[7].reads != 1)
+            throw new Exception("Expected live playback at the attack boundary");
+        voiceUntil[7] = .01;
+        if (VoiceBusy(7, .01) || !VoiceBusy(6, .5))
+            throw new Exception("Clip deadline overrode playback");
+        voiceKeys[7] = null;
+        voiceUntil[7] = .5;
+        if (VoiceBusy(7, .005) || VoiceBusy(0, .005))
+            throw new Exception("Missing cue or source reserved");
+    }
+}
+
 internal static class IdleAudioAnimationTests
 {
     private static int checks;
@@ -333,6 +378,7 @@ internal static class IdleAudioAnimationTests
     }
     public static void Main()
     {
+        new VolleyFixture().Run();
         Audio(); Animation(); ForestRecovery(); ForestMotion();
         Console.WriteLine("IDLE_AUDIO_ANIMATION_UNIT_PASS checks="+checks);
         Console.WriteLine("SILENT_FRAMES=216000 LOOP_SOURCE_READS=0 LOOP_SOURCE_WRITES=0 after settling");

@@ -489,8 +489,10 @@ namespace Aaris.MapReview
             if (voice == null) return false;
             // A source may not have reached its first DSP block during a
             // same-frame 100-bot volley. Reserve its initial attack explicitly.
-            return voice.isPlaying || (voiceKeys[index] != null &&
-                voiceUntil[index] > now && now - voiceStartedAt[index] < .03d);
+            // During that reservation the answer is independent of native
+            // playback. Outside it always poll, including early clip ends.
+            return (voiceKeys[index] != null && voiceUntil[index] > now &&
+                now - voiceStartedAt[index] < .03d) || voice.isPlaying;
         }
 
         private int SelectVoice(int start, int count, int cursor, int priority,

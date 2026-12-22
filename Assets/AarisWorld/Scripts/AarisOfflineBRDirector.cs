@@ -173,6 +173,9 @@ namespace Aaris.MapReview
         private static RaycastHit[] muzzleAssistHits = new RaycastHit[48];
         // Preallocated main-thread Red-Lock shortlist: never scan PhysX for all 100 actors.
         private const int AimBudget = 3;
+        // Synchronous scratch like aimBots. Only the current scan's prefix
+        // is valid. Store roster indices, never poses or scene references.
+        private static readonly int[] aimEligibleSlots = new int[RivalCount];
         private static readonly AarisOfflineRival[] aimBots = new AarisOfflineRival[AimBudget];
         private static readonly Vector3[] aimDirs = new Vector3[AimBudget];
         private static readonly float[] aimRanges = new float[AimBudget];
@@ -2692,6 +2695,7 @@ namespace Aaris.MapReview
             Vector3 d1 = Vector3.zero, d2 = Vector3.zero, d3 = Vector3.zero;
             float r1 = 0f, r2 = 0f, r3 = 0f;
             float a1 = minimumDot, a2 = minimumDot, a3 = minimumDot;
+            int eligibleCount = 0;
             for (int i = 0; i < activeDirector.rivals.Length; i++)
             {
                 AarisOfflineRival bot = activeDirector.rivals[i];
@@ -2703,12 +2707,13 @@ namespace Aaris.MapReview
                 float sqrDistance = delta.sqrMagnitude;
                 if (sqrDistance < .0625f || sqrDistance > maximumRangeSqr) continue;
                 float projected = Vector3.Dot(cameraForward, delta);
-                float threshold = a3;
-                // Reject by squared cone before sqrt, preserving candidate order.
-                if (projected <= 0f ||
-                    projected * projected <= threshold * threshold * sqrDistance)
+                if (projected <= 0f || !AarisCombatFeel.WithinAssistRadius(sqrDistance, projected))
                     continue;
-                if (!AarisCombatFeel.WithinAssistRadius(sqrDistance, projected) ||
+                // A blocked shortlist can need a less centered rival. Record
+                // before the tightening cutoff, in roster order for equal scores.
+                aimEligibleSlots[eligibleCount++] = i;
+                float threshold = a3;
+                if (projected * projected <= threshold * threshold * sqrDistance ||
                     !AarisCombatFeel.InFrontOfShooter(cameraForward, delta + shooterOffset)) continue;
                 // Query renderer visibility only after cheap range and cone rejection.
                 if (!bot.HasVisibleBody) continue;
@@ -2770,7 +2775,8 @@ namespace Aaris.MapReview
             // Fewer than three candidates means this scan already tried
             // every eligible body. Only a full shortlist can have reserves.
             if (third == null) return false;
-            return TryAcquireAimFallback(origin, cameraForward, shooter,
+            if (eligibleCount <= AimBudget) return false;
+            return TryAcquireAimFallback(origin, cameraForward, shooter, eligibleCount,
                 maximumRangeSqr, minimumDot, first, second, third, out aimedDirection,
                 out lockedRival);
         }
@@ -2823,7 +2829,7 @@ namespace Aaris.MapReview
         }
 
         private static bool TryAcquireAimFallback(Vector3 origin, Vector3 forward,
-            Transform shooter, float maxRangeSqr, float minimumDot,
+            Transform shooter, int eligibleCount, float maxRangeSqr, float minimumDot,
             AarisOfflineRival first, AarisOfflineRival second,
             AarisOfflineRival third, out Vector3 aimedDirection, out AarisOfflineRival lockedRival)
         {
@@ -2836,9 +2842,9 @@ namespace Aaris.MapReview
             {
                 int used = 0;
                 Vector3 shooterOffset = origin - shooter.position;
-                for (int i = 0; i < activeDirector.rivals.Length; i++)
+                for (int slotIndex = 0; slotIndex < eligibleCount; slotIndex++)
                 {
-                    AarisOfflineRival bot = activeDirector.rivals[i];
+                    AarisOfflineRival bot = activeDirector.rivals[aimEligibleSlots[slotIndex]];
                     if (ReferenceEquals(bot, null) || bot.IsDormantAimInvisible) continue;
                     if (bot == null || bot == first || bot == second || bot == third ||
                         !bot.IsAlive) continue;
