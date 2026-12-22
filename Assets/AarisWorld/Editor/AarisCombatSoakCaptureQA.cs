@@ -134,7 +134,12 @@ namespace Aaris.MapReview.Editor
             {
                 long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
                 knownTicks[offset] = ticks;
-                capture.RecordController(frame, allocation.bytes, allocation.events, ticks);
+                // Exercise measured zero, no attempt, no player loop and a
+                // callback without firing work after the ring wraps.
+                long player = offset == 18 ? -1 : ticks / 2;
+                long gun = offset == 0 ? 0 : offset % 4 == 0 ? ticks / 4 : -1;
+                capture.RecordController(frame, allocation.bytes, allocation.events, ticks, player, gun);
+                capture.RecordController(frame, 0, 0, 0);
             }
             knownBytes[offset] = retainedProbe.Length;
             knownEvents[offset] = allocation.events;
@@ -166,6 +171,13 @@ namespace Aaris.MapReview.Editor
                     (float)(knownTicks[offset] * 1000d / System.Diagnostics.Stopwatch.Frequency);
                 Check(Math.Abs(row.controllerWallMs - expectedMs) < .0001f,
                     "CONTROLLER_WALL_TIME_MISALIGNED");
+                double msPerTick = 1000d / System.Diagnostics.Stopwatch.Frequency;
+                float playerMs = expectedMs < 0 || offset == 18 ? -1f :
+                    (float)((knownTicks[offset] / 2) * msPerTick);
+                float gunMs = expectedMs < 0 || offset % 4 != 0 ? -1f :
+                    offset == 0 ? 0f : (float)((knownTicks[offset] / 4) * msPerTick);
+                Check(Math.Abs(row.playerFireWallMs - playerMs) < .0001f &&
+                    Math.Abs(row.tryFireWallMs - gunMs) < .0001f, "FIRE_WALL_TIME_MISALIGNED");
                 long expected = knownBytes[offset];
                 if ((offset & 1) == 0)
                 {
