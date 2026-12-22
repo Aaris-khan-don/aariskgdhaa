@@ -138,6 +138,24 @@ internal sealed class ProbeFixture
     internal bool Probe(Vector3 center, Vector3 halfExtents, Quaternion rotation,
         bool includeActive = false)
     { /* PROBE_BODY */ }
+    internal int[] architecturalMovementCandidates;
+    internal bool pier, groundAvailable = true;
+    internal int samples;
+    private const float VirtualGroundClearance = .08f;
+    private bool HasRivalPierAlong(Vector3 from, Vector3 travel) => pier;
+    private bool TryVirtualGround(float x, float z, out float height)
+    { samples++; height = 0f; return groundAvailable; }
+    private bool WouldCrossInactiveCover(Vector3 from, Vector3 displacement, bool includeActive)
+        => Sweep(from, displacement, includeActive);
+    /* MOVEMENT_METHODS */
+    internal bool Hidden(Vector3 from, Vector3 displacement, Vector3[] points = null)
+    {
+        Vector3 result;
+        int pointCount;
+        /* HIDDEN_BODY */
+        if (pointCount != 0) throw new Exception("unexpected path points");
+        return false; // handed off to the non-outdoor path
+    }
     private ProbeFixture nearbyColliders => this;
     internal bool HasPotentialInactiveObstacle(Vector3 center, Vector3 halfExtents,
         Quaternion rotation, bool includeActive = false) => Probe(center,halfExtents,rotation,includeActive);
@@ -258,8 +276,54 @@ internal static class BoundedProbeTests
         }
         Console.WriteLine("ARCHITECTURAL_PROBE_DISPATCH_PATHS=3 PROVIDER=CONTROLLED_AXIS_ALIGNED_SOLIDS");
     }
+    static void HiddenOutdoor()
+    {
+        var f = new ProbeFixture(0) { architecturalMovementCandidates = new int[0] };
+        var feet = new Vector3(0f, .08f, 0f);
+        var step = Vector3.forward * 1.5f;
+        for (int i = 0; i < 100; i++)
+            Check(f.Hidden(feet, step), "open outdoor path rejected");
+        Console.WriteLine("open turns=100 probes=" + f.probeQuery + " ground=" + f.samples);
+        Check(f.probeQuery == 100 && f.samples == 200, "redundant grid walks or missing ground");
+        f.groundAvailable = false;
+        Check(!f.Hidden(feet, step), "empty cells bypassed terrain");
+        f.groundAvailable = true;
+        f.pier = true;
+        Check(!f.Hidden(feet, step), "pier treated as open ground");
+        f.pier = false;
+        Check(!f.Hidden(feet, step, new Vector3[8]), "visible motion took hidden path");
+
+        var wall = new ProbeFixture(1) { architecturalMovementCandidates = new int[1] };
+        wall.Add(0, new Bounds(new Vector3(0f, 1f, .97f), new Vector3(.1f, 2f, .01f)), true, true);
+        Check(!wall.Hidden(feet, Vector3.forward * .1f), "short look-ahead outside probe lost");
+        Check(!wall.Hidden(feet, step), "live thin wall ignored");
+        wall.obstacles[0].enabled = false;
+        wall.disabledByStreaming[0] = true;
+        Check(!wall.Hidden(feet, step), "streamed wall ignored");
+        wall.indexReady = false;
+        Check(!wall.Hidden(feet, step), "unfinished grid reported empty");
+        wall.indexReady = true;
+        wall.architecturalMovementCandidates = null;
+        Check(!wall.Hidden(feet, step), "absent buffer reported empty");
+
+        var rng = new Random(119);
+        for (int i = 0; i < 5000; i++)
+        {
+            float t = (float)rng.NextDouble() * 6.28f;
+            float length = i % 3 == 0 ? .72f : (float)rng.NextDouble() * 6f;
+            var move = new Vector3((float)Math.Cos(t), 0f, (float)Math.Sin(t)) * length;
+            var start = new Vector3(i % 2 == 0 ? -4096f : 32f, .08f, i % 5 == 0 ? 4096f : -32f);
+            var center = start + move * (float)rng.NextDouble() +
+                new Vector3((float)rng.NextDouble() - .5f, 1f, (float)rng.NextDouble() - .5f);
+            var grid = new ProbeFixture(1) { cellSize = 32f, architecturalMovementCandidates = new int[1] };
+            grid.Add(0, new Bounds(center, new Vector3(.03f, 2f, .03f)), i % 2 == 0, true);
+            Check(grid.Hidden(start, move) == !grid.Sweep(start, move, true), "sweep mismatch " + i);
+        }
+    }
+
     public static void Main()
     {
+        HiddenOutdoor();
         var cover=new ProbeFixture(1);
         var body=new Vector3(.36f,.90f,.36f);
         var wallCenter=new Vector3(0f,.90f,.70f);

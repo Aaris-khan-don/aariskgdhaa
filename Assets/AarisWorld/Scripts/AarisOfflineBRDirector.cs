@@ -1501,15 +1501,24 @@ namespace Aaris.MapReview
             displacement.y = 0f;
             float distance = displacement.magnitude;
             if (distance > 17f * .36f || float.IsNaN(distance)) return false;
+            bool empty = false;
             bool architecture = nearbyColliders != null &&
-                nearbyColliders.HasArchitecturalGeometryAlong(from, displacement);
+                nearbyColliders.ProbeArchitecturalGeometryAlong(from, displacement, out empty);
             bool pier = nearbyColliders != null && nearbyColliders.HasRivalPierAlong(from, displacement);
             if (!architecture && !pier && points == null)
             {
-                // Hidden outdoor actors keep the inexpensive full-segment
-                // cover check. Reject unsupported ledges, including a lost
-                // bridge, rather than snapping their feet down to the terrain.
-                if (WouldCrossInactiveCover(from, displacement, includeActive: true)) return false;
+                // For horizontal steps >= .72 m the steering box stops at
+                // the endpoint. The empty architecture probe encloses both
+                // it and the sweep (.45 vs .36/.31 m, Y -.65..2.15 vs 0..1.8).
+                // Bound coordinates well beyond the island so float rounding
+                // stays inside that margin. Short steps can look past the end.
+                bool covered = empty && distance >= .72f && Mathf.Abs(from.x) <= 4096f &&
+                    Mathf.Abs(from.z) <= 4096f && Mathf.Abs(from.y) <= 4096f;
+                if (!covered)
+                {
+                    if (WouldCrossInactiveCover(from, displacement, includeActive: true)) return false;
+                }
+                // Ground, slope and intermediate support still apply.
                 Vector3 next = from + displacement;
                 if (!TryVirtualGround(next.x, next.z, out float ground)) return false;
                 next.y = ground + VirtualGroundClearance;
