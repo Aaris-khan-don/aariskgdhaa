@@ -58,7 +58,13 @@ namespace UnityEngine
     }
     public sealed class MeshFilter
     {
-        public Mesh sharedMesh;
+        private Mesh mesh;
+        public int reads;
+        public Mesh sharedMesh
+        {
+            get { reads++; return mesh; }
+            set { mesh=value; }
+        }
         public Transform transform;
         public MeshRenderer visual;
         public T GetComponent<T>() where T:class=>visual as T;
@@ -67,7 +73,13 @@ namespace UnityEngine
     {
         public bool enabled=true,forceRenderingOff;
         public GameObject gameObject=new GameObject();
-        public Mesh sharedMesh;
+        private Mesh mesh;
+        public int reads;
+        public Mesh sharedMesh
+        {
+            get { reads++; return mesh; }
+            set { mesh=value; }
+        }
         public Bounds localBounds;
         public Transform transform;
     }
@@ -168,6 +180,23 @@ internal static class VehicleBoundsMethodTests
         }
         Check(Transform.filterQueries==80&&Transform.skinQueries==80,
               "unexpected repeated component searches");
+        Console.WriteLine("80 fits: static="+f.reads+" skin="+skin.reads+
+                          " disabled skin="+source.skins[1].reads);
+        Check(f.reads==80 && skin.reads==80 && source.skins[1].reads==0,
+              "redundant sharedMesh lookup");
+        // Changes between consecutive fit stages must remain visible.
+        f.sharedMesh=null;
+        skin.sharedMesh=new Mesh{vertexCount=0};
+        Bounds swapped;
+        Check(!Aaris.MapReview.AarisVehicleWorld.TryGetVisualBoundsLocal(
+            source,source,out swapped),"missing mesh or empty skin accepted");
+        f.sharedMesh=new Mesh{bounds=new Bounds(new Vector3(12,0,0),new Vector3(4,2,2))};
+        skin.sharedMesh=null;
+        Check(Aaris.MapReview.AarisVehicleWorld.TryGetVisualBoundsLocal(
+            source,source,out swapped) && Near(swapped.center.x,12) && Near(swapped.size.x,4),
+            "stale bounds after mesh swap");
+        f.sharedMesh=new Mesh();
+        skin.sharedMesh=new Mesh();
         source.throwOnSkin=true;
         bool threw=false;
         try {
