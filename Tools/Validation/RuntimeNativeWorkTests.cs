@@ -65,7 +65,8 @@ namespace UnityEngine
             float distance = (b-a).magnitude;
             return distance <= step ? b : a + (b-a)*(step/distance);
         }
-        public float sqrMagnitude => x*x + y*y + z*z;
+        public static int SquaredLengthReads;
+        public float sqrMagnitude { get { SquaredLengthReads++; return x*x + y*y + z*z; } }
         public float magnitude => (float)Math.Sqrt(sqrMagnitude);
         public static float Dot(Vector3 a, Vector3 b) => a.x*b.x + a.y*b.y + a.z*b.z;
         public static Vector3 operator *(Vector3 a, float s) => new Vector3(a.x*s,a.y*s,a.z*s);
@@ -844,6 +845,30 @@ internal static class RuntimeNativeWorkTests
         }
     }
 
+    private static void SoundRankingWork()
+    {
+        var queue = new AarisTacticalSoundQueue();
+        var listener = new Vector3();
+        var output = new AarisTacticalSoundEvent[6];
+        const int capacity = AarisTacticalSoundQueue.Capacity;
+        Vector3.SquaredLengthReads = 0;
+        for (int i = 1; i <= capacity; i++)
+            queue.TryPush(AarisTacticalSoundKind.Footstep, new Vector3(i,0,0), listener, i, false, 0f);
+        Check(queue.Count == capacity && Vector3.SquaredLengthReads == capacity,
+            "An available slot should only need the incoming range check");
+
+        // Reverse the entire ranking and force insertions into a full output.
+        Vector3.SquaredLengthReads = 0;
+        int used = queue.CopyVisible(new Vector3(capacity,0,0), .1f, output);
+        Check(used == output.Length && Vector3.SquaredLengthReads == capacity,
+            "Each live radar candidate should be measured once per sample");
+        for (int i = 0; i < used; i++)
+            Check(output[i].SourceId == capacity - i, "Wrong reverse sound ranking");
+        queue.CopyVisible(new Vector3(3.5f,0,0), .2f, output);
+        Check(output[0].SourceId == 3 && output[1].SourceId == 4 &&
+            output[4].SourceId == 1 && output[5].SourceId == 6, "Moved listener lost stable ties");
+    }
+
     private static void GunfireUnderLoad()
     {
         var q = new AarisTacticalSoundQueue();
@@ -1059,6 +1084,7 @@ internal static class RuntimeNativeWorkTests
         AttackerPins();
         FocusTransfer();
         GunfireUnderLoad();
+        SoundRankingWork();
         DropSteps();
         UpwardCamera();
         FlightLook();
