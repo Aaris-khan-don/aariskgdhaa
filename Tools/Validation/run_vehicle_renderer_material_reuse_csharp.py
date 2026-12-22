@@ -24,6 +24,7 @@ def fixture_source():
         if code.count(field)!=1: raise ValueError("scratch declaration changed")
     signatures=[
         ("/* ACTUAL_SLOT_LABEL */", "internal string SlotLabel(Material material)"),
+        ("/* ACTUAL_GLAZING_SLOT */", "internal int FindGlazingSlot(List<Material> slots, string expected)"),
         ("/* ACTUAL_SOURCE_LOOKUP */", "private Material AuthoredUrpMaterial(Material source)"),
         ("/* ACTUAL_STABLE_PAINT */", "private static int StablePaintVariant(string pointId, string vehicleId)"),
         ("/* ACTUAL_RENDERABLE_BODY */",
