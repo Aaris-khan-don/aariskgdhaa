@@ -115,6 +115,8 @@ HANDOVER_PENDING = {"STAGED", "PREPARED", "DRAINING", "WAITING_FOR_NETWORK",
 # This budget only limits observation. Eligibility always comes from the broker.
 HANDOVER_RECHECK_SECONDS = 105
 HANDOVER_RECHECK_INTERVAL = 10
+# The owner may stop an idle predecessor while the phone is already watching.
+HANDOVER_STOP_GRACE_SECONDS = 60
 HANDOVER_ERRORS = {"ACTIVE_CONFIGURATION_CHANGED", "COMMITTED_GENERATION_POINTER_MISMATCH",
                    "JOB_COMPLETION_UNCONFIRMED", "LEGACY_BROKER_UPGRADE_REQUIRED",
                    "READY_AGENT_NOT_RUNNING", "ACTIVE_TARGET_CHANGED", "BACKEND_RECONCILIATION_REQUIRED",
@@ -2255,6 +2257,7 @@ class Controller:
         """Wait for a late report or a broker-verified change of eligibility."""
         deadline = time.monotonic() + HANDOVER_RECHECK_SECONDS
         waiting_for = None
+        heartbeat = last_change = None
         while True:
             check = self.terminal_transaction("inspect-detach")
             if check.get("detach_protocol") != 1:
@@ -2262,6 +2265,8 @@ class Controller:
             if check.get("eligible") is True or check.get("detached") is True:
                 return check
             reason = check.get("reason")
+            if reason == "CANDIDATE_NOT_DRAINING":
+                raise SetupError("TERMINAL_DETACH_CANDIDATE_NOT_DRAINING", rc=75)
             if reason not in ("PREVIOUS_AGENT_NOT_STALE", "RUNNING_JOB_NOT_EXPIRED", "DRAIN_ALREADY_EMPTY"):
                 raise SetupError("TERMINAL_DETACH_NOT_ELIGIBLE")
             snapshot = check.get("snapshot")
@@ -2277,19 +2282,41 @@ class Controller:
                 return None
             if reason == "DRAIN_ALREADY_EMPTY":
                 raise SetupError("TERMINAL_DETACH_SNAPSHOT_INVALID")
-            remaining = deadline - time.monotonic()
+            now = time.monotonic()
+            remaining = deadline - now
+            if reason == "PREVIOUS_AGENT_NOT_STALE":
+                previous = snapshot.get("previous")
+                machine = previous.get("machine") if isinstance(previous, dict) else None
+                if (not isinstance(machine, str) or not MACHINE_RE.fullmatch(machine)
+                        or machine.lower() in ("auto", "new", self.op["machine"].lower())):
+                    raise SetupError("TERMINAL_DETACH_SNAPSHOT_INVALID")
+                stamp = snapshot.get("heartbeat_at")
+                if type(stamp) is not int or stamp <= 0:
+                    raise SetupError("TERMINAL_PREVIOUS_HEARTBEAT_UNCONFIRMED", rc=75)
+                if stamp != heartbeat:
+                    heartbeat, last_change = stamp, now
+                # The agent normally pings every 25 s. If its timestamp stopped
+                # advancing, finish observing that last pulse within a hard cap.
+                # Phone time never establishes eligibility or changes a claim.
+                if remaining <= 0 and now - last_change >= 35:
+                    remaining = min(deadline + HANDOVER_STOP_GRACE_SECONDS,
+                                    last_change + HANDOVER_RECHECK_SECONDS) - now
             if remaining <= 0:
                 if reason == "PREVIOUS_AGENT_NOT_STALE":
-                    self.reporter.note("पुराना Codespace अभी ऑनलाइन है और एक या अधिक कमांड का नतीजा बाकी है। "
-                                       "काम सेव होने और सभी काम रुकने पर सिर्फ पुराना Codespace Stop करें। "
-                                       "फिर इसी फोन पर cd --resume चलाएँ।")
+                    self.reporter.note("पुरानी कमांड का नतीजा या एजेंट के रुकने की पुष्टि अभी बाकी है। "
+                                       "पुष्टि के बाद इसी फ़ोन पर cd --resume चलाएँ।")
                     raise SetupError("TERMINAL_PREVIOUS_AGENT_ONLINE", rc=75)
                 raise SetupError("TERMINAL_PREVIOUS_JOB_PENDING", rc=75)
             if waiting_for != reason:
                 waiting_for = reason
-                self.reporter.note("पुराने एजेंट का सिग्नल हाल में मिला है। कमांड का नतीजा या कनेक्शन बंद होने की पुष्टि मिलने तक इंतज़ार है।"
-                                   if reason == "PREVIOUS_AGENT_NOT_STALE" else
-                                   "पुरानी कमांड का समय बाकी है। उसके पूरा होने का इंतज़ार है।")
+                if reason == "PREVIOUS_AGENT_NOT_STALE":
+                    self.reporter.note(f"नया Codespace चालू रखें — {self.op['machine']}\n"
+                                       f"पुराना Codespace — {machine}\n"
+                                       "पुराने काम का नतीजा बाकी है। अगर काम सेव है और कुछ चल नहीं रहा है, "
+                                       "तो https://github.com/codespaces पर सिर्फ़ पुराने वाले को Stop करें। "
+                                       "यह कमांड अपने आप दोबारा जाँच करेगी।")
+                else:
+                    self.reporter.note("पुरानी कमांड का समय बाकी है। उसके पूरा होने का इंतज़ार है।")
             time.sleep(min(HANDOVER_RECHECK_INTERVAL, remaining))
 
     def detach_previous_terminal(self):
@@ -2483,7 +2510,17 @@ class Controller:
                 if retired.get("state") == "ABORTED" and retired.get("abort_verified") is True:
                     status = retired
                 else:
-                    status = self.recover_expired_drain() or status
+                    try:
+                        status = self.recover_expired_drain() or status
+                    except SetupError as exc:
+                        if exc.code != "TERMINAL_DETACH_CANDIDATE_NOT_DRAINING":
+                            raise
+                        # Preparation may have expired mid-watch. Only the same
+                        # selected host's locked abort proof permits a retry.
+                        retired = self.remote_transaction("inspect-abort")
+                        if retired.get("state") != "ABORTED" or retired.get("abort_verified") is not True:
+                            raise
+                        status = retired
             if status.get("state", status.get("phase")) not in HANDOVER_PENDING:
                 break
             if time.monotonic() >= deadline:
