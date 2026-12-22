@@ -57,7 +57,13 @@ namespace Aaris.MapReview
             return previous == count ? index : null;
         }
 
-        private int Offset(int cell) => BitConverter.ToUInt16(data, HeaderSize + 2 * cell);
+        private int Offset(int cell)
+        {
+            // Read already verified the little-endian layout and table length.
+            // Decode in place during the full validation pass and row queries.
+            int at = HeaderSize + 2 * cell;
+            return data[at] | (data[at + 1] << 8);
+        }
 
         internal float Sample(AarisLandscapeWind wind, Vector3 ear, out Vector3 emitter)
         {
