@@ -975,6 +975,32 @@ namespace Aaris.MapReview.Editor
             Call(wall, "LateUpdate");
             Check(!actions.FireHeld && !wall.Aiming && wall.Count == stock - 1,
                 "Focus loss cancels both held fire and a deferred placement");
+
+            // Return to the same gun with less than one retry interval left.
+            // A premature TryFire used to move the trigger past the gun's deadline.
+            var inventory = motor.GetComponent<AarisWeaponInventory>();
+            LateFrame();
+            float ready = Time.time + .010f;
+            Set(gun, "nextFire", ready);
+            Check(inventory.ToggleFists() && !actions.IsArmed &&
+                (float)Read(actions, "nextAttack") == 0f && inventory.ToggleFists() &&
+                actions.IsArmed, "Fists have no inherited weapon delay");
+            int beforeTap = gun.Magazine;
+            fire.OnPointerDown(trigger);
+            fire.OnPointerUp(trigger);
+            Call(actions, "FireAfterCamera");
+            Check(gun.Magazine == beforeTap && (bool)Read(actions, "touchShotQueued") &&
+                (float)Read(actions, "nextAttack") == ready &&
+                (float)Read(gun, "nextFire") == ready,
+                "A re-equipped gun keeps the buffered tap and its exact remaining cooldown");
+            // Advance both deadlines to the current frame without advancing Unity time.
+            Set(actions, "nextAttack", Time.time);
+            Set(gun, "nextFire", Time.time);
+            Call(actions, "FireAfterCamera");
+            Call(actions, "FireAfterCamera");
+            Check(gun.Magazine == beforeTap - 1 && !actions.FireHeld &&
+                !(bool)Read(actions, "touchShotQueued"),
+                "A released tap fires once on the first eligible camera update");
         }
 
         private static void VerifyConfirmedDamageNumbers(AarisCombatFeedbackHUD hud,
