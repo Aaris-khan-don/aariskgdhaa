@@ -1343,9 +1343,16 @@ namespace Aaris.MapReview
             Vector3 next = phase == DropPhase.InPlane ? pos :
                 Vector3.Lerp(carried, pos, 1f - Mathf.Exp(-7f * orbitSeconds));
             cameraTravel = Vector3.zero;
-            // The camera can cross a wall during the interpolated step even
-            // when the final target is safe. Sweep that actual step too.
-            if (phase != DropPhase.InPlane &&
+            // At 800 m the 60 Hz lerp can round back to the same float
+            // every frame with 0.244 mm left. Finish on the exact endpoint
+            // swept above, never on an unchecked intermediate position.
+            const float settleDistance = 0.0005f;
+            if (phase != DropPhase.InPlane && orbitSeconds > 0f &&
+                (next - pos).sqrMagnitude <= settleDistance * settleDistance)
+                next = pos;
+            // A distinct step can still cross a wall. Preserve the original
+            // clearance test even when the orbit is paused.
+            else if (phase != DropPhase.InPlane &&
                 (next - pos).sqrMagnitude > 0.00000001f)
                 next = CameraSafePosition(focus, next);
             // Near a mountain, a collision sweep alone may start below the
