@@ -1,3 +1,11 @@
+## 2026-12-23 IST — #540 last swipe on the touchdown frame
+
+[PR #540](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/540) head 8bfefdc266bb4e153156c71a9b2578a4f235b59a on 82f8ecc937cf7138863b39486105a1add3a05842, squash fe90bcaa2be5ba4fe6269f5f075a0266ef66bf25. Main tree e2815b74cc7285b7fd4571c4c0aadb230b8280a8 and all four blobs match. Two head push workflows and six PR workflows succeeded. Conditional AI native compile skipped. Nine main workflows succeeded.
+
+Flight Update consumes travel before SimulateAirborne can land. Flight LateUpdate then skips camera presentation. Carry only the unpresented orbit delta on impact into the existing foot camera sweep, with the target unchanged. CI ran the C# touch, drag, transfer and consumption fixture with a stub motor reset. Local reduced C++ replay, first-frame carry missing 272/272 before and 0/272 after, with no repeats or final pose errors. Separate unobstructed planar model of a 6 degree swipe at 60 Hz, 1.22 to 6 degrees on first frame relative to no swipe. No handset latency, FPS or native scene measurements this run.
+
+Pending Codespace sync for #526, #539, #497 and #540. Current Durable Objects quota errors, stale selected heartbeat, prior unclaimed job. After recovery recheck selection and queue, confirm fresh completed pwd, verify actual checkout, local work and LFS before safe fast-forward. No repeated restart. Next use an isolated native forest run with the drag injected before contact inside flight Update, including release and held samples at 30/60 Hz, near a trunk and in the clear. The existing forest probe sends its correction after HasLanded. Measure cold and Play Again separately. This input correction does not explain prewarm frame 7 or LoadedWarmup. Measure forced Land setup and observer overhead independently.
+
 ## 2026-12-23 IST — #497 camera entry and optional terrain recovery
 
 Resumed [PR #497](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/497), integrated #539 and extended its regression. Head 3df5dc64240cd099c27ffcffbcfcfa71675a4593, base 4379869274f1b89965fc8eb4d7f5e08c8217a26e, squash 82f8ecc937cf7138863b39486105a1add3a05842. Verified merged PR, parent, full tree d123fa703655ae2550bdb5dbfb0b26b4628f1259 and all three blobs. Twelve head jobs and all eight main push workflows passed. Two unrelated conditional compile jobs skipped.
