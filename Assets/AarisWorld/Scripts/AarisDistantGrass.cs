@@ -66,6 +66,7 @@ namespace Aaris.MapReview
         private RowPlane[] scopeEdges;
         private Slot[] slots, scopeSlots;
         private uint[] scopeUse;
+        private byte[] scopeHints;
         private uint scopePass;
         private int nearSide;
         private int visibleCount;
@@ -111,6 +112,8 @@ namespace Aaris.MapReview
             slots = new Slot[nearSide * nearSide];
             scopeSlots = new Slot[Side * Side + 1 - slots.Length];
             scopeUse = new uint[scopeSlots.Length];
+            // At most 226 matrix slots. One byte per hint, reset with the partition.
+            scopeHints = new byte[1024];
         }
 
         private void OnEnable()
@@ -305,35 +308,42 @@ namespace Aaris.MapReview
             last = Math.Min(last, right);
         }
 
-        // Direct mapping makes patches 57 apart evict each other on every
-        // submission, even for a stationary sight. Probe at most eight slots.
-        // Each stride is coprime to the island's 57 and costs one wrap at
-        // most (other supported capacities are either one or larger).
+        // A held scope can revisit more than fifty patches. Start at the
+        // last known slot but verify both tags: the hint is shared across
+        // rows and tiles and may refer to an evicted patch.
         private int SelectScopeSlot(int tileIndex, int patch, int patchCount)
         {
             int capacity = scopeSlots.Length;
             if (capacity == 1) return 0;
             int key = patch + tileIndex * patchCount;
+            ref byte hint = ref scopeHints[key & (scopeHints.Length - 1)];
+            ref readonly Slot recent = ref scopeSlots[hint];
+            if (recent.tile == tileIndex + 1 && recent.patch == patch) return hint;
+
             int index = key % capacity;
             int stride = 2 + 3 * ((key / capacity) & 7);
             int victim = index;
-            uint oldest = 0;
-            for (int probe = 0; probe < 8; ++probe)
+            int cheapest = int.MaxValue;
+            for (int probe = 0; probe < 16; ++probe)
             {
                 ref readonly Slot cell = ref scopeSlots[index];
-                if (cell.tile == 0 || (cell.tile == tileIndex + 1 && cell.patch == patch))
-                    return index;
-                // Prefer a patch not touched during this camera pass. Ties
-                // keep the first candidate, including fully occupied sets.
-                uint age = unchecked(scopePass - scopeUse[index]);
-                if (age > oldest)
+                // End a miss early during rapid turns. If all candidates
+                // are from this view or the last, retain the denser ones.
+                if (cell.tile == 0 || (cell.tile == tileIndex + 1 && cell.patch == patch) ||
+                    unchecked(scopePass - scopeUse[index]) > 1)
                 {
-                    oldest = age;
+                    victim = index;
+                    break;
+                }
+                if (cell.count < cheapest)
+                {
+                    cheapest = cell.count;
                     victim = index;
                 }
                 index += stride;
                 if (index >= capacity) index -= capacity;
             }
+            hint = (byte)victim;
             return victim;
         }
 
