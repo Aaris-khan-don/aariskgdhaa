@@ -13,7 +13,8 @@ namespace UnityEngine
     {
         public Shader shader;
         public int nameReads;
-        public string name { get { nameReads++; return "body_pbr"; } }
+        public string label="body_pbr";
+        public string name { get { nameReads++; return label; } }
         public bool allProperties=true;
         public bool HasProperty(string key) => allProperties &&
            (key=="_BaseColor" || key=="_Metallic" || key=="_Smoothness");
@@ -96,6 +97,7 @@ internal sealed class PaintFixture
         return authoredMaterialCache[source]=new Material{shader=source.shader};
     }
     /* ACTUAL_SLOT_LABEL */
+    /* ACTUAL_GLAZING_SLOT */
     /* ACTUAL_SOURCE_LOOKUP */
     /* ACTUAL_STABLE_PAINT */
 
@@ -110,7 +112,23 @@ internal sealed class PaintFixture
         if(copy==source || conversions!=2 || copy.nameReads!=1 ||
             authoredMaterialCache.ContainsKey(borrowed) || AuthoredUrpMaterial(null)!=paletteMaterial)
             throw new Exception("repeated conversion, label read or borrowed asset ownership");
+        const string expected="Aaris Automotive AarisRoadGT_Glass";
+        var glass=new Material{label=expected};
+        var similar=new Material{label=expected.ToLowerInvariant()};
+        var duplicate=new Material{label=expected};
+        var slots=new List<Material>{null,copy,similar,glass,duplicate};
+        for(int i=0;i<200;i++)
+            if(FindGlazingSlot(slots,expected)!=3)throw new Exception("first exact glazing slot");
+        if(copy.nameReads!=1 || similar.nameReads!=1 || glass.nameReads!=1 || duplicate.nameReads!=0)
+            throw new Exception("glazing bypassed paint cache or scanned past first match");
+        slots.RemoveAt(3);
+        if(FindGlazingSlot(slots,expected)!=3 || duplicate.nameReads!=1)
+            throw new Exception("replacement glazing missed");
+        slots.RemoveAt(3);
+        if(FindGlazingSlot(slots,expected)!=-1)throw new Exception("stale glazing after removal");
         var next=new PaintFixture();
+        if(next.FindGlazingSlot(new List<Material>{glass},expected)!=0 || glass.nameReads!=2)
+            throw new Exception("cached label survived match");
         if(next.AuthoredUrpMaterial(source)==copy)throw new Exception("conversion survived match");
         foreach(string point in new[]{null,"","hub-27","a|b","रोड"})
         foreach(string model in new[]{null,"","GT","Hatchback","SUV","Utility"})
