@@ -1916,14 +1916,20 @@ namespace Aaris.MapReview.Editor
             Type siteType = type.GetNestedType("MedicalSite", BindingFlags.NonPublic);
             VerifySupplyStorage(siteType, inventory.Current.Spec);
             var kind = siteType.GetField("kind");
+            var geometry = type.Assembly.GetType("Aaris.MapReview.AarisSupplyGeometry", true);
+            var create = geometry.GetMethod("Create", BindingFlags.Static | BindingFlags.NonPublic);
             object Ground(string name, float distance)
             {
                 object site = Activator.CreateInstance(siteType, true);
-                var visual = new GameObject("Temporary " + name);
+                // Collected cases enter the real reuse pool. Contact registration needs their mesh bounds.
+                object supplyKind = Enum.Parse(kind.FieldType, name);
+                var visual = (GameObject)create.Invoke(null, new[] { supplyKind });
+                if (visual == null || !visual.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null)
+                    throw new InvalidOperationException("SUPPLY_FIXTURE_MESH_MISSING_" + name);
                 visual.transform.position = player.transform.position + Vector3.right * distance;
                 siteType.GetField("visual").SetValue(site, visual);
                 siteType.GetField("position").SetValue(site, visual.transform.position);
-                kind.SetValue(site, Enum.Parse(kind.FieldType, name));
+                kind.SetValue(site, supplyKind);
                 sites.Add(site);
                 return site;
             }
