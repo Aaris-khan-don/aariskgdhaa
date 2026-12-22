@@ -717,8 +717,10 @@ namespace Aaris.MapReview
                 int i = pendingColliderRelease[colliderReleaseCursor];
                 bool defer = false;
                 Collider collider = obstacles[i];
-                if (target != null && collider != null && collider.enabled &&
-                    wanted[i] != query)
+                // A newer grid pass or support pin can reclaim a queued wall.
+                // Test its ownership stamp before touching Unity object state.
+                if (wanted[i] != query && target != null &&
+                    collider != null && collider.enabled)
                 {
                     Vector3 closest = worldBounds[i].ClosestPoint(framePosition);
                     float dx = closest.x - framePosition.x;
