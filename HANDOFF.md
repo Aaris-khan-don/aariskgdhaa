@@ -1,3 +1,11 @@
+## 2026-12-22 — #527 tactical vehicle markers
+
+Squash merged to main at 7bac82ea1f36d14de44787b65a8f07db16d5e931 from 029be82414216454cb2846624eef621f7b30704b on d5f8b86750fb6ac2b64ff2d6a220a7f07802fcf3. All three blob IDs matched. Radar and overview now project the live vehicle prefix and clear retired markers once. Regression reproduced idle work on the old loop, 178 checks passed after. HUD, hot-path, loot, vehicle and bot validators and 173 related Python tests passed. Three pre-merge workflows succeeded, conditional AI compile job skipped.
+
+Headless Unity 6000.3.26f1 with scripted inputs and unchanged health/speed. Four instrumented launches, first 100 refreshes following landing: 1589/1578 PlaceMini calls on base, 717/500 on patch including non-vehicle cues. Encounters varied. One patched match ran 244.75s with 200s after all 100 spawned. Three Play Again / lobby restarts in a separate four-match sequence. Early defeats excluded. No handset result. Check concurrent character, HUD and audio work at landing and obtain a 10+ minute device trace to isolate late pacing, GC, GPU and thermal causes.
+
+All four main workflows passed. Fast-forwarded the selected clean checkout to 7bac82ea1f36d14de44787b65a8f07db16d5e931 after reconnection. Verified the tested tree ca04d4041bd2450b4363d88528f48360fe2493cc, all 2020 LFS SHA256s and matching clean hashes around sync. Provider shutdown removed earlier temporary files. Additional map acceptance and AarisFullSceneCombatSoak checks pending on a fresh temporary import. Check active Unity work before starting another session. No APK or device run.
+
 ## 2026-12-22 — #524 first vehicle during flight, Editor only
 
 Merged to main as d5f8b86750fb6ac2b64ff2d6a220a7f07802fcf3. Verified matching tree and all four changes. The PR had ten successful checks and one historical branch gate skipped. The Mono package install timed out on a runner and the rerun passed. Branch backup and all 13 post-merge workflows passed. Existing selected checkout clean after ff-only sync. Verified 2,020 LFS files by size and SHA256. Removed isolated audit copies.
