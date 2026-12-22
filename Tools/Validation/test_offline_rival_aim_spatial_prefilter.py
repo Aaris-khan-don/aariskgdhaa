@@ -29,6 +29,43 @@ class AimCandidateScan(unittest.TestCase):
         self.assertIn("MuzzlePathOpenTo(shooter, candidate.transform, closestPoint)", MAIN)
         self.assertIn("MuzzlePathOpenTo(shooter, bot.transform, point)", FALLBACK)
 
+    def test_occluded_shortlist_rechecks_only_this_scans_geometry(self):
+        self.assertIn("int eligibleCount = 0;", MAIN)
+        record = MAIN.index("aimEligibleSlots[eligibleCount++] = i;")
+        self.assertLess(MAIN.index("WithinAssistRadius("), record)
+        # A less centered fourth body can still win after the first three
+        # fail the cover check. Do not prune it with the running third score.
+        self.assertLess(record, MAIN.index("projected * projected <= threshold"))
+        self.assertIn("if (eligibleCount <= AimBudget) return false;", MAIN)
+        self.assertIn("slotIndex < eligibleCount", FALLBACK)
+        self.assertIn("rivals[aimEligibleSlots[slotIndex]]", FALLBACK)
+        self.assertNotIn("activeDirector.rivals.Length", FALLBACK)
+        self.assertIn("bot.transform.position", FALLBACK)
+        self.assertIn("!StreamedCoverBlocks(candidateRay, nearest)", FALLBACK)
+
+    def test_occluded_reserves_preserve_ties_hidden_bodies_and_repeated_scans(self):
+        rng = random.Random(466100)
+        scratch = [-1] * 100
+        for count in (100, 4, 3, 0, 6, 1) * 100:
+            # Discrete scores deliberately tie. Scramble roster positions
+            # and leave stale indices beyond the current scan's prefix.
+            near = set(rng.sample(range(100), count))
+            scores = [rng.randrange(10) for _ in range(100)]
+            visible = [rng.random() > .2 for _ in range(100)]
+            ordered = sorted((i for i in range(100) if i in near and visible[i]),
+                             key=lambda i: -scores[i])
+            used = 0
+            for i in range(100):
+                if i in near:
+                    scratch[used] = i
+                    used += 1
+            primary = ordered[:3]
+            reserve = []
+            if len(primary) == 3 and used > 3:
+                reserve = sorted((i for i in scratch[:used] if i not in primary and visible[i]),
+                                 key=lambda i: -scores[i])[:3]
+            self.assertEqual(primary + reserve, ordered[:6])
+
     def test_reserves_only_when_primary_shortlist_is_full(self):
         self.assertLess(MAIN.index("if (third == null) return false;"),
                         MAIN.index("return TryAcquireAimFallback("))
