@@ -287,6 +287,7 @@ namespace Aaris.MapReview.Editor
             AarisCombatSoakFrameCapture controllerCapture = capture;
             AarisCombatSoakAllocationScope controllerMeter = controllerAllocationScope;
             bool controllerStarted = false, finishAfterController = false;
+            long controllerStart = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 if (controllerMeter != null) { controllerMeter.Start(); controllerStarted = true; }
@@ -328,8 +329,9 @@ namespace Aaris.MapReview.Editor
                     {
                         AarisCombatSoakAllocationScope.Measurement observed = controllerMeter.Stop();
                         if (controllerCapture != null)
-                            controllerCapture.RecordControllerAllocation(frame,
-                                controllerMeter.ByteCounterSupported ? observed.bytes : -1, observed.events);
+                            controllerCapture.RecordController(frame,
+                                controllerMeter.ByteCounterSupported ? observed.bytes : -1, observed.events,
+                                System.Diagnostics.Stopwatch.GetTimestamp() - controllerStart);
                     }
                     catch (Exception ex)
                     {
@@ -2318,6 +2320,8 @@ namespace Aaris.MapReview.Editor
             Note("CAPTURE_CONTROLLER_PEAK_GC_ALLOC_EVENTS=" + capture.PeakControllerAllocations +
                 " BYTES=" + ScopeBytes(capture.ScopeByteCounterSupported ? capture.PeakControllerGc : -1) +
                 " LIMIT=QA control callbacks including production TryFire, synchronous hit/kill callbacks, healing and fixtures; not subtracted from frame totals");
+            Note("CONTROLLER_WALL_MS=elapsed callback including synchronous gameplay and allocation meter; " +
+                "UNAVAILABLE when no matching callback was recorded; raw timings unchanged");
             Note("CAPTURE_ROWS=" + capture.Samples.Count + " CAPACITY=" + capture.Samples.Capacity +
                 " OVERFLOW=" + capture.Samples.Overflowed + " FRAME_GAPS=" + capture.FrameGaps +
                 " MEASURED_FRAME_GAPS=" + capture.MeasuredFrameGaps +

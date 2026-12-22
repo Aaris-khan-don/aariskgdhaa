@@ -22,6 +22,7 @@ namespace Aaris.MapReview.Editor
         private static AarisCombatSoakFrameCapture capture;
         private static readonly long[] knownBytes = new long[ProbeCount], knownEvents = new long[ProbeCount];
         private static AarisCombatSoakAllocationScope probeAllocationScope;
+        private static readonly long[] knownTicks = new long[ProbeCount];
         private static byte[] retainedProbe;
         private static int probeFrame = -1, probeEvents, firstFrame;
         private static double deadline;
@@ -117,6 +118,7 @@ namespace Aaris.MapReview.Editor
             probeFrame = frame; probeEvents = 0;
             int offset = frame - firstFrame;
             if (offset < 0 || offset >= ProbeCount || (offset & 1) != 0) return;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             probeAllocationScope.Start();
             // Retain the allocation so neither Mono nor a later optimizing
             // runtime can discard the known work. Alternate two sizes as well
@@ -126,6 +128,14 @@ namespace Aaris.MapReview.Editor
             AarisCombatSoakAllocationScope.Measurement allocation = probeAllocationScope.Stop();
             // The retained payload itself establishes the byte lower bound;
             // an unsupported CLR byte counter must never turn it into zero.
+            // Omit one pulse after the 16-slot ring wraps. A stale
+            // callback must not be attributed to this allocation.
+            if (offset != 16)
+            {
+                long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+                knownTicks[offset] = ticks;
+                capture.RecordController(frame, allocation.bytes, allocation.events, ticks);
+            }
             knownBytes[offset] = retainedProbe.Length;
             knownEvents[offset] = allocation.events;
             probeEvents = ProbeEvent;
@@ -152,6 +162,10 @@ namespace Aaris.MapReview.Editor
                 Check(row.observerAllocations == 0 &&
                     (!capture.ScopeByteCounterSupported || row.observerGc == 0),
                     "CALIBRATION_WARM_OBSERVER_ALLOCATED");
+                float expectedMs = (offset & 1) != 0 || offset == 16 ? -1f :
+                    (float)(knownTicks[offset] * 1000d / System.Diagnostics.Stopwatch.Frequency);
+                Check(Math.Abs(row.controllerWallMs - expectedMs) < .0001f,
+                    "CONTROLLER_WALL_TIME_MISALIGNED");
                 long expected = knownBytes[offset];
                 if ((offset & 1) == 0)
                 {
