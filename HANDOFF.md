@@ -1,3 +1,7 @@
+## 2026-12-22 — Re-equipped weapon timing in verification
+
+[PR #501](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/501) head 7548e030f330b9d5152cce34f59e7bca10aa0a68 based on 576f34b88f7fa1c6b04c28c39c125e09ae1f5604 is ready. Do not duplicate. Equip now uses the gun's retained NextFireTime. Trigger polling before that deadline previously hit the 40 ms backoff and could drop a valid 160 ms tap. Controlled production Mono replay of held and released shots with 1–200 ms remaining, 30/60/90/120 Hz, 1600 trials per revision. Of 596 valid taps, 366 delayed and 55 lost became all on time. Held late 555/800 to zero. No illegal early shots or expired replays. Editor regression via fists and HUD red on old code. 194 tests, hotpaths, diagnostics, streaming and head CI passed. Native integration with latest main pending. No APK or phone claims.
+
 ## 2026-12-22 — First vehicle physics setup in progress
 
 Following #490 on 576f34b88f7fa1c6b04c28c39c125e09ae1f5604, testing one-pass final suspension and grip initialization in AarisVehicleWorld.FinishVehicle and AarisVehicleMotor plus rolling QA and vehicle guards. Avoid duplicate edits. Three failing checks reproduced on old source, targeted tests green with the change. Comparing old and new setup, fit and first physics simulation in disposable Unity. Native timing and correctness, scene, PR checks and merge pending. No device claims.
