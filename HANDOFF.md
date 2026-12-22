@@ -1,3 +1,11 @@
+## 2026-12-22 — Grass during rapid turns and scope transitions
+
+[PR #503](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/503) head ac932c4825d7026be14ae4d8c02010d15df0a7ad on f1c5252b990fa06eeb0b9b7bb6dd006959963ba2, squash afb36a066e549fdcab5d14f2a268f135567664d1. All 3 PR, 1 branch and 5 main workflows green. All three merged blob hashes match the tested files. AarisDistantGrass.CuttingPlane projects the padded root box onto the two candidate normals. Keep the farther cutting plane when the closer one contains every root. Full silhouette bounds, per-root fallback and fade unchanged.
+
+CI ran the actual selector on 20,000 patches (7,965 of 40,000 planes skipped, 222 second-only), 3,840,000 distance cases and scope cache replay. Synthetic C++ plane-stage model only, 720 views per lens, 47° yaw steps, 15.625 m grid, 16–64 roots. Per-root test calls 528332→402568 / 1418942→981637 / 2108190→1304984 for 58° / 16.43° / 8.26°. Same ordered rejected IDs. Excludes fade, batch and GPU. Wide timing inconclusive. No handset FPS claim or APK.
+
+Checkout synchronization and hydrated grass QA queued or in progress, avoid duplicate writes and probes. Next compare the same real terrain roots under a wide turn and 4x/8x, including matrix order, allocation and timing. No phone access detected.
+
 ## 2026-12-22 — Re-equipped weapon timing in verification
 
 [PR #501](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/501) head 7548e030f330b9d5152cce34f59e7bca10aa0a68 based on 576f34b88f7fa1c6b04c28c39c125e09ae1f5604 is ready. Do not duplicate. Equip now uses the gun's retained NextFireTime. Trigger polling before that deadline previously hit the 40 ms backoff and could drop a valid 160 ms tap. Controlled production Mono replay of held and released shots with 1–200 ms remaining, 30/60/90/120 Hz, 1600 trials per revision. Of 596 valid taps, 366 delayed and 55 lost became all on time. Held late 555/800 to zero. No illegal early shots or expired replays. Editor regression via fists and HUD red on old code. 194 tests, hotpaths, diagnostics, streaming and head CI passed. Native integration with latest main pending. No APK or phone claims.
