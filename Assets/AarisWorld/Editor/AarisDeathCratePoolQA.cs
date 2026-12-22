@@ -81,7 +81,12 @@ namespace Aaris.MapReview.Editor
                     runtimeError = false;
                     Application.logMessageReceived += Log;
                     Time.timeScale = 1f;
+                }
+                if (phase == 2 || phase == 5)
+                {
                     root = new GameObject("Unsaved death crate pool fixture");
+                    // An occupied filter forces the shipped per-shell fallback.
+                    if (phase == 5) root.AddComponent<MeshFilter>();
                     var floor = new GameObject("Stationary crate support");
                     floor.transform.SetParent(root.transform, false);
                     floor.transform.position = Vector3.down * .1f;
@@ -91,7 +96,7 @@ namespace Aaris.MapReview.Editor
                     crates = root.AddComponent<AarisDeathCrateWorld>();
                     Call(crates, "Bind", player.transform);
                     started = EditorApplication.timeSinceStartup;
-                    SessionState.SetInt(Session, 3);
+                    SessionState.SetInt(Session, phase == 2 ? 3 : 6);
                     return;
                 }
                 bool ready = (bool)typeof(AarisDeathCrateWorld).GetProperty("Prewarmed", Hidden).GetValue(crates);
@@ -101,7 +106,14 @@ namespace Aaris.MapReview.Editor
                         throw new InvalidOperationException("Crate prewarm did not finish in 45 seconds");
                     return;
                 }
-                VerifyPool();
+                VerifyPool(phase == 6);
+                if (phase == 3)
+                {
+                    root.SetActive(false);
+                    Object.DestroyImmediate(root);
+                    SessionState.SetInt(Session, 5);
+                    return;
+                }
                 Check(!runtimeError, "No Unity runtime errors in loot pool fixture");
                 Finish(0);
             }
@@ -113,7 +125,33 @@ namespace Aaris.MapReview.Editor
             }
         }
 
-        private static void VerifyPool()
+        private static void VerifyVisualOwners(IList drops, int expected)
+        {
+            var owners = (IList)Read(crates, "visualOwners");
+            Call(crates, "LateUpdate");
+            if (Read(crates, "crateBeams") != null)
+            {
+                Mesh beamMesh = root.GetComponent<MeshFilter>().sharedMesh;
+                Check(root.GetComponent<MeshRenderer>().enabled == (expected > 0) &&
+                    (expected == 0 || beamMesh.vertexCount == expected * 4),
+                    "One batched beam strip per live owner, hidden when empty");
+            }
+            int visible = 0;
+            foreach (object drop in drops)
+            {
+                var shell = (GameObject)Read(drop, "visual");
+                if (shell == null) continue;
+                if (!shell.activeSelf || (bool)Read(drop, "externalVisual") ||
+                    visible >= owners.Count || !ReferenceEquals(owners[visible++], drop))
+                    throw new InvalidOperationException("Crate shell order or ownership changed");
+            }
+            Check(visible == expected && (int)Read(crates, "liveVisuals") == visible,
+                "Visible crate owners match logical order and count " + expected);
+            for (int i = visible; i < owners.Count; i++)
+                if (owners[i] != null) throw new InvalidOperationException("Stale crate owner");
+        }
+
+        private static void VerifyPool(bool forceFallback)
         {
             var spawn = (Spawn)Delegate.CreateDelegate(typeof(Spawn), crates,
                 typeof(AarisDeathCrateWorld).GetMethod("Spawn", Hidden));
@@ -124,9 +162,12 @@ namespace Aaris.MapReview.Editor
             var drops = (IList)Read(crates, "drops");
             AarisWeaponSpec gun = AarisWeaponCatalog.Get("DMR");
             Check(gun != null && gun.Valid, "Real shipped DMR specification is available");
+            bool batched = Read(crates, "crateBeams") != null;
+            Check(!forceFallback || !batched, "Occupied filter preserves the fallback");
             Check((int)Read(crates, "prewarmedVisuals") == 16 &&
-                root.GetComponentsInChildren<MeshRenderer>(true).Length >= 32,
-                "All sixteen crate shells and beams exist before combat");
+                root.GetComponentsInChildren<MeshRenderer>(true).Length == (batched ? 17 : 32),
+                "Sixteen shells plus shared or individual beams exist before combat");
+            report.AppendLine("BATCHED=" + batched);
             Check(((RaycastHit[])Read(crates, "spawnGroundHits")).Length == 256 &&
                 ((RaycastHit[])Read(crates, "pickupHits")).Length == 256,
                 "Death and pickup ray buffers are at their bounded capacity before combat");
@@ -166,6 +207,37 @@ namespace Aaris.MapReview.Editor
             Check(allocated == 0 && drops.Count == 102 && ReferenceEquals(first, drops[0]) &&
                 Counter("PoolExhaustions") == 1,
                 "Invalid excess producer neither expands memory nor erases existing loot");
+
+            VerifyVisualOwners(drops, 16);
+            // Slots 12 and 18 have equal squared distance at the cutoff.
+            Check(Read(drops[12], "visual") == null && Read(drops[18], "visual") != null,
+                "Equal distance eviction keeps the original logical order");
+            // Travel out of range, then approach the last row. An older
+            // record must sort before that row when it becomes nearest.
+            Transform observer = (Transform)Read(crates, "player");
+            void Poll(Vector3 point)
+            {
+                observer.position = point;
+                typeof(AarisDeathCrateWorld).GetField("nextPoll", Hidden).SetValue(crates, 0f);
+                Call(crates, "Update");
+            }
+            Poll(Vector3.forward * 200f);
+            VerifyVisualOwners(drops, 0);
+            Poll(Vector3.forward * 28f);
+            VerifyVisualOwners(drops, 1);
+            Poll(Vector3.forward * 10f);
+            VerifyVisualOwners(drops, 2);
+            Check(Read(drops[95], "visual") != null && Read(drops[5], "visual") != null,
+                "Both selected rows retain their nearest shell");
+            Call(crates, "ReleaseSupplyVisual", firstSupply);
+            Poll(Vector3.left * 18f);
+            VerifyVisualOwners(drops, 3);
+            Call(crates, "RemoveSupply", firstSupply);
+            VerifyVisualOwners(drops, 2);
+            spawn(Vector3.left * 18f, gun, 3, 17, 0, 777u);
+            VerifyVisualOwners(drops, 3);
+            Check((uint)Read(drops[drops.Count - 1], "spreadSeed") == 777u,
+                "A recycled supply joins the end as fresh rival loot");
 
             // PhysX NonAlloc is unordered when full. Exercise the exact hard
             // saturation path rather than letting RaycastAll allocate silently.

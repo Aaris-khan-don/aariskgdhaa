@@ -20,6 +20,7 @@ namespace Aaris.MapReview
         private sealed class Drop
         {
             internal Vector3 position;
+            internal int creationOrder;
             // Store the immutable weapon payload inline until PICK transfers
             // ownership. Constructing AarisWeaponState here allocated per kill.
             internal AarisWeaponSpec gun;
@@ -57,7 +58,11 @@ namespace Aaris.MapReview
         private AarisThirdPersonPlayer playerMotor;
         private float nextPoll;
         private int pickupProbeSerial;
-        private int liveVisuals;
+        // A death can arrive with all shells busy and 100 logical drops.
+        // Keep only the shell owners here, in the same order as drops so
+        // distance ties and transparent beam submission stay deterministic.
+        private readonly Drop[] visualOwners = new Drop[MaxVisuals];
+        private int liveVisuals, nextCreationOrder;
         private bool cachedPickupNear, prewarmStarted;
         private int prewarmedVisuals;
         private AarisLootBeaconBatch crateBeams;
@@ -170,6 +175,7 @@ namespace Aaris.MapReview
             record.looseAmmo = hasGun ? Mathf.Max(0, reserve) : 0;
             record.medkits = Mathf.Max(0, medkits);
             record.markerUntil = emptyMarker ? Time.time + 18f : 0f;
+            record.creationOrder = nextCreationOrder++;
             drops.Add(record);
             AarisMobileStreamingFrameGate.MarkActivity(AarisMobileStreamingFrameGate.FrameActivity.Loot);
             // Show an already-built shell on the same accepted death. Keep all
@@ -677,15 +683,16 @@ namespace Aaris.MapReview
         private void AdmitVisual(Drop chosen)
         {
             if (chosen.visual != null || chosen.externalVisual || !Prewarmed) return;
+            Vector3 here = player.position;
+            float distanceSquared = (chosen.position - here).sqrMagnitude;
             if (unusedVisuals.Count == 0)
             {
                 Drop furthest = null;
-                float distance = (chosen.position - player.position).sqrMagnitude;
-                for (int i = 0; i < drops.Count; i++)
+                float distance = distanceSquared;
+                for (int i = 0; i < liveVisuals; i++)
                 {
-                    Drop candidate = drops[i];
-                    if (candidate.visual == null) continue;
-                    float other = (candidate.position - player.position).sqrMagnitude;
+                    Drop candidate = visualOwners[i];
+                    float other = (candidate.position - here).sqrMagnitude;
                     if (other <= distance + .25f) continue;
                     furthest = candidate;
                     distance = other;
@@ -698,7 +705,7 @@ namespace Aaris.MapReview
             chosen.visual = view;
             if (crateBeams != null)
             {
-                chosen.beamHeight = LootBeamHeight((chosen.position - player.position).sqrMagnitude, chosen.HasContent);
+                chosen.beamHeight = LootBeamHeight(distanceSquared, chosen.HasContent);
                 chosen.beamFull = chosen.HasContent;
                 beamsDirty = true;
             }
@@ -706,14 +713,20 @@ namespace Aaris.MapReview
             if (chosen.beamPose != null)
             {
                 float width = chosen.HasContent ? 1f : .48f;
-                float distanceSquared = (chosen.position - player.position).sqrMagnitude;
                 chosen.beamPose.localScale = new Vector3(width,
                     LootBeamHeight(distanceSquared, chosen.HasContent), width);
             }
             view.transform.position = chosen.position;
             AarisSubjectContacts.Register(view.transform, new Vector2(.84f, .66f), .4f, 28f);
+            // New kills append. A poll can bring an older drop back into range.
+            int slot = liveVisuals++;
+            while (slot > 0 && visualOwners[slot - 1].creationOrder > chosen.creationOrder)
+            {
+                visualOwners[slot] = visualOwners[slot - 1];
+                slot--;
+            }
+            visualOwners[slot] = chosen;
             view.SetActive(true);
-            liveVisuals++;
         }
 
         private void Release(Drop drop)
@@ -726,7 +739,14 @@ namespace Aaris.MapReview
                 unusedVisuals.Push(drop.visual);
             drop.visual = null;
             drop.beamPose = null;
-            liveVisuals = Mathf.Max(0, liveVisuals - 1);
+            for (int i = 0; i < liveVisuals; i++)
+            {
+                if (!ReferenceEquals(visualOwners[i], drop)) continue;
+                for (int j = i + 1; j < liveVisuals; j++)
+                    visualOwners[j - 1] = visualOwners[j];
+                visualOwners[--liveVisuals] = null;
+                break;
+            }
         }
 
         // Coalesce pool churn, including releasing and reusing a shell in
@@ -736,10 +756,10 @@ namespace Aaris.MapReview
             if (!beamsDirty || crateBeams == null) return;
             beamsDirty = false;
             crateBeams.BeginStrips();
-            for (int i = 0; i < drops.Count; ++i)
+            for (int i = 0; i < liveVisuals; ++i)
             {
-                Drop drop = drops[i];
-                if (drop.visual == null || drop.externalVisual) continue;
+                Drop drop = visualOwners[i];
+                if (drop.visual == null) continue;
                 crateBeams.AddCrate(drop.visual.transform.localPosition, drop.beamHeight, drop.beamFull);
             }
             crateBeams.Upload(.20f);
