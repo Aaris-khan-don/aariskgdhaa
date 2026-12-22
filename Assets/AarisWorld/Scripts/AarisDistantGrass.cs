@@ -400,7 +400,7 @@ namespace Aaris.MapReview
         {
             if (!RootRange(cell.bounds.center - eye, cell.bounds.extents, cell.radius,
                     inverseRangeSq, drawRangeSq, out bool allInRange)) return;
-            int edge = CuttingPlane(cell.bounds, out int other);
+            int edge = CuttingPlane(cell.bounds, cell.radius, out int other);
             if (edge < 0 && allInRange)
             {
                 // Every root is already known to be eligible. Even when the
@@ -449,7 +449,7 @@ namespace Aaris.MapReview
 
         // At narrow FOV a patch often crosses two sides. Bound the work
         // to those two, retaining the bulk copy for wholly interior patches.
-        private int CuttingPlane(Bounds bounds, out int other)
+        private int CuttingPlane(Bounds bounds, float radius, out int other)
         {
             Vector3 centre = bounds.center;
             float closest = float.PositiveInfinity, next = float.PositiveInfinity;
@@ -471,10 +471,20 @@ namespace Aaris.MapReview
                     other = i;
                 }
             }
-            float radiusSq = bounds.extents.sqrMagnitude;
-            if (next >= 0f && next * next >= radiusSq) other = -1;
-            return closest >= 0f && closest * closest >= radiusSq ? -1 : edge;
+            // OutsidePlane can reject only a root on the negative side.
+            // Use the same padded root box as RootRange, leaving the full
+            // silhouette bounds intact for frustum culling and draw calls.
+            Vector3 extent = bounds.extents - Vector3.one * (radius - RootMargin);
+            if (next >= 0f && next >= ProjectedExtent(extent, planes[other].normal)) other = -1;
+            if (closest < 0f || closest < ProjectedExtent(extent, planes[edge].normal)) return edge;
+            // A farther, more horizontal plane may still cut the patch.
+            edge = other;
+            other = -1;
+            return edge;
         }
+
+        private static float ProjectedExtent(Vector3 extent, Vector3 normal) =>
+            extent.x * Mathf.Abs(normal.x) + extent.y * Mathf.Abs(normal.y) + extent.z * Mathf.Abs(normal.z);
 
         // A tall shrub must not give every short tuft in the patch its
         // radius. Test the root first, then its own conservative envelope.
