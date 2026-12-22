@@ -38,6 +38,7 @@ namespace UnityEngine
     }
     public static class Mathf
     {
+        public static float Max(float a,float b) => Math.Max(a,b);
         public static float Min(float a,float b) => Math.Min(a,b);
         public static float MoveTowards(float current,float target,float maxDelta)
         { return Math.Abs(target-current)<=maxDelta ? target : current+Math.Sign(target-current)*maxDelta; }
@@ -128,6 +129,47 @@ internal sealed class VolleyFixture
     private readonly double[] voiceStartedAt = new double[16], voiceUntil = new double[16];
     private readonly int[] voicePriorities = new int[16];
     private readonly bool[] explosionVoice = new bool[16];
+    private readonly double[] worldVoiceUntil = new double[16];
+    private readonly float[] worldVoiceGains = new float[16];
+    private float worldMixScale = 1f, worldStepMixScale = 1f, grenadeMixScale = 1f;
+    private float localMixGain;
+    private double nextWorldMixAt;
+    /* WORLD_MIX */
+
+    internal void Mix()
+    {
+        // Seven gunshots, one grenade and two footsteps, all still reserved.
+        for (int i = 6; i < 16; i++)
+        {
+            voices[i] = new AudioSource();
+            voiceKeys[i] = i >= 14 ? "step_dirt" : i == 13 ? "grenade_tick" : "ar_shot";
+            worldVoiceUntil[i] = 1;
+            worldVoiceGains[i] = i < 13 ? .5f : .1f;
+            voices[i].volume = worldVoiceGains[i];
+            voices[i].writes = 0;
+        }
+        UpdateWorldHeadroom(0, 0, 7);
+        if (voices[7].writes != 0)
+            throw new Exception("New cue already receives its volume before Play");
+        voices[7].volume = worldVoiceGains[7] * WorldScale(7);
+        if (voices[13].writes + voices[14].writes + voices[15].writes != 0)
+            throw new Exception("Gunshot limiting rewrote unchanged grenade or step gain");
+        if (voices[6].writes != 1 || Math.Abs(voices[6].volume - .48f/7) > .00001f)
+            throw new Exception("Gunshot limiting missing");
+        localMixGain = .62f;
+        UpdateWorldHeadroom(.2, 0);
+        if (voices[14].writes != 1 || Math.Abs(voices[14].volume - .065f) > .00001f ||
+            voices[13].writes != 1 || Math.Abs(voices[13].volume - .0702f) > .00001f)
+            throw new Exception("Local cue failed to rebalance spatial warnings");
+        localMixGain = 0;
+        UpdateWorldHeadroom(.3, 1);
+        if (voices[14].volume != .1f || voices[13].volume != .1f || nextWorldMixAt != 1)
+            throw new Exception("Warning recovery changed");
+        voices[13].rawPlaying = true;
+        UpdateWorldHeadroom(1, 1);
+        if (worldVoiceUntil[13] <= 1 || worldVoiceUntil[6] != 0 || voices[6].writes != 3)
+            throw new Exception("DSP tail or expired voice changed");
+    }
     /* VOICE_BUSY */
     /* SELECT_VOICE */
 
@@ -378,6 +420,7 @@ internal static class IdleAudioAnimationTests
     }
     public static void Main()
     {
+        new VolleyFixture().Mix();
         new VolleyFixture().Run();
         Audio(); Animation(); ForestRecovery(); ForestMotion();
         Console.WriteLine("IDLE_AUDIO_ANIMATION_UNIT_PASS checks="+checks);
