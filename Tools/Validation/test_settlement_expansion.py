@@ -446,11 +446,20 @@ class ExpansionIntegrity(unittest.TestCase):
              "damageScratch[i] is IAarisDamageable damageable" in weapon),
             "damage application must discover IAarisDamageable without network state",
         )
-        # The non-health IAarisDamageable receiver (doors/windows) receives
-        # the already evaluated shot damage. Health/headshots use their
-        # dedicated receiver and UI notification path.
-        self.assertIn("float damage = amount;", weapon)
-        self.assertRegex(weapon, r"\belse\s*\{[^{}]*\bdamageable\.ApplyDamage\(damage, attacker\);")
+        # The pellet tint path is exclusive to Gloo Walls. The ordinary
+        # fallback must still send evaluated damage to doors and windows.
+        self.assertIn("class AarisBreakablePanel : MonoBehaviour, IAarisDamageableWithHealth", panel)
+        code = mask_comments_and_strings(weapon)
+        victim = code.index("if (damageable is AarisOfflineHealth victim)")
+        self.assertRegex(code[:victim], r"float damage = amount;\s*$")
+        fallback = code[find_matching_brace(code, code.index("{", victim)):]
+        self.assertRegex(fallback, r"^\s*else\s*\{")
+        block = csharp_block(fallback, "else")
+        wall = "if (round != 0 && damageable is AarisGlooWallHealth wall)"
+        self.assertIn(wall, block)
+        self.assertIn("wall.ApplyPelletDamage(damage)", csharp_block(block, wall))
+        after_wall = block[find_matching_brace(block, block.index("{", block.index(wall))):]
+        self.assertRegex(after_wall, r"^\s*else\s+damageable\.ApplyDamage\(damage, attacker\);")
         self.assertNotIn("Unity.Netcode", modular + panel)
         self.assertNotIn("NetworkBehaviour", modular + panel)
         # The original fused MeshCollider is never removed or turned off.
