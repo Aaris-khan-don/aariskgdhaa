@@ -158,12 +158,29 @@ namespace Aaris.MapReview.Editor
             rig.mass=body.mass; rig.centerOfMass=body.centerOfMass; rig.constraints=body.constraints;
             rig.linearDamping=body.linearDamping; rig.angularDamping=body.angularDamping;
             subject.mass=body.mass; subject.shellCenter=rig.shell.center; subject.shellSize=rig.shell.size;
+            // The receiver is flat, dry road. Verify the actual PhysX values after settling,
+            // before direct torque or steering is applied by this fixture.
+            object profile = null;
+            foreach (object entry in (Array)Read(world, "vehicleTypes"))
+                if ((string)Read(entry, "id") == subject.id) { profile = entry; break; }
+            Need(profile != null, "Missing handling profile for " + subject.id);
+            float travel = (float)Read(profile, "suspensionTravelScale");
+            float rate = (float)Read(profile, "suspensionScale");
+            float grip = (float)Read(profile, "tyreGripScale");
+            float massFactor = Mathf.Clamp(body.mass / 1500f, .55f, 1.55f);
             float radius=0f;
             for (int i=0;i<4;i++)
             {
                 WheelCollider wheel=rig.wheels[i]; Need(wheel!=null && rig.visuals[i]!=null,"Production wheel/visual missing");
                 Need(wheel.attachedRigidbody==body && wheel.enabled && Finite(rig.offsets[i]) && Finite(rig.rotations[i]),"Invalid wheel binding");
                 JointSpring spring=wheel.suspensionSpring;
+                Need(Mathf.Approximately(wheel.suspensionDistance, .24f * travel) &&
+                    Mathf.Approximately(spring.spring, 32000f * massFactor * rate / Mathf.Sqrt(travel)) &&
+                    Mathf.Approximately(spring.damper, 4200f * massFactor * Mathf.Sqrt(rate / travel)) &&
+                    Mathf.Approximately(spring.targetPosition, .5f) &&
+                    Mathf.Approximately(wheel.forwardFriction.stiffness, 1.15f * grip) &&
+                    Mathf.Approximately(wheel.sidewaysFriction.stiffness, 1.35f * grip),
+                    "Unexpected settled wheel profile for " + subject.id + " wheel " + i);
                 subject.wheels.Add(new Wheel { index=i,collider=wheel.name,visual=rig.visuals[i].name,radius=wheel.radius,
                     suspensionDistance=wheel.suspensionDistance,targetPosition=spring.targetPosition,spring=spring.spring,damper=spring.damper,
                     visualCenterOffset=rig.offsets[i],visualRotationOffset=rig.rotations[i] });
