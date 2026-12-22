@@ -119,6 +119,12 @@ def grass_range_replay(source):
     static void CheckRootRange() {
         var rng = new Random(615);
         float Sample(float length) => (float)rng.NextDouble() * length;
+        // The old 4 m silhouette padding admitted a band 2 m past the
+        // fade. The squared-distance tolerance must still keep a grazing root.
+        if (ScopeRootsInRange(new Vector3(0, 0, 270), 8, 1, 260 * 260) ||
+            ScopeRootsInRange(new Vector3(0, 263, 0), 8, 1, 260 * 260) ||
+            !ScopeRootsInRange(new Vector3(268.021f, 0, 0), 8, 1, 260 * 260))
+            throw new Exception("Incorrect scope root boundary");
         int full = 0, empty = 0, mixed = 0;
         for (int i = 0; i < 60000; ++i) {
             float step = i % 2 == 0 ? 15.625f : 12f;
@@ -137,6 +143,7 @@ def grass_range_replay(source):
             float eyeZ = cz + distance + Sample(step * 2) - step;
             var delta = new Vector3(cx - eyeX, cy - eyeY, cz - eyeZ);
             var extent = new Vector3(half + radius, (high - low) * .5f + radius, half + radius);
+            bool admitted = ScopeRootsInRange(delta, half, (high - low) * .5f, outer * outer);
             bool any = RootRange(delta, extent, radius, inv, outer * outer, out bool all);
             if (all) ++full; else if (!any) ++empty; else ++mixed;
             if (all && !any) throw new Exception("Contradictory patch classification");
@@ -149,6 +156,7 @@ def grass_range_replay(source):
                 float dy = rootY - eyeY;
                 float dz = baseZ + (v + .5f) * (step / 256f) - eyeZ;
                 bool keep = !IsCollapsed(dx * dx + dy * dy + dz * dz, inv, outer * outer);
+                if (keep && !admitted) throw new Exception("Scope filter lost a visible root");
                 if ((all && !keep) || (!any && keep)) throw new Exception("Fade mismatch");
             }
         }
@@ -216,19 +224,26 @@ def check_scope_cache():
     # Dense flat 64-column tile, eye at (500,500) looking east, 8.26 degrees, 2:1.
     # Keep the padded horizontal bounds, just as for the scoped height bands.
     tangent = math.tan(math.radians(8.26 / 2))
-    reach = min(72 + 188 * (.268 - tangent) / .196, math.sqrt(11000 / (2 * tangent)))
     step = 1000 / 64
     half = step / 2 + 4
-    patches = []
-    for z in range(64):
-        for x in range(39, 64):
-            forward = (x + .5) * step - 500
-            lateral = abs((z + .5) * step - 500)
-            if lateral - half > (forward + half) * 2 * tangent:
-                continue
-            if (forward - half)**2 + max(0, lateral - half)**2 <= reach**2:
-                patches.append(z * 64 + x)
+
+    def cone(aspect):
+        reach = min(72 + 188 * (.268 - tangent) / .196, math.sqrt(11000 / (aspect * tangent)))
+        patches = []
+        for z in range(64):
+            for x in range(39, 64):
+                forward = (x + .5) * step - 500
+                lateral = abs((z + .5) * step - 500)
+                if lateral - half > (forward + half) * aspect * tangent:
+                    continue
+                if (forward - half)**2 + max(0, lateral - half)**2 <= reach**2:
+                    patches.append(z * 64 + x)
+        return patches
+
+    patches = cone(2)
+    wide = cone(20 / 9)
     assert len(patches) == 52
+    assert len(wide) == 56
     direct = [None] * 57
     misses = 0
     for patch in patches * 120:
@@ -237,6 +252,7 @@ def check_scope_cache():
         direct[slot] = patch
     assert misses == 2908
     assert "int slot = SelectScopeSlot(" in source, f"Direct mapping re-decodes {misses - len(patches)} patches"
+    assert source.index("if (!ScopeRootsInRange(") < source.index("int slot = SelectScopeSlot(")
     assert "scopeUse[slot] = scopePass;" in source and "++scopePass" in source
     assert "scopeUse = new uint[scopeSlots.Length]" in source
     assert "cell.tile == tileIndex + 1 && cell.patch == patch" in source
@@ -254,15 +270,17 @@ def check_scope_cache():
 using System;
 using Mathf = System.MathF;
 class Replay {
-    struct Slot { public int tile, patch; }
+    struct Slot { public int tile, patch, count; }
     Slot[] scopeSlots;
     uint[] scopeUse;
+    byte[] scopeHints;
     uint scopePass;
     """ + selector + grass_range_replay(source) + grass_plane_replay(source) + """
-    int ReplayView(int capacity, int[] patches, int tiles) {
+    int ReplayView(int capacity, int[] patches, int tiles, bool countWarmRoots = false) {
         scopeSlots = new Slot[capacity];
         scopeUse = new uint[capacity];
-        int misses = 0;
+        scopeHints = new byte[1024];
+        int misses = 0, warmRoots = 0;
         scopePass = uint.MaxValue - 5;
         for (int pass = 0; pass < 120; ++pass) {
             unchecked { ++scopePass; }
@@ -275,15 +293,30 @@ class Replay {
                 ++misses;
                 cell.tile = tile + 1;
                 cell.patch = patch;
+                cell.count = countWarmRoots && patch % 5 == 0 ? 1 : 64;
+                if (pass > 0) warmRoots += cell.count;
             }
         }
-        return misses;
+        return countWarmRoots ? warmRoots : misses;
     }
     static void Main() {
         CheckRootRange();
         var replay = new Replay();
         replay.CheckPatchPlanes();
+        // 60 occupied patches competing for 57 slots, every fifth patch sparse.
+        int[] band = new int[60];
+        for (int i = 0; i < band.Length; i++) band[i] = i;
+        int decoded = replay.ReplayView(57, band, 1, countWarmRoots: true);
+        Console.WriteLine($"SCOPE_OVERFLOW warmRoots={decoded}");
+        if (decoded < 3 * 119 || decoded > 64 * 119)
+            throw new Exception("Expected at most one dense patch worth of redecodes per warm view on average");
         int[] dense = { """ + ",".join(map(str, patches)) + """ };
+        int[] wide = { """ + ",".join(map(str, wide)) + """ };
+        int wideMisses = replay.ReplayView(57, wide, 1);
+        Console.WriteLine($"SCOPE_WIDE patches={wide.Length} decodes={wideMisses}");
+        // Allow one warmup pass for placement conflicts, never a recurring miss.
+        if (wideMisses > wide.Length + 1)
+            throw new Exception("Repeatedly decoding the same 20:9 scope");
         int misses = replay.ReplayView(57, dense, 1);
         Console.WriteLine($"SCOPE_CACHE direct=2908 bounded={misses}");
         if (misses != dense.Length ||

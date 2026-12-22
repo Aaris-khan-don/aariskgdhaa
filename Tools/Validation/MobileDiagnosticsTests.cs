@@ -209,7 +209,13 @@ static class MobileDiagnosticsTests
         private bool appliedMeadow;
         private float flightResolutionUntil, nextScopedViewCheck;
         private int scopedVegetationTier, worldBudgetWorkFrame = -1;
-        private Terrain[] mobileFoliageTiles;
+        private int foliageReads;
+        private Terrain[] foliageTiles;
+        private Terrain[] mobileFoliageTiles
+        {
+            get { foliageReads++; return foliageTiles; }
+            set { foliageTiles = value; }
+        }
         private Vector4[] foliageFootprints;
         private float[] originalTreeDistances, appliedTreeDistances, originalDetailDistances, appliedDetailDistances;
         private float[] originalBillboardDistances, appliedBillboardDistances;
@@ -760,6 +766,51 @@ static class MobileDiagnosticsTests
                 ++cases;
             }
             Console.WriteLine("FOLIAGE_VIEW_PRIORITY_PASS cases=" + cases);
+        }
+
+        private static void TestBlockedScopeRetries()
+        {
+            AarisDistantGrass.Available = true;
+            int frames = 0, reads = 0;
+            for (int prepared = 1; prepared <= 3; ++prepared)
+            foreach (bool pan in new[] { true, false })
+            {
+                var f = BudgetPhone(12f, 720);
+                var p = f.scopedViewPlayer;
+                f.Tick(1);
+                p.AimPresentation = 1f;
+                p.AimCamera.fieldOfView = 16f;
+                p.AimLookScale = .23f;
+                for (int i = 0; i < prepared; i++) f.Tick(2 + i);
+                Require(f.scopedVegetationTier == 2 && f.vegetationRecoveryPending,
+                    "Expected partial narrow range");
+                AarisMobileStreamingFrameGate.CameraTurning = pan;
+                int before = f.foliageReads;
+                for (int i = 0; i < 60; ++i)
+                {
+                    f.Tick(6 + i, pan);
+                    frames++;
+                }
+                reads += f.foliageReads - before;
+                Require(GrassEnd() == 40f && f.vegetationRecoveryPending &&
+                    Array.FindAll(f.terrains, t => t.detailObjectDistance == 68f).Length == prepared,
+                    "Blocked retry changed shared fade or native range");
+                // Contractions must still apply during a blocked turn.
+                p.AimCamera.fieldOfView = 30f;
+                p.AimLookScale = .46f;
+                f.Tick(66, false);
+                Require(f.scopedVegetationTier == 1 &&
+                    Array.TrueForAll(f.terrains, t => t.treeDistance < 440f),
+                    "Blocked tier change retained distant trees");
+                AarisMobileStreamingFrameGate.CameraTurning = false;
+                f.Tick(67);
+                Require(Array.FindAll(f.terrains, t => t.treeDistance > 360f).Length == prepared + 1,
+                    "Missed first clear frame or admitted multiple tiles");
+                f.worldBudget.Restore();
+            }
+            AarisDistantGrass.Available = false;
+            Console.WriteLine("BLOCKED_SCOPE frames=" + frames + " foliageArrayReads=" + reads);
+            Require(reads == 0, "Blocked scope rescanned unchanged terrain");
         }
 
         private static void TestScopeTurnAdmission()
@@ -2024,6 +2075,7 @@ static class MobileDiagnosticsTests
             TestRepeatingGroundLoad();
             TestUnevenGroundLoad();
             TestScopeTurnAdmission();
+            TestBlockedScopeRetries();
             TestFoliageViewPriority();
             TestScopeTierChangeDuringTurn();
             TestLensRetarget();
