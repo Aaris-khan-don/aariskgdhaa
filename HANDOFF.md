@@ -1,3 +1,11 @@
+## 2026-12-22 — Shotgun hits on Gloo Walls
+
+[PR #476](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/476) merged from 4fdbf66511773f7a48334cf10290e5fd87110d73 on a350fa510069e97d05c87cce1b1b329f1eb385e0 as d54a1439bfc4edeacd36ebda8da6b50a03dfa1d3. Verified tree and clean checkout fast-forward, 2,020 hydrated LFS files. Four applicable PR checks passed, branch-specific gate skipped. All seven main workflows passed. No APK.
+
+TryFire preserves immediate damage and retirement, flushing ice tint on wall changes and shot end. Unity 6000.3.26f1 CombatFeelQA baseline 8 passes at 512 HP, fixed 1 at 512 then 2 cumulative at 424. All 288 checks passed including both layers, direct damage, reuse and lethal impact. Separate AABBA split hit probe passed on authored and fallback walls. After two camera renders, software GL first direct hit GC.Alloc events 4 to 0, already zero warmed. Cold no-graphics Editor material initialization was much higher. No handset conclusion. 204 Python tests and mobile hotpath checks passed.
+
+Candidate compact headless full-scene soak passed. Forced landing, accelerated setup and restored HP, 100 spawned, 71 shot frames. Loaded 15 s, 900 intervals p50/95/99 16.666/16.732/16.764 ms, none over 33.3 ms, mean raw GC 217.9 B/frame. No matched handset measurement. Prewarm frames 7/139/148/187 exceeded budget with a 50.45 ms peak. Frame 789 coincided with QA encounter setup. Next isolate resource completion and rival prewarm vs first landing on normal route, separate Editor startup from Android and repeat with recording.
+
 ## 2026-12-22 — Crate pickup sight lines and first touchdown
 
 [PR #475](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/475) merged from tested ae6c3673a4699040ddcf52577d2699e718e8d4d2 on d0e848b5768c48b8bbc928761231cfa0c4aff903 as a350fa510069e97d05c87cce1b1b329f1eb385e0. Verified both blobs on main. Three PR workflows and branch backup passed. Conditional native gate skipped. No APK.
