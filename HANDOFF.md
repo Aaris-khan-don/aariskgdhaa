@@ -1,3 +1,11 @@
+## 2026-12-22 — Blocked terrain retries on partial zoom
+
+[PR #511](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/511) tested head 2b5963b207d9f8abd582716eb59a19d095f38773 on 34abf30f32c6d567858a15f0c51d3e31a3412534, squash 8e557d5b1c7d9347a053dc4c750e34b6b7028a73. Clean fast-forward on the selected checkout, both file digests and tree 05df28e7a5e1fc60e3a45b28eb82d43eb50ac90d verified. 2,020 LFS hashes checked. Five PR workflows and branch backup passed, all seven main workflows green. No APK.
+
+AarisMobileRuntime.LateUpdate keeps pending expansion and the pressure signal without scanning every tile again when admission is denied with an unchanged profile and lens tier. 360 blocked frames in Mono with 1–3 prepared tiles, 3,240 → 0 array references including loop length. Byte-identical sampled state over 150k deterministic paired frames. Uninstrumented controlled LateUpdate median batch times per call 389/384 → 114/114 ns (ABBA, API doubles). 350,222 mobile diagnostic assertions, 740 visual policy checks, streaming admission, tree range, overlay, hotpaths and Unity 6000.3.26f1 Editor diagnostics passed.
+
+Compact HUD headless Play Mode on real terrain passed, 100 bots, 74 shots accepted, 58 hits and 4 player-attributed kills. 1,201 Loaded frame intervals p50/95/99 16.666/16.736/16.758 ms, none above 33.3 ms, raw GC mean 174 B including Editor and QA. Android branch tested separately in Mono. No ADB or GPU timing. Next isolate prewarm frames 38 (58.06 ms) and loaded warmup 833 (40.02 ms), both without recorded work or shot bits. Separate 70.59 ms QA fixture frame. Compare controlled cold and warm replays before attribution. Check on-device overdraw and recording when available.
+
 ## 2026-12-22 — #510 Android medical case placement during imports
 
 [PR #510](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/510) head 6d09c473450edd9b2786b72a915456b9e47dad7d on d30e9e413f885fa7ea3840009f4fcd6447a4485c. Squash 34abf30f32c6d567858a15f0c51d3e31a3412534 matched tested tree 8ae4bc8af7787e020e4d4869a012983a62b76ce2 and all three blobs. Selected checkout clean after ff-only with unchanged local hashes and all 2,020 LFS contents verified. Three branch and five PR workflows passed, one PR workflow skipped, seven main workflows passed. No APK.
