@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fast source/asset regression; never substitutes for visual Unity Play Mode."""
 from pathlib import Path
+import re
 ROOT = Path(__file__).resolve().parents[2]
 visual = (ROOT / 'Assets/AarisWorld/Scripts/AarisCharacterVisual.cs').read_text()
 motor = (ROOT / 'Assets/AarisWorld/Scripts/AarisThirdPersonPlayer.cs').read_text()
@@ -365,11 +366,22 @@ assert 'cover.transform.SetPositionAndRotation(point, rotation);' in gloo
 assert 'rotation = proposedRotation;' in gloo
 assert 'new Vector3(-1.46f, 0f, -0.25f)' in gloo
 assert 'new Vector3(1.46f, 0f, -0.25f)' in gloo
-for name in ('GlooWall-ArcticBlue','GlooWall-FrostHighlight'):
+# The first hit must bypass cold material reads only for the two exact resources.
+assert 'Color authored = DamageBaseColor(finish);' in gloo
+for name, cache in (('GlooWall-ArcticBlue', 'cachedIce'),
+                    ('GlooWall-FrostHighlight', 'cachedFrost')):
     mat = models / 'Materials' / (name + '.mat')
     assert mat.is_file() and mat.with_suffix('.mat.meta').is_file()
     txt = mat.read_text()
     assert '_BaseColor' in txt and '_Smoothness' in txt
+    tone = name.split('-')[1]
+    assert f'if (ReferenceEquals(finish, {cache})) return {tone};' in gloo
+    rgba = re.search(r'- _BaseColor: \{r: ([^,]+), g: ([^,]+), b: ([^,]+), a: ([^}]+)\}', txt)
+    baked = re.search(rf'Color {tone} = new Color\(([^)]+)\)', gloo)
+    assert rgba and baked, name
+    assert tuple(map(float, rgba.groups())) == tuple(
+        float(v.strip().removesuffix('f')) for v in baked[1].split(',')
+    ), f'Sync {tone} damage tint with {mat.name}'
 # A vertical CharacterController cannot block the horizontal body during prone turns.
 action = (ROOT / 'Assets/AarisWorld/Scripts/AarisBattleActions.cs').read_text()
 assert 'public bool CanFaceProne(Vector3 forward)' in action

@@ -309,6 +309,12 @@ namespace Aaris.MapReview.Editor
 
         private static void CheckGearBatch(Transform root)
         {
+            Type directorType = typeof(AarisOfflineBRDirector);
+            Type presenter = directorType.Assembly.GetType("Aaris.MapReview.AarisRivalCorpsePresentation", true);
+            int order = presenter.GetCustomAttribute<DefaultExecutionOrder>().order;
+            Check(typeof(AarisThirdPersonPlayer).GetCustomAttribute<DefaultExecutionOrder>().order < order &&
+                order < directorType.GetCustomAttribute<DefaultExecutionOrder>().order,
+                "Falling gear reaches the batch after camera fire and before director submission");
             if (!SystemInfo.supportsInstancing)
             {
                 report.AppendLine("GEAR_BATCH=UNSUPPORTED");
@@ -1024,7 +1030,8 @@ namespace Aaris.MapReview.Editor
             // list owns a spatial index. Otherwise StreamMedicalSites returns
             // before exercising either the denied or successful pickup path.
             Type indexType = typeof(AarisOfflineTacticalHUD).GetField("medicalSiteIndex", Private).FieldType;
-            object medicalIndex = Activator.CreateInstance(indexType, Private, null, new object[] { 1, 64d }, null);
+            // Reflection needs the full signature, including the same island-point mode as PrepareMedicalSites.
+            object medicalIndex = Activator.CreateInstance(indexType, Private, null, new object[] { 1, 64d, true }, null);
             Call(medicalIndex, "Add", 0, visual.transform.position.x,
                 visual.transform.position.z, 0f, 0f);
             Set(hud, "medicalSiteIndex", medicalIndex);

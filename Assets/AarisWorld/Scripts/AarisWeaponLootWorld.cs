@@ -2371,6 +2371,12 @@ namespace Aaris.MapReview
             if (spec == null) return;
             var state = new AarisWeaponState(spec, matchSeed ^ 0xC2A2EF11u);
             if (!inventory.TryPickup(state, out AarisWeaponState previous)) return;
+            // No floor object goes through CommitPickup here. Give the model
+            // fit and first hand pose the same frame as a regular pickup,
+            // without reserving every retry when installation fails.
+            playerPickupFrame = Time.frameCount;
+            AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Loot, tailFrames: 0);
             starterLootSettled = true;
             Debug.LogWarning("Aaris: emergency starter equipped after no reachable ground pickup; check local floor collider streaming.");
         }
