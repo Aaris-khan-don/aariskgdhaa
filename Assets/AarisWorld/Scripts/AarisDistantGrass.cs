@@ -358,12 +358,16 @@ namespace Aaris.MapReview
             float low = tile.heightBands[patch * 2] * unit;
             float high = (tile.heightBands[patch * 2 + 1] + 1) * unit;
             float half = tile.patchSize * .5f;
+            Vector3 centre = corner + new Vector3(half, (low + high) * .5f, half);
+            // The fade uses the root, even for a wide canopy. Reject a whole
+            // band beyond the last possible root before selecting a slot.
+            if (!ScopeRootsInRange(centre - eye, half, (high - low) * .5f, drawRangeSq)) return;
             // Both tuft profiles fit .55 * 6.4 m horizontally and 3.15 m
             // vertically, including the roots that dip below the terrain.
-            var bounds = new Bounds(corner + new Vector3(half, (low + high) * .5f, half),
+            var bounds = new Bounds(centre,
                 new Vector3(tile.patchSize + 2f * ScopePadding, high - low + 2f * ScopePadding,
                     tile.patchSize + 2f * ScopePadding));
-            if (bounds.SqrDistance(eye) > drawRangeSq || !GeometryUtility.TestPlanesAABB(planes, bounds)) return;
+            if (!GeometryUtility.TestPlanesAABB(planes, bounds)) return;
             int slot = SelectScopeSlot(tileIndex, patch, tile.offsets.Length - 1);
             scopeUse[slot] = scopePass;
             ref Slot cell = ref scopeSlots[slot];
@@ -386,6 +390,16 @@ namespace Aaris.MapReview
         }
 
         private const float RootMargin = .02f;
+
+        // The high-byte band contains every decoded elevation. Leave the
+        // same rounding margin and squared-distance tolerance as RootRange.
+        private static bool ScopeRootsInRange(Vector3 delta, float half, float rise, float outerSq)
+        {
+            float x = Mathf.Max(0f, Mathf.Abs(delta.x) - (half + RootMargin));
+            float y = Mathf.Max(0f, Mathf.Abs(delta.y) - (rise + RootMargin));
+            float z = Mathf.Max(0f, Mathf.Abs(delta.z) - (half + RootMargin));
+            return x * x + y * y + z * z <= outerSq + 1f;
+        }
 
         // The shader fades by root position. Undo only the cylinder
         // expansion from Fill, keeping its rounding margin.
