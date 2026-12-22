@@ -32,25 +32,27 @@ namespace Aaris.MapReview
         // Even rejected/distant sites consume CPU. Budget all candidate
         // visits on Android, not only expensive physics/visual spawn probes.
         private const int MaxMobileMedicalCandidateChecksPerFrame = 48;
-        private sealed class MedicalSite
+        private class MedicalSite
         {
             public Vector3 position;
             public GameObject visual;
-            public bool taken;
             public int rounds = 24;
             public AarisSupplyKind kind;
             public int compoundCandidate = -1;
+            public bool taken;
             public bool premiumArmor;
             public bool rooftop;
             public AarisArchitecturalTraversal roof;
-            public bool ownerDropped;
             public int level = 1;
-            public float recoveredDurability;
-            public AarisWeaponSpec ammoSource;
-            public AarisOwnerDropLock ownerLock;
-            public Quaternion dropRotation;
             public Vector2 compoundOffset;
             public float retry;
+
+            public AarisWeaponSpec AmmoSource => (this as OwnerSupply)?.ammoSource;
+
+            // Mutate the lock on the discarded item itself. A copy would
+            // forget that the player already walked out of pickup range.
+            public bool AllowsAutoPickup(float squaredDistance, float now) =>
+                !(this is OwnerSupply item) || item.ownerLock.AllowsAutoPickup(squaredDistance, now);
         }
         // 88 entry packs, their room canisters, bonus sites and field supplies.
         private readonly List<MedicalSite> medicalSites = new List<MedicalSite>(640);
@@ -847,13 +849,13 @@ namespace Aaris.MapReview
         {
             if (site.kind == AarisSupplyKind.Backpack) return backpackLevel < site.level;
             if (site.kind == AarisSupplyKind.Ammo)
-                return inventory != null && inventory.CanReceiveFieldAmmo(site.ammoSource);
+                return inventory != null && inventory.CanReceiveFieldAmmo(site.AmmoSource);
             if (site.kind == AarisSupplyKind.Helmet || site.kind == AarisSupplyKind.VestKit)
             {
                 if (medicalHealth == null) return false;
                 bool helmet = site.kind == AarisSupplyKind.Helmet;
-                if (site.ownerDropped)
-                    return medicalHealth.CanEquipRecoveredArmor(helmet, site.premiumArmor, site.recoveredDurability);
+                if (site is OwnerSupply item)
+                    return medicalHealth.CanEquipRecoveredArmor(helmet, site.premiumArmor, item.recoveredDurability);
                 if (site.premiumArmor)
                     return helmet ? medicalHealth.CanEquipSupplyHelmet : medicalHealth.CanEquipSupplyVest;
             }
@@ -1010,7 +1012,7 @@ namespace Aaris.MapReview
                 backpackLevel = site.level;
             else if (site.kind == AarisSupplyKind.Ammo)
             {
-                int added = inventory.AddFieldAmmo(site.rounds, site.ammoSource);
+                int added = inventory.AddFieldAmmo(site.rounds, site.AmmoSource);
                 if (added == 0) return false;
                 site.rounds -= added;
                 if (site.rounds > 0)
@@ -1019,11 +1021,11 @@ namespace Aaris.MapReview
                     return true;
                 }
             }
-            else if (site.ownerDropped &&
+            else if (site is OwnerSupply armor &&
                 (site.kind == AarisSupplyKind.Helmet || site.kind == AarisSupplyKind.VestKit))
             {
                 if (!medicalHealth.TryEquipRecoveredArmor(site.kind == AarisSupplyKind.Helmet,
-                    site.premiumArmor, site.recoveredDurability)) return false;
+                    site.premiumArmor, armor.recoveredDurability)) return false;
             }
             else if (site.premiumArmor && medicalHealth != null)
             {
@@ -1036,7 +1038,7 @@ namespace Aaris.MapReview
             site.taken = true;
             RecycleMedicalCase(site);
             activeMedicalSites.RemoveAt(index);
-            if (site.ownerDropped) ownerDrops.Remove(site);
+            if (site is OwnerSupply item) ownerDrops.Remove(item);
             if (manualSupply == site) manualSupply = null;
             return true;
         }
@@ -1379,7 +1381,7 @@ namespace Aaris.MapReview
                     float dx = liveSitePosition.x - playerPosition.x;
                     float dz = liveSitePosition.z - playerPosition.z;
                     float distanceSq = dx * dx + dz * dz;
-                    bool canAutoTake = site.ownerLock.AllowsAutoPickup(distanceSq, now);
+                    bool canAutoTake = site.AllowsAutoPickup(distanceSq, now);
                     if (checkPickup && (!canAutoTake || !collectedThisFrame) &&
                         InSupplyReach(liveSitePosition - playerPosition) &&
                         CanReceiveSite(site) && CanCollectMedical(site))
@@ -1647,9 +1649,10 @@ namespace Aaris.MapReview
             if (medicalTerrains == null) return false;
             Vector3 p = site.position;
             bool compoundSupply = site.compoundCandidate >= 0;
-            float ground = site.ownerDropped ? p.y : float.NegativeInfinity;
-            bool supported = site.ownerDropped;
-            Vector3 normal = site.ownerDropped ? site.dropRotation * Vector3.up : Vector3.up;
+            var discarded = site as OwnerSupply;
+            float ground = discarded != null ? p.y : float.NegativeInfinity;
+            bool supported = discarded != null;
+            Vector3 normal = discarded != null ? discarded.dropRotation * Vector3.up : Vector3.up;
             // The landing medkit has its own anchor. A roof refill uses the
             // same actual slab and player-safe overlap test as the roof gun.
             if (site.rooftop && !compoundSupply)
@@ -1687,7 +1690,7 @@ namespace Aaris.MapReview
             Vector3 spot = new Vector3(p.x, ground, p.z) + normal * .008f;
             Quaternion rotation = Quaternion.FromToRotation(Vector3.up, normal);
             // Reject loot hidden under sealed houses, including high ceilings.
-            if (!site.rooftop && !compoundSupply && !site.ownerDropped && Physics.Raycast(spot + Vector3.up * 0.65f, Vector3.up,
+            if (!site.rooftop && !compoundSupply && discarded == null && Physics.Raycast(spot + Vector3.up * 0.65f, Vector3.up,
                 out RaycastHit overhead, 7f, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore) &&
                 !(overhead.collider is TerrainCollider) && overhead.normal.y < -0.65f)

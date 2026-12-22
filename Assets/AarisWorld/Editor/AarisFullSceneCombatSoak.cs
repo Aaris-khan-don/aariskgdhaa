@@ -1875,6 +1875,32 @@ namespace Aaris.MapReview.Editor
             finally { Object.Destroy(fixture); }
         }
 
+        private static void VerifySupplyStorage(Type siteType, AarisWeaponSpec spec)
+        {
+            // Hundreds of map sites are created during flight. Only a player's
+            // discarded items need a source weapon, pose, durability and lock.
+            foreach (string name in new[] { "ammoSource", "dropRotation", "recoveredDurability", "ownerLock" })
+                if (siteType.GetField(name, Private | BindingFlags.Public) != null)
+                    throw new InvalidOperationException("MAP_SITE_CARRIES_DROP_PAYLOAD_" + name);
+            var ownerType = typeof(AarisOfflineTacticalHUD).GetNestedType("OwnerSupply", BindingFlags.NonPublic);
+            object ordinary = Activator.CreateInstance(siteType, true);
+            object discarded = Activator.CreateInstance(ownerType, true);
+            var state = ownerType.GetField("ownerLock");
+            state.SetValue(discarded, Activator.CreateInstance(state.FieldType,
+                Private | BindingFlags.Public, null, new object[] { 10f }, null));
+            ownerType.GetField("ammoSource").SetValue(discarded, spec);
+            var source = siteType.GetProperty("AmmoSource");
+            var allows = siteType.GetMethod("AllowsAutoPickup");
+            bool CanTake(object item, float squared, float now) =>
+                (bool)allows.Invoke(item, new object[] { squared, now });
+            if (spec == null || source.GetValue(ordinary) != null ||
+                !ReferenceEquals(source.GetValue(discarded), spec) ||
+                !CanTake(ordinary, 1f, 10f) || CanTake(discarded, 1f, 14f) ||
+                !CanTake(discarded, 9f, 14f) || !CanTake(discarded, 1f, 14f))
+                throw new InvalidOperationException("SUPPLY_SOURCE_OR_EXIT_LOCK");
+            Note("PASS map supplies omit owner state and dropped ammo retains its source and exit lock");
+        }
+
         private static void VerifyClusteredSupplies(AarisWeaponInventory inventory)
         {
             if (capture == null || capture.CurrentPhase != CapturePhase.Fixture)
@@ -1883,6 +1909,7 @@ namespace Aaris.MapReview.Editor
             var type = tactical.GetType();
             var sites = (System.Collections.IList)Read(tactical, "activeMedicalSites");
             Type siteType = type.GetNestedType("MedicalSite", BindingFlags.NonPublic);
+            VerifySupplyStorage(siteType, inventory.Current.Spec);
             var kind = siteType.GetField("kind");
             object Ground(string name, float distance)
             {
