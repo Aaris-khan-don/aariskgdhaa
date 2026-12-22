@@ -1190,6 +1190,37 @@ namespace Aaris.MapReview.Editor
                     Check(GeometryUtility.TestPlanesAABB(ground, new Bounds(Vector3.forward * 100f, Vector3.one)),
                         "Late draw preserves the earlier simulation view");
                 }
+                // Match the original independent transforms across dive,
+                // inflation, full span, landing and an immediate diversion.
+                Set(director, "plannedFlights", 1);
+                object passenger = plans.GetValue(0);
+                Vector3 feet = new Vector3(-8f, 0f, 100f);
+                Quaternion heading = Quaternion.Euler(0f, 137f, 0f);
+                Set(passenger, "exit", feet);
+                Set(passenger, "destination", feet);
+                Set(passenger, "heading", heading);
+                Set(passenger, "exitAt", 0f);
+                Set(passenger, "openAt", 2f);
+                plans.SetValue(passenger, 0);
+                foreach (float clock in new[] { 1f, 2f, 2.3f, 2.599f, 2.601f, 9f, 16f, 0f })
+                {
+                    bool diverted = clock == 0f;
+                    if (diverted)
+                    {
+                        Set(passenger, "openAt", 0f);
+                        plans.SetValue(passenger, 0);
+                    }
+                    Set(director, "transportClock", clock);
+                    collect(camera, out int people, out int canopies);
+                    float open = diverted ? 1f : Mathf.Clamp01((clock - 2f) / .6f);
+                    Quaternion pose = heading * Quaternion.Euler(72f * (1f - open), 0f, 0f);
+                    bool wing = open > 0f && clock < 16f;
+                    Check(people == 1 && bodies[0] == Matrix4x4.TRS(feet, pose, Vector3.one) &&
+                        canopies == (wing ? 1 : 0) && (!wing || wings[0] == Matrix4x4.TRS(
+                            feet + Vector3.up * 1.3f, heading, Vector3.one * open)),
+                        "Passenger and canopy transforms at " + clock);
+                }
+
                 // Compare the common-size box optimization with native culling
                 // through turns, vertical swipes and lens changes.
                 var random = new System.Random(116);

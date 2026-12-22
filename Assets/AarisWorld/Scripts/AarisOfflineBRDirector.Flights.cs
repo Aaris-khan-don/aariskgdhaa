@@ -254,6 +254,8 @@ namespace Aaris.MapReview
             }
             bodies = wings = 0;
             Vector3 eye = camera.transform.position;
+            bool haveDivePitch = false;
+            Quaternion divePitch = default;
             for (int i = 0; i < plannedFlights; i++)
             {
                 ref AarisRivalFlight f = ref flights[i];
@@ -261,7 +263,27 @@ namespace Aaris.MapReview
                 Vector3 feet = f.Position(transportClock);
                 if ((eye - feet).sqrMagnitude > 850f * 850f || !FlightInView(feet + Vector3.up * 3f)) continue;
                 float open = f.openAt == f.exitAt ? 1f : Mathf.Clamp01((transportClock - f.openAt) / .6f);
-                Quaternion pose = f.heading * Quaternion.Euler(72f * (1f - open), 0f, 0f);
+                // At full span only the translation differs. Reuse the body
+                // basis and leave the body buffer untouched, even on diversion.
+                if (open >= 1f)
+                {
+                    Matrix4x4 upright = Matrix4x4.TRS(feet, f.heading, Vector3.one);
+                    airborneBodies[bodies++] = upright;
+                    if (transportClock < f.landAt)
+                    {
+                        upright.m13 += 1.3f;
+                        airborneWings[wings++] = upright;
+                    }
+                    continue;
+                }
+
+                if (open == 0f && !haveDivePitch)
+                {
+                    divePitch = Quaternion.Euler(72f, 0f, 0f);
+                    haveDivePitch = true;
+                }
+                Quaternion pose = f.heading * (open == 0f ? divePitch :
+                    Quaternion.Euler(72f * (1f - open), 0f, 0f));
                 airborneBodies[bodies++] = Matrix4x4.TRS(feet, pose, Vector3.one);
                 if (open > 0f && transportClock < f.landAt)
                     airborneWings[wings++] = Matrix4x4.TRS(feet + Vector3.up * 1.3f,
