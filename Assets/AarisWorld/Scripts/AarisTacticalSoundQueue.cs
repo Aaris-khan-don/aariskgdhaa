@@ -36,6 +36,9 @@ namespace Aaris.MapReview
             shots[0] = shot;
         }
 
+        // Only the prefix written in this CopyVisible call is read. Recompute
+        // for the current listener each time, including after a restart.
+        private readonly float[] visibleScores = new float[Capacity];
         private int cursor, count;
         internal int Count => count;
 
@@ -77,6 +80,9 @@ namespace Aaris.MapReview
                     entries[i] = Make(kind, position, sourceId, now, range);
                     return true;
                 }
+                // Refresh duplicate sources even when space is available.
+                // Only a full ring needs to choose an eviction candidate.
+                if (count < Capacity) continue;
                 float score = Score(item, (item.Position - listener).sqrMagnitude) +
                     .15f * (item.ExpiresAt - now) / Lifetime(item.Kind);
                 if (score >= weakestScore) continue;
@@ -122,11 +128,15 @@ namespace Aaris.MapReview
                 if (distanceSquared > item.Range * item.Range) continue;
                 float priority = Score(item, distanceSquared);
                 int insert = used;
-                while (insert > 0 && priority > Score(output[insert - 1],
-                    (output[insert - 1].Position - listener).sqrMagnitude)) insert--;
+                while (insert > 0 && priority > visibleScores[insert - 1]) insert--;
                 if (insert >= output.Length) continue;
                 int last = Mathf.Min(used, output.Length - 1);
-                for (int move = last; move > insert; move--) output[move] = output[move - 1];
+                for (int move = last; move > insert; move--)
+                {
+                    output[move] = output[move - 1];
+                    visibleScores[move] = visibleScores[move - 1];
+                }
+                visibleScores[insert] = priority;
                 output[insert] = item;
                 used = Mathf.Min(used + 1, output.Length);
             }
