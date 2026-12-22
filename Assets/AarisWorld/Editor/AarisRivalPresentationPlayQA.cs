@@ -1993,6 +1993,18 @@ namespace Aaris.MapReview.Editor
                 "POOLED_CORPSE_RETURN_MUST_RETAIN_ACTUAL_HUMAN_HEIGHT");
             Require(report.poseFailures.Count == 0, string.Join("; ", report.poseFailures));
             report.corpsePoolContainsSkin = true;
+
+            // Close-range camera rejection leaves the pooled rig active.
+            // Kill it before another live LateUpdate could hide the gun.
+            Transform weapon = Get<Transform>(bot, "rivalHeldWeapon");
+            Require(weapon != null && weapon.gameObject.activeInHierarchy, "LIVE_POOLED_WEAPON_REQUIRED");
+            Call(bot, "SetDetailedRenderVisibility", false);
+            Require(corpsePoolRig.activeInHierarchy && Get<bool>(bot, "detailedRenderingSuppressed") &&
+                weapon.gameObject.activeInHierarchy, "HIDDEN_DEATH_REQUIRES_ACTIVE_SUPPRESSED_RIG");
+            actor.GetComponent<AarisOfflineHealth>().ApplyDamage(10000f, null);
+            Require(Get<bool>(bot, "rivalDeathFalling") && Get<Behaviour>(bot, "rivalCorpsePresentation").enabled &&
+                !Get<bool>(bot, "rivalDeathPoseVisible") && !Get<bool>(bot, "rivalDeathBoundsReady") &&
+                !weapon.gameObject.activeSelf, "HIDDEN_DEATH_MUST_RETIRE_WITHOUT_POSE_OR_WEAPON");
             Finish(true, "ACTUAL_RIVAL_PLAYMODE_PHOTOS_AND_POSE_LIFECYCLE");
         }
 
