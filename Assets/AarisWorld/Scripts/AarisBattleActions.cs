@@ -219,7 +219,10 @@ namespace Aaris.MapReview
             // Releasing Fire still permits contact; changing equipment does not.
             punchContactTime = -1f;
             lastPunchTime = -10f;
-            nextAttack = 0f;
+            // A stowed gun keeps its shot deadline. Starting the trigger at
+            // zero would poll TryFire early and add a 40 ms failed-shot delay
+            // that can outlive a valid tap. Fists still start immediately.
+            nextAttack = gun != null ? gun.NextFireTime : 0f;
             semiShotQueued = touchShotQueued = false;
             fireBufferUntil = 0f;
         }
