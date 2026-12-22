@@ -105,7 +105,19 @@ static class Shader
 }
 sealed class Terrain
 {
-    public float treeDistance, treeBillboardDistance, basemapDistance, heightmapPixelError;
+    public float treeDistance, treeBillboardDistance;
+    private float baseRange, patchError;
+    public static int GeometryReads, GeometryWrites;
+    public float basemapDistance
+    {
+        get { GeometryReads++; return baseRange; }
+        set { GeometryWrites++; baseRange = value; }
+    }
+    public float heightmapPixelError
+    {
+        get { GeometryReads++; return patchError; }
+        set { GeometryWrites++; patchError = value; }
+    }
     private float details;
     public int detailWrites;
     public float detailObjectDistance
@@ -1216,6 +1228,57 @@ static class MobileDiagnosticsTests
             }
         }
 
+        private static void TestBlockedTerrainRecovery()
+        {
+            int reads = 0;
+            for (int restored = 1; restored <= 3; ++restored)
+            {
+                var tiles = new Terrain[4];
+                for (int i = 0; i < tiles.Length; ++i)
+                    tiles[i] = new Terrain { basemapDistance = 650f, heightmapPixelError = 3f };
+                var b = new AarisMobileWorldBudget(new UniversalRenderPipelineAsset(), tiles, adreno610: true);
+                b.SetPressureWithRecovery(true, true, true);
+                for (int i = 0; i < restored; ++i)
+                {
+                    Time.frameCount++;
+                    b.SetPressureWithRecovery(true, true, false);
+                }
+                Terrain.GeometryReads = Terrain.GeometryWrites = 0;
+                for (int i = 0; i < 60; ++i)
+                {
+                    Time.frameCount++;
+                    b.SetPressureWithRecovery(true, false, false);
+                    Require(b.TerrainRecoveryPending && !b.ExpandedThisFrame, "Lost deferred tile");
+                }
+                reads += Terrain.GeometryReads;
+                Require(Terrain.GeometryWrites == 0, "Changed terrain on a blocked recovery frame");
+                // Another owner takes one property during the wait. Recheck
+                // both on admission without blocking recovery of the other.
+                tiles[restored].basemapDistance = 61f;
+                for (int i = restored; i < tiles.Length; ++i)
+                {
+                    Time.frameCount++;
+                    b.SetPressureWithRecovery(true, true, false);
+                    Require(tiles[i].heightmapPixelError == 12f &&
+                        tiles[i].basemapDistance == (i == restored ? 61f : 72f) &&
+                        b.TerrainRecoveryPending == (i < 3), "Lost paced recovery or external owner");
+                }
+                Time.frameCount++;
+                b.SetPressureWithRecovery(false, true, false);
+                Require(tiles[0].basemapDistance == 85f, "Expected partial ground restore");
+                Time.frameCount++;
+                b.SetPressureWithRecovery(true, false, false);
+                Require(tiles[0].basemapDistance == 72f && tiles[0].heightmapPixelError == 12f,
+                    "Renewed pressure must contract even without admission");
+                b.SetPressureWithRecovery(true, false, true);
+                Require(Array.TrueForAll(tiles, t => t.heightmapPixelError == 16f) &&
+                    tiles[restored].basemapDistance == 61f, "Critical relief lost ownership");
+                b.Restore();
+            }
+            Require(reads == 0, "Blocked recovery geometry reads=" + reads);
+            Console.WriteLine("BLOCKED_TERRAIN_PASS frames=180 reads=" + reads);
+        }
+
         private static void TestLandingAndForestRecovery()
         {
             var pipeline = new UniversalRenderPipelineAsset();
@@ -1971,6 +2034,7 @@ static class MobileDiagnosticsTests
             TestTreeDetail();
             TestSprintLens();
             TestGrassContinuity();
+            TestBlockedTerrainRecovery();
             TestLandingAndForestRecovery();
             TestIslandDescent();
             TestTemporaryTargetRelease();

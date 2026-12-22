@@ -801,6 +801,15 @@ namespace Aaris.MapReview
                 if (terrain == null) continue;
                 float distance = Mathf.Min(tile.baseDistance, baseLimit);
                 float error = Mathf.Max(tile.pixelError, errorFloor);
+                // On a blocked frame, a tile that can only grow needs no
+                // native property reads. Keep the retry and check ownership
+                // against live values on admission. A pressure reversal can
+                // still shrink already restored tiles in this same pass.
+                if (!allowRecovery && distance >= tile.appliedBase && error <= tile.appliedError)
+                {
+                    TerrainRecoveryPending |= distance > tile.appliedBase || error < tile.appliedError;
+                    continue;
+                }
                 bool setBase = distance != tile.appliedBase &&
                     Mathf.Approximately(terrain.basemapDistance, tile.appliedBase);
                 bool setError = error != tile.appliedError &&
