@@ -702,6 +702,76 @@ internal static class StreamingAdmissionTests
         Check(progress == 11, "No periodic progress on a long drag");
     }
 
+    // Execute the TickRival admission block. Count the native construction
+    // boundary without substituting a different scheduling policy.
+    private sealed class ReceiverWake
+    {
+        private int lastReceiverBuildFrame = -1;
+        internal int builds;
+        private void EnsurePhysicalReceiver() { builds++; }
+        internal void Request()
+        {
+            /* RECEIVER_WAKE */
+        }
+    }
+
+    private static void ReceiverWakeDuringRecovery()
+    {
+        foreach (int ram in new[] { 2048, 4096, 8192 })
+        foreach (int fps in new[] { 30, 60 })
+        {
+            Configure(ram, ram == 8192 ? "Adreno 740" : "Adreno 610", fps, fps);
+            var quality = new QualityClaim();
+            var wake = new ReceiverWake();
+            for (int i = 0; i < 8; i++)
+            {
+                Frame(10 + 2 * i, 1f / fps);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                if ((i & 1) == 0)
+                    Check(quality.Claim(), "Early world admission unexpectedly denied");
+                wake.Request();
+                wake.Request();
+                Check(wake.builds == i + 1, "Receiver delayed or built twice");
+                Check(!quality.Claim(), "Terrain growth overlapped a native rival receiver");
+
+                Frame(11 + 2 * i, 1f / fps);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                Check(quality.Claim() && quality.Claim(), "Quiet recovery frame lost after receiver");
+            }
+
+            // A pan can expose several different rivals on successive frames.
+            // Keep the real frame rollover, one construction per frame and
+            // the completed-frame attribution used by hitch diagnostics.
+            const int burstFrames = 12, recoveryFrames = 4;
+            int startFrame = Time.frameCount + 1, startBuilds = wake.builds;
+            for (int i = 0; i < burstFrames + recoveryFrames; i++)
+            {
+                Frame(startFrame + i, 1f / fps);
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                if (i > 0 && i <= burstFrames)
+                {
+                    Check((AarisMobileStreamingFrameGate.PreviousFrameActivity &
+                        AarisMobileStreamingFrameGate.FrameActivity.BotWake) != 0,
+                        "Missing completed wake marker");
+                    Check((AarisMobileStreamingFrameGate.PreviousFrameWorkMask &
+                        (1 << (int)AarisMobileStreamingFrameGate.Work.RivalReceiver)) != 0,
+                        "Missing completed receiver cost attribution");
+                }
+                if (i < burstFrames)
+                {
+                    wake.Request();
+                    wake.Request();
+                    Check(wake.builds == startBuilds + i + 1 && !quality.Claim(),
+                        "Burst lost a receiver or admitted terrain on a wake frame");
+                }
+                else
+                    Check(quality.Claim() && quality.Claim(),
+                        "Receiver burst left a stale reservation during tile recovery");
+            }
+        }
+    }
+
     private static void QualityContinuation()
     {
         var general = AarisMobileStreamingFrameGate.Work.General;
@@ -4083,6 +4153,7 @@ internal static class StreamingAdmissionTests
         RidgeApproach();
         RoomArtOnApproach();
         CompletedFrameMarkers();
+        ReceiverWakeDuringRecovery();
         SustainedTurn();
         FireDuringTurn();
         FireUnderPressure();

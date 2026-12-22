@@ -163,6 +163,7 @@ def fixture_source():
         '/* PREPARE_QUERY */': query_body,
         '/* OPENING_QUERIES */': braced(queries, 'private IEnumerator PrewarmRivalHeadQueries()'),
         '/* ADMIT_ROSTER */': braced(director, 'private bool CanAttemptRivalSpawn()'),
+        '/* RECEIVER_WAKE */': braced(director, 'if (needsPhysicalReceiver && capsule == null)'),
         '/* RECEIVER_RETIREMENT_POLICY */': '\n'.join(constants),
         '/* RECEIVER_RETIREMENT_BODY */': braced(director, 'private void RetireUnusedPhysicalReceiver('),
     }.items():
