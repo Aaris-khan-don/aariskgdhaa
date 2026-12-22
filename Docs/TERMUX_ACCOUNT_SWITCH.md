@@ -246,6 +246,23 @@ access, Unity, licensing and LFS setup. An unfinished project operation on the
 same host retains its original revision and provisioning journal after agent
 renewal.
 
+If the SSH connection drops after a commit or resume request, the controller
+reads the same transaction on the selected machine once more. A missing
+reply never triggers a second commit. If the read also fails, keep the saved
+operation and run `cd --resume` once the connection returns.
+
+During a switch, the old agent might still be reporting a command result.
+The phone checks the broker for up to 105 seconds when the old heartbeat is
+recent or a claim is still valid. A late completion goes through the selected
+host's locked journal check. The broker alone determines when a stale agent
+is eligible for retirement.
+
+If `TERMINAL_PREVIOUS_AGENT_ONLINE` persists, let any old work finish. If the
+old machine is idle and all work is saved, stop only that old Codespace and
+run `cd --resume` on the same phone. Keep the selected new Codespace running.
+For `TERMINAL_PREVIOUS_JOB_PENDING`, wait for the job to finish before resuming.
+Both outcomes preserve the saved selection, credentials and job evidence.
+
 When an unreachable predecessor has blocked handover with expired claims,
 `CD --resume` uses the broker's independent detachment protocol. It does not need
 the old hosting account, old SSH access or proof from a suspended account. It
