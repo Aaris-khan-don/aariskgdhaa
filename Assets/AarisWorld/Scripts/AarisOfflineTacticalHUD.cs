@@ -1465,13 +1465,6 @@ namespace Aaris.MapReview
                 // Request cold art before terrain and overlap probes. Other ready
                 // kinds remain eligible and this site returns on the next scan.
                 if (!AarisSupplyGeometry.Prepare(site.kind)) continue;
-                // A reusable case does not require a fresh construction slot.
-                if (medicalVisualPool.Count == 0 &&
-                    !AarisMobileStreamingFrameGate.CanProbePlacement(AarisMobileStreamingFrameGate.Work.GroundSupply))
-                {
-                    medicalSpawnCursor--;
-                    return;
-                }
 #endif
                 if (TrySpawnMedicalCase(site, out bool deferredByBudget))
                     activeMedicalSites.Add(site);
@@ -1641,9 +1634,33 @@ namespace Aaris.MapReview
                 checkPendingActivation: true, out _);
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private bool CanProbeMedicalPlacement(AarisSupplyKind kind)
+        {
+            // Only an intact same-kind case bypasses the build slot. Rebinding a
+            // different mesh still needs admission after the floor is validated.
+            for (int i = medicalVisualPool.Count - 1; i >= 0; i--)
+            {
+                var idle = medicalVisualPool[i];
+                if (idle.kind == kind && idle.root != null) return true;
+            }
+            return AarisMobileStreamingFrameGate.CanProbePlacement(
+                AarisMobileStreamingFrameGate.Work.GroundSupply);
+        }
+#endif
+
         private bool TrySpawnMedicalCase(MedicalSite site, out bool deferredByBudget, bool immediateDrop = false)
         {
             deferredByBudget = false;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Both streamed sites and returning owner drops can retry. Keep
+            // explicit inventory drops synchronous, even during an import.
+            if (!immediateDrop && !CanProbeMedicalPlacement(site.kind))
+            {
+                deferredByBudget = true;
+                return false;
+            }
+#endif
             if (medicalTerrains == null || medicalTerrains.Length == 0)
                 medicalTerrains = Terrain.activeTerrains;
             if (medicalTerrains == null) return false;
