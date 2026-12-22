@@ -592,6 +592,11 @@ namespace Aaris.MapReview
             Vector3 here = player.position;
             // At most two formerly-distant floor probes per 250ms scan.
             int groundSnapBudget = 2;
+            // Keep the closest two during the existing scan. Otherwise an
+            // entire distant fight can block loot at the driver's feet.
+            int firstPending = -1, secondPending = -1;
+            float firstDistance = (VisualRadius + 20f) * (VisualRadius + 20f);
+            float secondDistance = firstDistance;
             bool contentWithinReach = false;
             int bestIndex = -1;
             float bestDistance = VisualRadius * VisualRadius;
@@ -608,14 +613,20 @@ namespace Aaris.MapReview
                     continue;
                 }
                 float distance = (drop.position - here).sqrMagnitude;
-                if (drop.pendingGroundSnap &&
-                    distance < (VisualRadius + 20f) * (VisualRadius + 20f) &&
-                    groundSnapBudget > 0)
+                if (drop.pendingGroundSnap && distance < secondDistance)
                 {
-                    drop.position = SnapToStationaryGround(drop.position);
-                    drop.pendingGroundSnap = false;
-                    groundSnapBudget--;
-                    distance = (drop.position - here).sqrMagnitude;
+                    if (distance < firstDistance)
+                    {
+                        secondPending = firstPending;
+                        secondDistance = firstDistance;
+                        firstPending = i;
+                        firstDistance = distance;
+                    }
+                    else
+                    {
+                        secondPending = i;
+                        secondDistance = distance;
+                    }
                 }
                 // Until floor admission finishes, never draw or let the
                 // player take a crate at stale vertical coordinates.
@@ -657,6 +668,24 @@ namespace Aaris.MapReview
                     continue;
                 }
                 if (distance < bestDistance && showMarker)
+                {
+                    bestIndex = i;
+                    bestDistance = distance;
+                }
+            }
+            // Removal only touches the current or later indices. Pending
+            // deaths have no shell yet. Recheck distance at the actual floor
+            // and preserve the earlier record on an exact visual tie.
+            for (int i = firstPending; i >= 0 && groundSnapBudget > 0; i = secondPending)
+            {
+                Drop drop = drops[i];
+                drop.position = SnapToStationaryGround(drop.position);
+                drop.pendingGroundSnap = false;
+                groundSnapBudget--;
+                float distance = (drop.position - here).sqrMagnitude;
+                if (drop.HasContent && distance < PickupRadius * PickupRadius)
+                    contentWithinReach = true;
+                if (distance < bestDistance || (distance == bestDistance && i < bestIndex))
                 {
                     bestIndex = i;
                     bestDistance = distance;
