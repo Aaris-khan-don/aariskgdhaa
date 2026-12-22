@@ -41,8 +41,7 @@ namespace UnityEngine
     }
     public struct Bounds
     {
-        public Vector3 cached;
-        public Vector3 ClosestPoint(Vector3 input) { return cached; }
+        public Vector3 center, extents;
     }
     public class Transform { public Vector3 position; }
     public class Collider
@@ -58,6 +57,7 @@ namespace UnityEngine
     public static class Mathf
     {
         public static float Max(float a,float b) { return Math.Max(a,b); }
+        public static float Clamp(float v,float a,float b) { return Math.Min(b,Math.Max(a,v)); }
     }
     public static class Time
     {
@@ -107,7 +107,7 @@ namespace Aaris.MapReview
                 colliderReleaseQueued[i] = true;
                 obstacles[i] = new Collider();
                 wanted[i] = i < actualRetirements ? 0 : query;
-                worldBounds[i] = new Bounds { cached = new Vector3(300f,0f,0f) };
+                worldBounds[i] = new Bounds { center = new Vector3(300f,0f,0f) };
             }
         }
         // Controlled ownership input only: real bounds, execution order and
@@ -257,7 +257,7 @@ namespace Aaris.MapReview
             // player moves back 2 m before the coroutine resumes. This is
             // below the travel trigger, so no grid refresh has reacquired it.
             var fixture = new ReleaseFixture(1, 1);
-            fixture.worldBounds[0] = new Bounds { cached = new Vector3(62,0,0) };
+            fixture.worldBounds[0] = new Bounds { center = new Vector3(72,200,0), extents = new Vector3(10,1,4) };
             AarisMobileStreamingFrameGate.claims = 0;
             for (int pass = 0; pass < 3000; pass++)
             {
@@ -293,7 +293,7 @@ namespace Aaris.MapReview
                 "late work lost queue ownership");
             f.vehicleSupportPinned[0] = true;
             f.wanted[1] = f.query;
-            f.worldBounds[2] = new Bounds { cached = new Vector3(62,0,0) };
+            f.worldBounds[2] = new Bounds { center = new Vector3(62,0,0) };
             f.target.position = new Vector3(2,0,0);
             Assert(work.MoveNext() && f.colliderReleaseCursor == 3 && f.DisabledCount() == 0 &&
                 AarisMobileStreamingFrameGate.claims == 0, "lost updated residency during delay");
@@ -375,6 +375,7 @@ namespace Aaris.MapReview
     }
 }
 """.replace("__PRODUCTION_METHOD__", extract_method(
+    "private static void HorizontalOffset(") + "\n" + extract_method(
     "private void RetainForNextRefresh(int i)") + "\n" + extract_method(
     "private IEnumerator ReleaseDistantAcrossFrames()"))
 

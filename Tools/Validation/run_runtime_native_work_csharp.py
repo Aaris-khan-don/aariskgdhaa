@@ -32,6 +32,7 @@ def braced(text, anchor):
 
 def fixture_source():
     nearby = (SRC / 'AarisNearbyColliders.cs').read_text()
+    offset = 'private static void HorizontalOffset(Bounds bounds, Vector3 position, out float dx, out float dz)'
     refresh = braced(nearby, 'private void RefreshWithVehicleBounds(bool forcePhysicsSync)')
     probe = braced(nearby, 'internal bool HasPotentialInactiveObstacle(')
     expressions = re.findall(r'if \((worldBounds\[i\]\.Intersects\(probe\)[\s\S]*?)\)\s*return true;', probe)
@@ -130,6 +131,7 @@ def fixture_source():
     for marker, text in {
         '/* SOUND_QUEUE */': queue[queue.index('namespace Aaris.MapReview'):],
         '/* COVER_RAY_FILTER */': ray_filter,
+        '/* HORIZONTAL_OFFSET */': offset.replace('private', 'internal') + '\n{' + braced(nearby, offset) + '\n}',
         '/* GRID_BODY */': braced(refresh, 'foreach (int i in entries)'),
         '/* OVERSIZED_BODY */': braced(refresh, 'foreach (int i in oversizedIndices)'),
         '/* PROBE_EXPRESSION */ false': expressions[0],

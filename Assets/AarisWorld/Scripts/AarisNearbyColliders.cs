@@ -277,6 +277,16 @@ namespace Aaris.MapReview
             deferredDeactivation = StartCoroutine(DeactivateDistantAcrossFrames());
         }
 
+        // Residency uses only XZ. Clamp against the cached world AABB in
+        // managed code instead of crossing into Bounds.ClosestPoint per item.
+        // Clamp the position before subtraction to preserve edge precision.
+        private static void HorizontalOffset(Bounds bounds, Vector3 position, out float dx, out float dz)
+        {
+            Vector3 c = bounds.center, e = bounds.extents;
+            dx = Mathf.Clamp(position.x, c.x - e.x, c.x + e.x) - position.x;
+            dz = Mathf.Clamp(position.z, c.z - e.z, c.z + e.z) - position.z;
+        }
+
         private IEnumerator DeactivateDistantAcrossFrames()
         {
             // A distant collider remains solid until its turn. We never
@@ -305,9 +315,8 @@ namespace Aaris.MapReview
                 {
                     // Recheck the *live* target; a teleport or moving player
                     // must retain all buildings within the 55m safety region.
-                    Vector3 nearest = worldBounds[i].ClosestPoint(framePosition);
-                    float dx = nearest.x - framePosition.x;
-                    float dz = nearest.z - framePosition.z;
+                    float dx, dz;
+                    HorizontalOffset(worldBounds[i], framePosition, out dx, out dz);
                     if (dx * dx + dz * dz > safeDistanceSquared &&
                         !IsVehicleSupportPinned(i))
                     {
@@ -553,8 +562,7 @@ namespace Aaris.MapReview
                     if (visited[i] == query) continue;
                     visited[i] = query;
                     // XZ distance supports long piers and elevated towers without early deactivation.
-                    Vector3 q = worldBounds[i].ClosestPoint(lastPosition);
-                    float dx = q.x - lastPosition.x, dz = q.z - lastPosition.z;
+                    HorizontalOffset(worldBounds[i], lastPosition, out float dx, out float dz);
                     float distanceSquared = dx * dx + dz * dz;
                     // Even an already-enabled collider cannot be retained
                     // outside this radius. Reject using managed cached bounds
@@ -587,8 +595,7 @@ namespace Aaris.MapReview
             {
                 if (visited[i] == query) continue;
                 visited[i] = query;
-                Vector3 q = worldBounds[i].ClosestPoint(lastPosition);
-                float dx = q.x - lastPosition.x, dz = q.z - lastPosition.z;
+                HorizontalOffset(worldBounds[i], lastPosition, out float dx, out float dz);
                 float distanceSquared = dx * dx + dz * dz;
                 if (distanceSquared > retainLimit) continue;
                 Collider c = obstacles[i];
@@ -722,9 +729,8 @@ namespace Aaris.MapReview
                 if (wanted[i] != query && target != null &&
                     collider != null && collider.enabled)
                 {
-                    Vector3 closest = worldBounds[i].ClosestPoint(framePosition);
-                    float dx = closest.x - framePosition.x;
-                    float dz = closest.z - framePosition.z;
+                    float dx, dz;
+                    HorizontalOffset(worldBounds[i], framePosition, out dx, out dz);
                     if (dx * dx + dz * dz > retainSquared &&
                         !IsVehicleSupportPinned(i))
                     {
