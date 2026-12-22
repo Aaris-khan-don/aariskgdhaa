@@ -287,6 +287,7 @@ namespace Aaris.MapReview.Editor
             AarisCombatSoakFrameCapture controllerCapture = capture;
             AarisCombatSoakAllocationScope controllerMeter = controllerAllocationScope;
             bool controllerStarted = false, finishAfterController = false;
+            long playerFireTicks = -1, tryFireTicks = -1;
             long controllerStart = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
@@ -300,7 +301,7 @@ namespace Aaris.MapReview.Editor
                 if (stage == 0) { Setup(); return; }
                 if (stage == 1) { PrewarmAndBaseline(); return; }
                 if (stage == 2) { SpawnAll(); return; }
-                if (stage == 3) { MoveToCombatAndMeasure(); return; }
+                if (stage == 3) { MoveToCombatAndMeasure(out playerFireTicks, out tryFireTicks); return; }
                 if (stage == 4) { VerifyRigRetirement(); return; }
                 if (stage == 5) { VerifyRigRebuild(); return; }
                 if (stage == 6)
@@ -331,7 +332,7 @@ namespace Aaris.MapReview.Editor
                         if (controllerCapture != null)
                             controllerCapture.RecordController(frame,
                                 controllerMeter.ByteCounterSupported ? observed.bytes : -1, observed.events,
-                                System.Diagnostics.Stopwatch.GetTimestamp() - controllerStart);
+                                System.Diagnostics.Stopwatch.GetTimestamp() - controllerStart, playerFireTicks, tryFireTicks);
                     }
                     catch (Exception ex)
                     {
@@ -624,8 +625,9 @@ namespace Aaris.MapReview.Editor
             stage = 3;
         }
 
-        private static void MoveToCombatAndMeasure()
+        private static void MoveToCombatAndMeasure(out long playerFireTicks, out long tryFireTicks)
         {
+            playerFireTicks = tryFireTicks = -1;
             if (spawnReserveApplied)
                 throw new InvalidOperationException("SPAWN_HEALTH_RESERVE_LEAKED_INTO_PROFILE");
             if (health.IsDead)
@@ -648,7 +650,12 @@ namespace Aaris.MapReview.Editor
             }
             capture.CurrentPhase = CapturePhase.Loaded;
             loadedFrames = capture.Samples.CountIn(CapturePhase.Loaded);
-            if (MeasurePlayerFire) TickLoadedPlayerFire();
+            if (MeasurePlayerFire)
+            {
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                TickLoadedPlayerFire(out tryFireTicks);
+                playerFireTicks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            }
             // The 25-second endurance run legitimately ends with zero close
             // humanoids after rival-vs-rival kills and LOD retirement. Sample
             // genuine loaded rigs throughout combat, not only at its last frame.
@@ -959,8 +966,9 @@ namespace Aaris.MapReview.Editor
             Note("PLAYER_FIRE_SCOPE=spaced player fire inside unchanged production-enabled Loaded; no target healing, damage injection or measured relocation");
         }
 
-        private static void TickLoadedPlayerFire()
+        private static void TickLoadedPlayerFire(out long tryFireTicks)
         {
+            tryFireTicks = -1;
             float now = Time.time;
             ObserveLoadedHud();
             // Keep every delayed UI/casing/crate frame in Loaded, including
@@ -1016,7 +1024,11 @@ namespace Aaris.MapReview.Editor
             int popup = loadedNumberIndex();
             float markerBefore = playerMarkerUntil();
             playerFireAttempts++;
+            // Time every production attempt, including empty magazines. Only
+            // confirmed discharges below may mark the shot event.
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             bool accepted = loadedGun.TryFire(loadedCamera, loadedPlayerObject);
+            tryFireTicks = System.Diagnostics.Stopwatch.GetTimestamp() - started;
             if (!accepted) return;
             if (loadedGun.Magazine != ammo - 1 || Time.frameCount == playerLastShotFrame)
                 throw new InvalidOperationException("LOADED_ACCEPTED_SHOT_AMMO_OR_SPACING_INVALID");
@@ -1149,11 +1161,15 @@ namespace Aaris.MapReview.Editor
 
         private static void VerifyLoadedPlayerFire()
         {
-            int shots = 0, hits = 0, labels = 0;
+            int shots = 0, hits = 0, labels = 0, timedAttempts = 0;
             for (int i = 0; i < capture.Samples.Count; i++)
             {
                 var row = capture.Samples[i];
                 if (row.phase != CapturePhase.Loaded) continue;
+                if (row.tryFireWallMs >= 0f) timedAttempts++;
+                if (row.tryFireWallMs > row.playerFireWallMs || row.playerFireWallMs > row.controllerWallMs ||
+                    ((row.events & 2) != 0 && row.tryFireWallMs < 0f))
+                    throw new InvalidOperationException("PLAYER_FIRE_TIMING_MISALIGNED");
                 if ((row.events & 2) != 0) shots++;
                 if ((row.events & 128) != 0) hits++;
                 if (row.damageLabels > 0) labels++;
@@ -1162,6 +1178,9 @@ namespace Aaris.MapReview.Editor
                 " hp_loss_events=" + playerHitEvents + " reused_damage_popups=" + playerPopupEvents +
                 " attributed_kills=" + playerKillEvents + " pooled_visible_crates=" + playerPooledCrateVisuals +
                 " first_to_last_seconds=" + (playerLastShotAt - playerFirstShotAt).ToString("F3", CultureInfo.InvariantCulture));
+            if (timedAttempts != playerFireAttempts)
+                throw new InvalidOperationException("PLAYER_FIRE_ATTEMPT_TIMING_LOST");
+            Note("PLAYER_FIRE_TIMING=controller_wall_ms includes player_fire_wall_ms (targeting, HUD and crate checks), which includes try_fire_wall_ms (gun and synchronous callbacks). Missing scopes are UNAVAILABLE.");
             Note("PLAYER_FIRE_CAPTURE shot_frames=" + shots + " hit_frames=" + hits + " active_label_frames=" + labels);
             Note("PLAYER_FIRE_HUD mode=" + RequestedHudMode + " reused_hit_markers=" + playerMarkerEvents +
                 " active_marker_observations=" + playerMarkerFrames + " stable_health_ring_frames=" + compactHealthFrames +

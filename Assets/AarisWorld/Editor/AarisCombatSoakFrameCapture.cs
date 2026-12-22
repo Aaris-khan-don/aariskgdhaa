@@ -23,7 +23,7 @@ namespace Aaris.MapReview.Editor
         {
             internal int frame, events, precedingEvents, workMask, damageLabels;
             internal Phase phase;
-            internal float cpuMs, intervalMs, controllerWallMs;
+            internal float cpuMs, intervalMs, controllerWallMs, playerFireWallMs, tryFireWallMs;
             internal long totalGc, observerGc, controllerGc, observerAllocations, controllerAllocations;
             internal bool directorEnabled;
         }
@@ -78,6 +78,7 @@ namespace Aaris.MapReview.Editor
         private readonly Func<bool> directorEnabled;
         private readonly EventHistory eventHistory = new EventHistory();
         private readonly long[] controllerTicks = new long[16];
+        private readonly long[] playerFireTicks = new long[16], tryFireTicks = new long[16];
         private readonly int[] controllerFrames = new int[16];
         private readonly long[] controllerBytes = new long[16], controllerEvents = new long[16];
         private AarisCombatSoakAllocationScope allocationScope;
@@ -226,9 +227,10 @@ namespace Aaris.MapReview.Editor
                             ? capture.controllerEvents[index] : 0;
                         // Pair only the callback for this exact completed frame. Never
                         // subtract it from the raw interval or profiler counters.
-                        row.controllerWallMs = capture.controllerFrames[index] == row.frame
-                            ? (float)(capture.controllerTicks[index] * (1000d / System.Diagnostics.Stopwatch.Frequency))
-                            : -1f;
+                        bool paired = capture.controllerFrames[index] == row.frame;
+                        row.controllerWallMs = paired ? WallMs(capture.controllerTicks[index]) : -1f;
+                        row.playerFireWallMs = paired ? WallMs(capture.playerFireTicks[index]) : -1f;
+                        row.tryFireWallMs = paired ? WallMs(capture.tryFireTicks[index]) : -1f;
                         capture.PeakControllerGc = Math.Max(capture.PeakControllerGc, row.controllerGc);
                         capture.PeakControllerAllocations = Math.Max(capture.PeakControllerAllocations, row.controllerAllocations);
                         if (!available) capture.CounterUnavailableFrames++;
@@ -319,15 +321,24 @@ namespace Aaris.MapReview.Editor
             }
         }
 
-        internal void RecordController(int frame, long bytes, long events, long elapsedTicks)
+        private static float WallMs(long ticks) => ticks < 0 ? -1f :
+            (float)(ticks * (1000d / System.Diagnostics.Stopwatch.Frequency));
+
+        internal void RecordController(int frame, long bytes, long events, long elapsedTicks,
+            long playerTicks = -1, long gunTicks = -1)
         {
             int index = frame & 15;
             if (controllerFrames[index] != frame)
             {
                 controllerFrames[index] = frame;
                 controllerBytes[index] = controllerEvents[index] = controllerTicks[index] = 0;
+                playerFireTicks[index] = tryFireTicks[index] = -1;
             }
             controllerTicks[index] += elapsedTicks;
+            // Zero ticks is a measured call. Keep absent scopes distinct, even
+            // when another callback in the same frame has no firing work.
+            if (playerTicks >= 0) playerFireTicks[index] = Math.Max(0L, playerFireTicks[index]) + playerTicks;
+            if (gunTicks >= 0) tryFireTicks[index] = Math.Max(0L, tryFireTicks[index]) + gunTicks;
             if (bytes < 0) controllerBytes[index] = -1;
             else if (controllerBytes[index] >= 0) controllerBytes[index] += bytes;
             controllerEvents[index] += events;
@@ -375,6 +386,9 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        private static string FormatTime(float ms) =>
+            ms >= 0f ? ms.ToString("F4", CultureInfo.InvariantCulture) : "UNAVAILABLE";
+
         internal void WriteCsv(string path)
         {
             // Export after observation stops: no per-spike IO/string formatting
@@ -382,7 +396,7 @@ namespace Aaris.MapReview.Editor
             // including >20ms frames and the three-frame combat aftermath.
             using (var output = new StreamWriter(path, false))
             {
-                output.WriteLine("frame,phase,main_thread_ms,frame_interval_ms,total_gc_bytes,observer_gc_bytes,controller_gc_bytes,observer_gc_alloc_events,controller_gc_alloc_events,events,preceding_3_frame_events,work_mask,active_damage_labels,production_director_enabled,over_20ms,controller_wall_ms");
+                output.WriteLine("frame,phase,main_thread_ms,frame_interval_ms,total_gc_bytes,observer_gc_bytes,controller_gc_bytes,observer_gc_alloc_events,controller_gc_alloc_events,events,preceding_3_frame_events,work_mask,active_damage_labels,production_director_enabled,over_20ms,controller_wall_ms,player_fire_wall_ms,try_fire_wall_ms");
                 for (int i = 0; i < Samples.Count; i++)
                 {
                     Sample row = Samples[i];
@@ -398,8 +412,9 @@ namespace Aaris.MapReview.Editor
                     output.Write(row.precedingEvents); output.Write(','); output.Write(row.workMask); output.Write(',');
                     output.Write(row.damageLabels); output.Write(','); output.Write(row.directorEnabled ? 1 : 0); output.Write(',');
                     output.Write(row.cpuMs > 20f || row.intervalMs > 20f ? 1 : 0); output.Write(',');
-                    output.WriteLine(row.controllerWallMs >= 0f
-                        ? row.controllerWallMs.ToString("F4", CultureInfo.InvariantCulture) : "UNAVAILABLE");
+                    output.Write(FormatTime(row.controllerWallMs)); output.Write(',');
+                    output.Write(FormatTime(row.playerFireWallMs)); output.Write(',');
+                    output.WriteLine(FormatTime(row.tryFireWallMs));
                 }
             }
         }
