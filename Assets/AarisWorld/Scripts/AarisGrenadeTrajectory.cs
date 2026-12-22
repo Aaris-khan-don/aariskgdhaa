@@ -30,6 +30,7 @@ namespace Aaris.MapReview
             var line = new GameObject("Grenade trajectory - first contact");
             line.transform.SetParent(transform, false);
             arc = line.AddComponent<LineRenderer>();
+            arc.enabled = false;
             arc.useWorldSpace = true;
             arc.positionCount = SampleCount;
             arc.startWidth = .035f;
@@ -45,7 +46,6 @@ namespace Aaris.MapReview
             material = new Material(shader) { name = "Aaris trajectory shared finish" };
             material.SetColor("_BaseColor", new Color(.25f, 1f, .55f, 1f));
             arc.sharedMaterial = material;
-            arc.enabled = false;
             impact = new GameObject("Grenade first contact marker", typeof(MeshFilter), typeof(MeshRenderer));
             impact.transform.SetParent(transform, false);
             var vertices = new Vector3[13];
@@ -181,6 +181,9 @@ namespace Aaris.MapReview
 
         private void HidePreview()
         {
+            // Only a completed prediction shows these visuals. Both the hidden
+            // HUD and LateUpdate can request a reset every frame during flight.
+            if (VisiblePointCount == 0) return;
             if (arc != null && arc.enabled) arc.enabled = false;
             if (impact != null && impact.activeSelf) impact.SetActive(false);
             HasImpact = false; VisiblePointCount = 0; PredictedImpact = Vector3.zero;

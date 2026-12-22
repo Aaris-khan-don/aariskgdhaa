@@ -207,9 +207,28 @@ namespace Aaris.MapReview
     [DefaultExecutionOrder(-70), DisallowMultipleComponent]
     public sealed class AarisVehicleWorld : MonoBehaviour
     {
+#if UNITY_EDITOR && ENABLE_MONO
+        internal static readonly string[] FirstBuildMethods =
+        {
+            nameof(Build), nameof(TryFitVehicle), nameof(FinishVehicle), nameof(PaintVerifiedBodySlots),
+            nameof(FitAuthoredGlazing), nameof(BindVehicle), nameof(TryReuseParkedVehicle),
+            nameof(AlignEmbeddedTyresToRoad), nameof(TryGetAuthoredLampBodyBounds),
+            nameof(EnsureBrakeCaliperResources), nameof(TryGetVisualBoundsLocal),
+            nameof(ResolveEmbeddedWheels), nameof(FaceEmbeddedVehicleForward)
+        };
+#endif
+
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly ProfilerMarker k_VehicleBuild =
             new ProfilerMarker("Aaris.Streaming.VehicleBuild");
+        // Android can fit the hidden body a frame or more before Build.
+        // Placement also runs for rejected sites and parked-car reuse.
+        private static readonly ProfilerMarker k_VehiclePlacement =
+            new ProfilerMarker("Aaris.Streaming.VehiclePlacement");
+        private static readonly ProfilerMarker k_VehicleFit =
+            new ProfilerMarker("Aaris.Streaming.VehicleFit");
+        private static readonly ProfilerMarker k_VehicleFinish =
+            new ProfilerMarker("Aaris.Streaming.VehicleFinish");
         private static readonly ProfilerMarker k_VehicleReuse =
             new ProfilerMarker("Aaris.Streaming.VehicleReuse");
 #endif
@@ -521,8 +540,11 @@ namespace Aaris.MapReview
                 subtree.GetComponentsInChildren<MeshFilter>(true, filters);
                 foreach (var filter in filters)
                 {
-                    if (filter == null || filter.sharedMesh == null ||
-                        filter.sharedMesh.vertexCount == 0) continue;
+                    if (filter == null) continue;
+                    // Read each native mesh reference once per query. A streamed
+                    // model can replace its mesh before the next fit.
+                    Mesh mesh = filter.sharedMesh;
+                    if (mesh == null || mesh.vertexCount == 0) continue;
                     // Imported FBXs can contain disabled helper/LOD meshes that
                     // are much larger than the visible shell. Fitting collider,
                     // lamps and wheels to those hidden bounds makes cars tiny or
@@ -531,7 +553,7 @@ namespace Aaris.MapReview
                     if (renderer == null || !renderer.enabled ||
                         renderer.forceRenderingOff ||
                         !renderer.gameObject.activeInHierarchy) continue;
-                    AccumulateLocalBounds(filter.sharedMesh.bounds,
+                    AccumulateLocalBounds(mesh.bounds,
                         toLocal * filter.transform.localToWorldMatrix,
                         ref combined, ref found);
                 }
@@ -539,10 +561,10 @@ namespace Aaris.MapReview
                 subtree.GetComponentsInChildren<SkinnedMeshRenderer>(true, skins);
                 foreach (var skinned in skins)
                 {
-                    if (skinned == null || skinned.sharedMesh == null ||
-                        skinned.sharedMesh.vertexCount == 0 || !skinned.enabled ||
-                        skinned.forceRenderingOff ||
+                    if (skinned == null || !skinned.enabled || skinned.forceRenderingOff ||
                         !skinned.gameObject.activeInHierarchy) continue;
+                    Mesh skinMesh = skinned.sharedMesh;
+                    if (skinMesh == null || skinMesh.vertexCount == 0) continue;
                     AccumulateLocalBounds(skinned.localBounds,
                         toLocal * skinned.transform.localToWorldMatrix,
                         ref combined, ref found);
@@ -2419,6 +2441,9 @@ namespace Aaris.MapReview
         // Previously driven cars NEVER shift from their saved parking place.
         private bool TryResolvePlanned(AarisVehicleRecord record, out Vector3 spot)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            using var profilerScope = k_VehiclePlacement.Auto();
+#endif
             // Prefer the surveyed shoulder over the shared marker, which
             // can be several metres up a slope. One primary and at most one
             // fallback probe per attempt. A parked car uses only its saved pose.
@@ -2919,6 +2944,9 @@ namespace Aaris.MapReview
         private bool TryFitVehicle(AarisVehicleRecord record, Vector3 pos, int typeIndex,
             out VehicleFit fit)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            using var profilerScope = k_VehicleFit.Auto();
+#endif
             fit = default;
             GameObject source = prefabs[typeIndex];
             GameObject wheelSource = wheelPrefabs[typeIndex];
@@ -3119,6 +3147,9 @@ namespace Aaris.MapReview
 
         private bool FinishVehicle(int typeIndex, in VehicleFit fitted)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            using var profilerScope = k_VehicleFinish.Auto();
+#endif
             AarisVehicleRecord record = fitted.record;
             GameObject root = fitted.root, mesh = fitted.mesh;
             GameObject source = fitted.source, wheelSource = fitted.wheelSource;
@@ -3127,10 +3158,7 @@ namespace Aaris.MapReview
             float widthMetres = fitted.width;
             bool importedCar = fitted.imported;
             var motor = root.AddComponent<AarisVehicleMotor>();
-            motor.Configure(record.type.id, record.type.maxSpeedMetres, record.type.massKg);
-            motor.ConfigureHandling(record.type.drivetrain,
-                record.type.tyreGripScale, record.type.suspensionScale,
-                record.type.steeringScale, record.type.suspensionTravelScale);
+            motor.ConfigureForSpawn(record.type);
             // After the mesh is recentered to local Y=.48, its size remains
             // valid in chassis space at every road yaw. Align physical shell
             // and wheels to the visible type instead of a generic sedan.

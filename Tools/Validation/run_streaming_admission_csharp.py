@@ -98,6 +98,13 @@ def fixture_source():
     flight = (SRC / 'AarisOfflineDrop.cs').read_text()
     view = flight.index('private static bool UseHighView(')
     fixture = fixture.replace('/* HIGH_VIEW */', flight[view:flight.index(';', view) + 1])
+    tactical = (SRC / 'AarisOfflineTacticalHUD.cs').read_text()
+    placement = braced(tactical, 'private bool TrySpawnMedicalCase(')
+    # Stop at the first terrain access. The fixture counts entries into placement,
+    # not simulated raycasts or estimated milliseconds.
+    placement = placement[:placement.index('if (medicalTerrains == null')]
+    fixture = fixture.replace('/* CASE_PROBE */', braced(tactical, 'private bool CanProbeMedicalPlacement('))
+    fixture = fixture.replace('/* BEFORE_FLOOR */', placement)
     supplies = (SRC / 'AarisSupplyGeometry.cs').read_text()
     pending = supplies.index('private static readonly Dictionary<string, ResourceRequest>')
     fixture = fixture.replace('/* ROOM_REQUESTS */', supplies[pending:supplies.index('private static bool PrepareFinish()')])

@@ -1515,6 +1515,12 @@ internal static class AdditiveChunkStreamingTests
         // publishing. A full grid should allocate only at construction time.
         const int supplySlots = 1024 + 96;
         var island = new AarisChunkSpatialIndex(supplySlots, 64d, islandPoints: true);
+        // Fixed-size supplies have no sparse bounds. Retaining the fallback
+        // containers would still pay their construction cost at touchdown.
+        foreach (string field in new[] { "buckets", "largeCells" })
+            Check(typeof(AarisChunkSpatialIndex).GetField(field,
+                BindingFlags.NonPublic | BindingFlags.Instance).GetValue(island) == null,
+                "point grid allocated unused sparse storage: " + field);
         var oracle = new AarisChunkSpatialIndex(supplySlots, 64d);
         for (int phase = 0; phase < 2; phase++)
         {
@@ -1541,11 +1547,48 @@ internal static class AdditiveChunkStreamingTests
             }
         }
         Check(island.Query(0f, 0f, 8192f) == -1, "huge supply query must scan");
+        // A moving player refreshes the 50 m supply window repeatedly. Use
+        // reverse insertion order to force sorting, including equal-bin hits.
+        foreach (int size in new[] { 2, 19, 63, 64, 65, 300 })
+        {
+            var window = new AarisChunkSpatialIndex(1085, 64d, islandPoints: true);
+            for (int i = size - 1; i >= 0; --i) window.Add(i, 1f, 1f, 0f, 0f);
+            window.Query(0f, 0f, 50f, true);
+            long startBytes = GC.GetAllocatedBytesForCurrentThread();
+            int foundCount = 0;
+            for (int i = 0; i < 128; i++)
+                foundCount = window.Query(i % 4 * 8f, 0f, 50f, true);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - startBytes;
+            Check(foundCount == size, "lost a supply while ordering the moving window");
+            for (int i = 0; i < size; i++)
+                Check(window.CandidateAt(i) == i, "supply source order changed");
+            if (size <= 64)
+                Check(allocated == 0, "small ordered queries allocated " + allocated + " bytes");
+            Check(window.Query(0f, 0f, 50f) == size && window.CandidateAt(0) == size - 1,
+                "ordered query changed bucket traversal");
+        }
         var outside = new AarisChunkSpatialIndex(2, 64d, islandPoints: true);
         outside.Add(0, 1023.99f, -1024f, 0f, 0f);
         Check(outside.Query(1024f, -1024f, 2f) == 1, "boundary supply hidden");
         outside.Add(1, 1024f, -1024f, 0f, 0f);
         Check(outside.Query(1024f, -1024f, 2f) == -1, "off-grid supply must request full scan");
+
+        foreach (float bad in new[] { float.NaN, float.NegativeInfinity, float.PositiveInfinity,
+            float.MaxValue, -1024.001f, 1024f })
+        {
+            var invalid = new AarisChunkSpatialIndex(1, 64d, islandPoints: true);
+            invalid.Add(0, 0f, bad, 0f, 0f);
+            Check(invalid.Query(0f, 0f, 1f) == -1, "invalid grid coordinate must request a full scan");
+        }
+        var seams = new AarisChunkSpatialIndex(5, 2.5d, islandPoints: true);
+        seams.Add(0, -2.5001f, 0f, 0f, 0f);
+        seams.Add(1, -2.5f, 0f, 0f, 0f);
+        seams.Add(2, -0.0001f, 0f, 0f, 0f);
+        seams.Add(3, -1f, 1f, .1f, .1f);
+        Check(seams.Query(-1f, 0f, 0f) == 3 && seams.CandidateAt(0) == 1 &&
+            seams.CandidateAt(1) == 2 && seams.CandidateAt(2) == 3, "negative seam or within-bin bounds");
+        seams.Add(4, 0f, 0f, .1f, .1f);
+        Check(seams.Query(0f, 0f, 0f) == -1, "multi-bin bounds must request full scan");
 
         var lastLink = new AarisChunkSpatialIndex(ushort.MaxValue, 64d, islandPoints: true);
         for (int i = 0; i < ushort.MaxValue; i++)

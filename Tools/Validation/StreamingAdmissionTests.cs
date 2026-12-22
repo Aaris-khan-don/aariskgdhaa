@@ -738,6 +738,37 @@ internal static class StreamingAdmissionTests
                 AarisMobileStreamingFrameGate.BeginBudgetFrame();
                 Check(quality.Claim() && quality.Claim(), "Quiet recovery frame lost after receiver");
             }
+
+            // A pan can expose several different rivals on successive frames.
+            // Keep the real frame rollover, one construction per frame and
+            // the completed-frame attribution used by hitch diagnostics.
+            const int burstFrames = 12, recoveryFrames = 4;
+            int startFrame = Time.frameCount + 1, startBuilds = wake.builds;
+            for (int i = 0; i < burstFrames + recoveryFrames; i++)
+            {
+                Frame(startFrame + i, 1f / fps);
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                if (i > 0 && i <= burstFrames)
+                {
+                    Check((AarisMobileStreamingFrameGate.PreviousFrameActivity &
+                        AarisMobileStreamingFrameGate.FrameActivity.BotWake) != 0,
+                        "Missing completed wake marker");
+                    Check((AarisMobileStreamingFrameGate.PreviousFrameWorkMask &
+                        (1 << (int)AarisMobileStreamingFrameGate.Work.RivalReceiver)) != 0,
+                        "Missing completed receiver cost attribution");
+                }
+                if (i < burstFrames)
+                {
+                    wake.Request();
+                    wake.Request();
+                    Check(wake.builds == startBuilds + i + 1 && !quality.Claim(),
+                        "Burst lost a receiver or admitted terrain on a wake frame");
+                }
+                else
+                    Check(quality.Claim() && quality.Claim(),
+                        "Receiver burst left a stale reservation during tile recovery");
+            }
         }
     }
 
@@ -2445,12 +2476,66 @@ internal static class StreamingAdmissionTests
         Check(AarisMobileStreamingFrameGate.IsConstrainedDevice(), "Low RAM safety lost");
     }
 
+    private sealed class SupplyPool
+    {
+        internal enum AarisSupplyKind { Helmet, Medkit }
+        internal struct IdleSupply { internal AarisSupplyKind kind; internal GameObject root; }
+        internal readonly List<IdleSupply> medicalVisualPool = new List<IdleSupply>();
+        private bool CanProbeMedicalPlacement(AarisSupplyKind kind) { /* CASE_PROBE */ }
+        internal int floorVisits;
+        internal bool Probe(IdleSupply site, bool immediateDrop = false)
+        {
+            bool deferredByBudget;
+            bool accepted = BeforeFloor(site, out deferredByBudget, immediateDrop);
+            Check(accepted != deferredByBudget, "A deferred case must retry without a placement cooldown");
+            return accepted;
+        }
+        private bool BeforeFloor(IdleSupply site, out bool deferredByBudget, bool immediateDrop)
+        {
+            /* BEFORE_FLOOR */
+            floorVisits++;
+            return true;
+        }
+    }
+
+    private static void SupplyPlacementDuringImport(int ram)
+    {
+        Configure(ram);
+        var model = Load();
+        var pool = new SupplyPool();
+        var medkit = new SupplyPool.IdleSupply { kind = SupplyPool.AarisSupplyKind.Medkit };
+        Frame(2);
+        Check(!pool.Probe(medkit), "Empty pool probed during import");
+        pool.medicalVisualPool.Add(medkit); // Missing root cannot be reused.
+        var helmet = new SupplyPool.IdleSupply { root = new GameObject() };
+        pool.medicalVisualPool.Add(helmet);
+        for (int f = 3; f <= 33; f++)
+        {
+            Frame(f);
+            if (f == 33) model.isDone = true;
+            pool.Probe(medkit);
+        }
+        Console.WriteLine("SUPPLY ram=" + ram + " blocked-floor-visits=" + pool.floorVisits);
+        Check(pool.floorVisits == 0, "Wrong or missing root caused repeated placement on blocked frames");
+        Check(pool.Probe(medkit, true), "Manual drop blocked");
+        medkit.root = new GameObject();
+        pool.medicalVisualPool.Insert(0, medkit);
+        Check(pool.Probe(medkit), "Ready case hidden below wrong kind");
+        pool.medicalVisualPool.RemoveAt(0);
+        Frame(34);
+        Check(pool.Probe(medkit), "Supply did not resume after integration");
+        Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+            AarisMobileStreamingFrameGate.Work.GroundSupply, true), "Floor probe spent the slot");
+        Check(!pool.Probe(medkit) && pool.Probe(helmet), "Same-frame admission or pool hit lost");
+    }
+
     private static void PlacementAndPolling()
     {
         const AarisMobileStreamingFrameGate.Work loot = AarisMobileStreamingFrameGate.Work.GroundLoot;
         const AarisMobileStreamingFrameGate.Work supply = AarisMobileStreamingFrameGate.Work.GroundSupply;
         foreach (int ram in new[] { 4096, 6144 })
         {
+            SupplyPlacementDuringImport(ram);
             Configure(ram);
             var model = Load();
             int blocked = 0;

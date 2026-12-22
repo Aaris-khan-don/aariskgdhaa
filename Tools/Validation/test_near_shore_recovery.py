@@ -46,6 +46,24 @@ class OceanShoreRecoveryTests(unittest.TestCase):
         self.assertIn("ring < radii.Length", self.recovery)
         self.assertIn("direction < count", self.recovery)
 
+    def test_tile_reuse_is_local_and_cannot_leak_across_a_rejection(self):
+        search = self.recovery.split("private bool TryFindNearbyShore(", 1)[1]
+        # Check the reset before every early exit, including a collider disabled
+        # on the second tile. Sample height, slope and obstructions per point.
+        tokens = (
+            "int checkedTile = -1;", "bool usable = false;", "for (int ring",
+            "for (int direction", "for (int i", "if (!surface.Contains(x, z))",
+            "if (x < origin.x + inset", "if (checkedTile != i)",
+            "checkedTile = i;", "usable = false;", "tile.terrainData == null",
+            "!tile.gameObject.activeInHierarchy", "tile.GetComponent<TerrainCollider>()",
+            "!terrainCollider.enabled", "usable = true;", "}", "if (!usable) continue;",
+            "tile.SampleHeight(sample)", "GetInterpolatedNormal(u, v)", "Physics.CheckCapsule(",
+        )
+        cursor = 0
+        for token in tokens:
+            cursor = search.index(token, cursor) + len(token)
+        self.assertEqual(search.count("tile.GetComponent<TerrainCollider>()"), 1)
+
     def test_only_walkable_unobstructed_above_water_native_terrain(self):
         for token in (
             "tile.terrainData == null", "!tile.gameObject.activeInHierarchy",

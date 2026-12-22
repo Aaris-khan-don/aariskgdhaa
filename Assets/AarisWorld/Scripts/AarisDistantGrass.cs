@@ -66,6 +66,7 @@ namespace Aaris.MapReview
         private RowPlane[] scopeEdges;
         private Slot[] slots, scopeSlots;
         private uint[] scopeUse;
+        private byte[] scopeHints;
         private uint scopePass;
         private int nearSide;
         private int visibleCount;
@@ -111,6 +112,8 @@ namespace Aaris.MapReview
             slots = new Slot[nearSide * nearSide];
             scopeSlots = new Slot[Side * Side + 1 - slots.Length];
             scopeUse = new uint[scopeSlots.Length];
+            // At most 226 matrix slots. One byte per hint, reset with the partition.
+            scopeHints = new byte[1024];
         }
 
         private void OnEnable()
@@ -305,35 +308,42 @@ namespace Aaris.MapReview
             last = Math.Min(last, right);
         }
 
-        // Direct mapping makes patches 57 apart evict each other on every
-        // submission, even for a stationary sight. Probe at most eight slots.
-        // Each stride is coprime to the island's 57 and costs one wrap at
-        // most (other supported capacities are either one or larger).
+        // A held scope can revisit more than fifty patches. Start at the
+        // last known slot but verify both tags: the hint is shared across
+        // rows and tiles and may refer to an evicted patch.
         private int SelectScopeSlot(int tileIndex, int patch, int patchCount)
         {
             int capacity = scopeSlots.Length;
             if (capacity == 1) return 0;
             int key = patch + tileIndex * patchCount;
+            ref byte hint = ref scopeHints[key & (scopeHints.Length - 1)];
+            ref readonly Slot recent = ref scopeSlots[hint];
+            if (recent.tile == tileIndex + 1 && recent.patch == patch) return hint;
+
             int index = key % capacity;
             int stride = 2 + 3 * ((key / capacity) & 7);
             int victim = index;
-            uint oldest = 0;
-            for (int probe = 0; probe < 8; ++probe)
+            int cheapest = int.MaxValue;
+            for (int probe = 0; probe < 16; ++probe)
             {
                 ref readonly Slot cell = ref scopeSlots[index];
-                if (cell.tile == 0 || (cell.tile == tileIndex + 1 && cell.patch == patch))
-                    return index;
-                // Prefer a patch not touched during this camera pass. Ties
-                // keep the first candidate, including fully occupied sets.
-                uint age = unchecked(scopePass - scopeUse[index]);
-                if (age > oldest)
+                // End a miss early during rapid turns. If all candidates
+                // are from this view or the last, retain the denser ones.
+                if (cell.tile == 0 || (cell.tile == tileIndex + 1 && cell.patch == patch) ||
+                    unchecked(scopePass - scopeUse[index]) > 1)
                 {
-                    oldest = age;
+                    victim = index;
+                    break;
+                }
+                if (cell.count < cheapest)
+                {
+                    cheapest = cell.count;
                     victim = index;
                 }
                 index += stride;
                 if (index >= capacity) index -= capacity;
             }
+            hint = (byte)victim;
             return victim;
         }
 
@@ -348,12 +358,16 @@ namespace Aaris.MapReview
             float low = tile.heightBands[patch * 2] * unit;
             float high = (tile.heightBands[patch * 2 + 1] + 1) * unit;
             float half = tile.patchSize * .5f;
+            Vector3 centre = corner + new Vector3(half, (low + high) * .5f, half);
+            // The fade uses the root, even for a wide canopy. Reject a whole
+            // band beyond the last possible root before selecting a slot.
+            if (!ScopeRootsInRange(centre - eye, half, (high - low) * .5f, drawRangeSq)) return;
             // Both tuft profiles fit .55 * 6.4 m horizontally and 3.15 m
             // vertically, including the roots that dip below the terrain.
-            var bounds = new Bounds(corner + new Vector3(half, (low + high) * .5f, half),
+            var bounds = new Bounds(centre,
                 new Vector3(tile.patchSize + 2f * ScopePadding, high - low + 2f * ScopePadding,
                     tile.patchSize + 2f * ScopePadding));
-            if (bounds.SqrDistance(eye) > drawRangeSq || !GeometryUtility.TestPlanesAABB(planes, bounds)) return;
+            if (!GeometryUtility.TestPlanesAABB(planes, bounds)) return;
             int slot = SelectScopeSlot(tileIndex, patch, tile.offsets.Length - 1);
             scopeUse[slot] = scopePass;
             ref Slot cell = ref scopeSlots[slot];
@@ -376,6 +390,16 @@ namespace Aaris.MapReview
         }
 
         private const float RootMargin = .02f;
+
+        // The high-byte band contains every decoded elevation. Leave the
+        // same rounding margin and squared-distance tolerance as RootRange.
+        private static bool ScopeRootsInRange(Vector3 delta, float half, float rise, float outerSq)
+        {
+            float x = Mathf.Max(0f, Mathf.Abs(delta.x) - (half + RootMargin));
+            float y = Mathf.Max(0f, Mathf.Abs(delta.y) - (rise + RootMargin));
+            float z = Mathf.Max(0f, Mathf.Abs(delta.z) - (half + RootMargin));
+            return x * x + y * y + z * z <= outerSq + 1f;
+        }
 
         // The shader fades by root position. Undo only the cylinder
         // expansion from Fill, keeping its rounding margin.
@@ -400,7 +424,7 @@ namespace Aaris.MapReview
         {
             if (!RootRange(cell.bounds.center - eye, cell.bounds.extents, cell.radius,
                     inverseRangeSq, drawRangeSq, out bool allInRange)) return;
-            int edge = CuttingPlane(cell.bounds, out int other);
+            int edge = CuttingPlane(cell.bounds, cell.radius, out int other);
             if (edge < 0 && allInRange)
             {
                 // Every root is already known to be eligible. Even when the
@@ -449,7 +473,7 @@ namespace Aaris.MapReview
 
         // At narrow FOV a patch often crosses two sides. Bound the work
         // to those two, retaining the bulk copy for wholly interior patches.
-        private int CuttingPlane(Bounds bounds, out int other)
+        private int CuttingPlane(Bounds bounds, float radius, out int other)
         {
             Vector3 centre = bounds.center;
             float closest = float.PositiveInfinity, next = float.PositiveInfinity;
@@ -471,10 +495,20 @@ namespace Aaris.MapReview
                     other = i;
                 }
             }
-            float radiusSq = bounds.extents.sqrMagnitude;
-            if (next >= 0f && next * next >= radiusSq) other = -1;
-            return closest >= 0f && closest * closest >= radiusSq ? -1 : edge;
+            // OutsidePlane can reject only a root on the negative side.
+            // Use the same padded root box as RootRange, leaving the full
+            // silhouette bounds intact for frustum culling and draw calls.
+            Vector3 extent = bounds.extents - Vector3.one * (radius - RootMargin);
+            if (next >= 0f && next >= ProjectedExtent(extent, planes[other].normal)) other = -1;
+            if (closest < 0f || closest < ProjectedExtent(extent, planes[edge].normal)) return edge;
+            // A farther, more horizontal plane may still cut the patch.
+            edge = other;
+            other = -1;
+            return edge;
         }
+
+        private static float ProjectedExtent(Vector3 extent, Vector3 normal) =>
+            extent.x * Mathf.Abs(normal.x) + extent.y * Mathf.Abs(normal.y) + extent.z * Mathf.Abs(normal.z);
 
         // A tall shrub must not give every short tuft in the patch its
         // radius. Test the root first, then its own conservative envelope.

@@ -50,7 +50,11 @@ class PickupStreamedCoverContracts(unittest.TestCase):
             "private void Update()", 1)[0]
         self.assertIn("if (mustReach && !Reachable(point, drop.position)) continue;", near)
         self.assertIn("instance.Nearest(seeker.position, PickupRadius,", CRATE)
-        self.assertIn("cachedPickupNear = Nearest(here, PickupRadius, true, 0, true) != null;", CRATE)
+        self.assertIn("cachedPickupNear = Nearest(here, PickupRadius, true, 0, true);", CRATE)
+        edge = CRATE.split("internal static bool HasPickupNear(", 1)[1].split(
+            "internal static bool TryGetNearbyHint(", 1)[0]
+        self.assertIn("instance.Nearest(point, PickupRadius, true, 0, true)", edge)
+        self.assertNotIn("nextPoll =", edge)
 
     def test_native_qa_exercises_all_stances_and_fastpath(self):
         test = QA.split("private static void VerifyStreamedCratePickup(", 1)[1].split(

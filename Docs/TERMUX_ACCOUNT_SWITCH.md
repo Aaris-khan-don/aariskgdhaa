@@ -246,6 +246,32 @@ access, Unity, licensing and LFS setup. An unfinished project operation on the
 same host retains its original revision and provisioning journal after agent
 renewal.
 
+If the SSH connection drops after a commit or resume request, the controller
+reads the same transaction on the selected machine once more. A missing
+reply never triggers a second commit. If the read also fails, keep the saved
+operation and run `cd --resume` once the connection returns.
+
+During a switch, the old agent might still be reporting a command result.
+If an overdue command has no result and the old agent recently checked in,
+Termux shows the old and new Codespace names before waiting. Keep the new
+one running. If the old one has no work in progress and everything is saved,
+stop only the old one at [GitHub Codespaces](https://github.com/codespaces).
+Leave `cd --resume` running while you do this.
+
+The phone checks for up to 105 seconds. If the heartbeat timestamp has
+stopped advancing for at least 35 seconds, the phone can spend up to another
+60 seconds observing the last signal. Only the broker can authorize retirement.
+A late result still goes through the selected host's locked journal check.
+If the pending handover expires during the wait, a retry on the same machine
+requires independent confirmation that the original attempt was aborted before
+activation. No new Codespace is created.
+
+If `TERMINAL_PREVIOUS_AGENT_ONLINE` persists, let any old work finish. If the
+old machine is idle and all work is saved, stop only that old Codespace and
+run `cd --resume` on the same phone. Keep the selected new Codespace running.
+For `TERMINAL_PREVIOUS_JOB_PENDING`, wait for the job to finish before resuming.
+Both outcomes preserve the saved selection, credentials and job evidence.
+
 When an unreachable predecessor has blocked handover with expired claims,
 `CD --resume` uses the broker's independent detachment protocol. It does not need
 the old hosting account, old SSH access or proof from a suspended account. It

@@ -26,7 +26,7 @@ namespace Aaris.MapReview
             nameof(CorrectReversedSwingKnee), nameof(MatchSupportTravel), nameof(SupportHeroStance),
             nameof(PolishUnarmedPosture), nameof(ExtendRelaxedIdleLegs), nameof(RelaxedLegPelvisRise),
             nameof(RelaxFreeGaitFingers), nameof(SampleFreeGaitFingerIdle), nameof(PlantHeroLeg),
-            nameof(SupportFreeArm), nameof(BootEdgeRise), nameof(SwingFreeArm), nameof(EaseBoneDirection)
+            nameof(SupportFreeArm), nameof(ReadSole), nameof(BootEdgeRise), nameof(SwingFreeArm), nameof(EaseBoneDirection)
         };
 #endif
 
@@ -1989,18 +1989,44 @@ namespace Aaris.MapReview
             else rightHeroSole = sole;
         }
 
-        private float HeroSoleSupportY(Transform foot, Vector3 sampleWorld,
+        // Capture only across one contact solve. The pelvis or leg may move
+        // before the next solve, even for the same foot in the same frame.
+        private readonly struct WorldBootSole
+        {
+            public readonly bool valid;
+            public readonly Quaternion rotation;
+            public readonly Vector3 centre, lengthAxis, widthAxis;
+
+            public WorldBootSole(Transform foot, HeroBootSole sole)
+            {
+                rotation = foot.rotation;
+                valid = sole.valid;
+                if (!sole.valid)
+                {
+                    centre = lengthAxis = widthAxis = default;
+                    return;
+                }
+                // TransformVector includes scale from the imported hierarchy.
+                centre = foot.TransformVector(sole.centre);
+                lengthAxis = foot.TransformVector(sole.lengthAxis);
+                widthAxis = foot.TransformVector(sole.widthAxis);
+            }
+        }
+
+        private WorldBootSole ReadSole(Transform foot) =>
+            new WorldBootSole(foot, foot == leftFootBone ? leftHeroSole :
+                foot == rightFootBone ? rightHeroSole : default);
+
+        private float HeroSoleSupportY(in WorldBootSole pose, Vector3 sampleWorld,
             float sampledAnkleY, float sampledClearance, Vector3 supportNormal,
             Quaternion finalRotation)
         {
-            HeroBootSole sole = foot == leftFootBone ? leftHeroSole :
-                foot == rightFootBone ? rightHeroSole : default;
-            if (!sole.valid || foot == null || float.IsNaN(sampledAnkleY) ||
+            if (!pose.valid || float.IsNaN(sampledAnkleY) ||
                 supportNormal.y < .4f) return sampledAnkleY;
-            Quaternion delta = finalRotation * Quaternion.Inverse(foot.rotation);
-            Vector3 centre = delta * foot.TransformVector(sole.centre);
-            Vector3 length = delta * foot.TransformVector(sole.lengthAxis);
-            Vector3 width = delta * foot.TransformVector(sole.widthAxis);
+            Quaternion delta = finalRotation * Quaternion.Inverse(pose.rotation);
+            Vector3 centre = delta * pose.centre;
+            Vector3 length = delta * pose.lengthAxis;
+            Vector3 width = delta * pose.widthAxis;
             float along = Vector3.Dot(length, supportNormal);
             float across = Vector3.Dot(width, supportNormal);
             // Exact support of the boot's 24-sided rounded-square sole.
@@ -2024,15 +2050,15 @@ namespace Aaris.MapReview
             return supportPoint.y + (.002f - soleOffset) / supportNormal.y;
         }
 
-        private Quaternion PrepareHeroSoleSupport(Transform foot, Vector3 goal,
+        private Quaternion PrepareHeroSoleSupport(in WorldBootSole pose, Vector3 goal,
             Vector3 normal, ref float ankleY, ref float clearance,
             float weight, float maxDegrees, float blendScale)
         {
-            Quaternion rotation = SupportedFootRotation(foot, normal,
+            Quaternion rotation = SupportedFootRotation(pose, normal,
                 weight, maxDegrees, blendScale);
             float originalY = ankleY;
             float originalClearance = clearance;
-            ankleY = HeroSoleSupportY(foot, goal, originalY,
+            ankleY = HeroSoleSupportY(pose, goal, originalY,
                 originalClearance, normal, rotation);
             clearance += ankleY - originalY;
             return rotation;
@@ -2327,8 +2353,9 @@ namespace Aaris.MapReview
 
             float sampledSupportY = supportY;
             float sampledClearance = UprightAnkleClearance(planarSpeed);
-            supportY = HeroSoleSupportY(foot, sampleWorld, sampledSupportY,
-                sampledClearance, supportNormal, foot.rotation);
+            var pose = ReadSole(foot);
+            supportY = HeroSoleSupportY(pose, sampleWorld, sampledSupportY,
+                sampledClearance, supportNormal, pose.rotation);
             float gap = foot.position.y - supportY;
             float contactWeight = gap <= 0f ? 1f :
                 1f - Mathf.SmoothStep(0f, 1f,
@@ -2351,18 +2378,16 @@ namespace Aaris.MapReview
             if (relaxedIdleBalanceApplied && plantLocked) finalWeight = 1f;
             float finalClearance = sampledClearance;
             supportY = sampledSupportY;
-            Quaternion supportedRotation = PrepareHeroSoleSupport(foot,
+            Quaternion supportedRotation = PrepareHeroSoleSupport(pose,
                 sampleWorld, supportNormal, ref supportY, ref finalClearance,
                 finalWeight, 32f, .85f);
-            HeroBootSole sole = foot == leftFootBone ? leftHeroSole :
-                foot == rightFootBone ? rightHeroSole : default;
-            bool fittedSole = sole.valid;
+            bool fittedSole = pose.valid;
             if (fittedSole)
             {
                 Vector3 floor = sampleWorld;
                 floor.y = sampledSupportY - sampledClearance;
-                Quaternion delta = supportedRotation * Quaternion.Inverse(foot.rotation);
-                supportY += BootEdgeRise(foot, sole, delta, floor, supportNormal) / supportNormal.y;
+                Quaternion delta = supportedRotation * Quaternion.Inverse(pose.rotation);
+                supportY += BootEdgeRise(pose, delta, floor, supportNormal) / supportNormal.y;
             }
             gap = foot.position.y - supportY;
             if (turningFast || (!relaxedIdleBalanceApplied &&
@@ -2392,40 +2417,35 @@ namespace Aaris.MapReview
 
         // The toe and heel can cross a terrain edge while the ankle
         // is still on the previous triangle. Use its cached height field.
-        private float BootEdgeRise(Transform foot, HeroBootSole sole, Quaternion delta,
+        private float BootEdgeRise(in WorldBootSole pose, Quaternion delta,
             Vector3 floor, Vector3 normal)
         {
-            Vector3 mid = floor + delta * foot.TransformVector(sole.centre);
-            Vector3 length = delta * foot.TransformVector(sole.lengthAxis);
+            Vector3 mid = floor + delta * pose.centre;
+            Vector3 length = delta * pose.lengthAxis;
             float heel = bootTile.Rise(mid - length, floor, normal);
             float toe = bootTile.Rise(mid + length, floor, normal);
             float rise = Mathf.Max(heel, toe);
             if (rise <= .002f) return rise;
             // An oblique ridge first meets the rounded corner of the boot.
             Vector3 edge = mid + length * (heel > toe ? -.91f : .91f);
-            Vector3 side = delta * foot.TransformVector(sole.widthAxis) * .637f;
+            Vector3 side = delta * pose.widthAxis * .637f;
             return Mathf.Max(rise, Mathf.Max(bootTile.Rise(edge - side, floor, normal),
                 bootTile.Rise(edge + side, floor, normal)));
         }
 
-        private Quaternion SupportedFootRotation(Transform foot, Vector3 supportNormal,
+        private Quaternion SupportedFootRotation(in WorldBootSole pose, Vector3 supportNormal,
             float solveWeight, float maxDegrees, float blendScale)
         {
-            if (foot == null) return Quaternion.identity;
             if (solveWeight <= 0.001f)
-                return foot.rotation;
-            HeroBootSole sole = foot == leftFootBone ? leftHeroSole :
-                foot == rightFootBone ? rightHeroSole : default;
-            if (sole.valid && supportNormal.y > .4f && proneBlend < .05f &&
+                return pose.rotation;
+            if (pose.valid && supportNormal.y > .4f && proneBlend < .05f &&
                 (actions == null || actions.Stance != AarisBattleActions.PlayerStance.Prone))
             {
                 // The imported foot's local up/forward are not the new boot's
                 // sole axes. Align the actual registered sole plane, including
                 // on flat ground: clearing its lowest edge alone leaves the
                 // opposite heel or toe visibly suspended.
-                Vector3 soleNormal = Vector3.Cross(
-                    foot.TransformVector(sole.lengthAxis),
-                    foot.TransformVector(sole.widthAxis));
+                Vector3 soleNormal = Vector3.Cross(pose.lengthAxis, pose.widthAxis);
                 if (soleNormal.sqrMagnitude > .000001f)
                 {
                     Quaternion soleTilt = Quaternion.FromToRotation(
@@ -2446,24 +2466,26 @@ namespace Aaris.MapReview
                         soleTilt = Quaternion.RotateTowards(
                             Quaternion.identity, soleTilt, maxDegrees);
                     }
-                    return Quaternion.Slerp(foot.rotation,
-                        soleTilt * foot.rotation, blend);
+                    return Quaternion.Slerp(pose.rotation,
+                        soleTilt * pose.rotation, blend);
                 }
             }
-            if (supportNormal.y >= 0.999f) return foot.rotation;
+            if (supportNormal.y >= 0.999f) return pose.rotation;
             Quaternion slopeTilt = Quaternion.FromToRotation(
                 transform.up, supportNormal);
             slopeTilt = Quaternion.RotateTowards(
                 Quaternion.identity, slopeTilt, maxDegrees);
-            return Quaternion.Slerp(foot.rotation, slopeTilt * foot.rotation,
+            return Quaternion.Slerp(pose.rotation, slopeTilt * pose.rotation,
                 Mathf.Clamp01(solveWeight * blendScale));
         }
 
         private void AlignFootToSupport(Transform foot, Vector3 supportNormal,
             float solveWeight, float maxDegrees, float blendScale)
         {
-            if (foot != null) foot.rotation = SupportedFootRotation(foot,
-                supportNormal, solveWeight, maxDegrees, blendScale);
+            if (foot == null) return;
+            // The prone fallback uses only the bone rotation.
+            var pose = proneBlend >= .05f ? new WorldBootSole(foot, default) : ReadSole(foot);
+            foot.rotation = SupportedFootRotation(pose, supportNormal, solveWeight, maxDegrees, blendScale);
         }
 
         private static void LoopPlayable(AnimationClipPlayable playable, AnimationClip clip, double cycle)
@@ -2666,25 +2688,26 @@ namespace Aaris.MapReview
             // Construct a frame from the tailored sole's actual axes, not
             // from the FBX foot's local rotation. Roll over the toe during
             // descent and leave the instep resting on the floor in prone.
-            Vector3 bootForward = foot.TransformVector(sole.lengthAxis).normalized;
-            Vector3 bootUp = Vector3.Cross(bootForward, foot.TransformVector(sole.widthAxis));
+            var pose = new WorldBootSole(foot, sole);
+            Vector3 bootForward = pose.lengthAxis.normalized;
+            Vector3 bootUp = Vector3.Cross(bootForward, pose.widthAxis);
             Quaternion source = Quaternion.LookRotation(bootForward, bootUp);
             float pitch = extension * (136f - 19f * tuck);
             Quaternion orientation = Quaternion.LookRotation(Vector3.ProjectOnPlane(forward, up), up) *
                 Quaternion.Euler(pitch, sign * Mathf.Lerp(12f, 21f, extension), 0f);
-            Quaternion rotation = Quaternion.Slerp(foot.rotation,
-                orientation * Quaternion.Inverse(source) * foot.rotation, weight);
-            float ankle = HeroSoleSupportY(foot, probe, ground, 0f, up, rotation);
+            Quaternion rotation = Quaternion.Slerp(pose.rotation,
+                orientation * Quaternion.Inverse(source) * pose.rotation, weight);
+            float ankle = HeroSoleSupportY(pose, probe, ground, 0f, up, rotation);
             // Once the boot rolls beyond vertical, the raised seam and
             // the next two toe rings (BuildBoot) can lead the outsole.
             // Project their forward and vertical extents onto the support.
-            Quaternion delta = rotation * Quaternion.Inverse(foot.rotation);
+            Quaternion delta = rotation * Quaternion.Inverse(pose.rotation);
             float down = -Vector3.Dot(delta * bootForward, up);
             float vertical = Vector3.Dot(delta * bootUp.normalized, up);
             float seam = .201f * down + .091f * vertical;
             float toe = Mathf.Max(.194f * down + .052f * vertical, .168f * down + .015f * vertical);
             ankle = Mathf.Max(ankle, ground + (Mathf.Max(seam, toe) + .004f) / up.y);
-            ankle += BootEdgeRise(foot, sole, delta, probe, up) / up.y;
+            ankle += BootEdgeRise(pose, delta, probe, up) / up.y;
             float swing = Mathf.Sin(Mathf.PI * recovery);
             float lift = .068f * swing * swing * step * (1f - extension);
             probe.y = goal.y = ankle + lift;
@@ -3092,9 +3115,10 @@ namespace Aaris.MapReview
                     foot = stanceFoot, footPosition = stanceFoot.position,
                     height = supportY, normal = supportNormal, tile = bootTile
                 };
-                float soleSupportY = HeroSoleSupportY(stanceFoot,
+                var stancePose = float.IsNaN(supportY) ? default : ReadSole(stanceFoot);
+                float soleSupportY = HeroSoleSupportY(stancePose,
                     stanceFoot.position, supportY, UprightAnkleClearance(planar),
-                    supportNormal, stanceFoot.rotation);
+                    supportNormal, stancePose.rotation);
                 float stanceGap = stanceFoot.position.y - soleSupportY;
                 if (!float.IsNaN(stanceGap) && Mathf.Abs(stanceGap) > 0.07f)
                 {
@@ -3629,7 +3653,8 @@ namespace Aaris.MapReview
                 if (!float.IsNaN(leftAnkleY))
                 {
                     float leftWeight = ankleRigWeight;
-                    Quaternion leftRotation = PrepareHeroSoleSupport(leftFootBone,
+                    Quaternion leftRotation = PrepareHeroSoleSupport(
+                        new WorldBootSole(leftFootBone, leftHeroSole),
                         leftFootGoal, leftSupportNormal, ref leftAnkleY,
                         ref leftClearance, leftWeight, 26f, .72f);
                     PlantCrouchLeg(leftThigh, leftShin, leftFootBone,
@@ -3644,7 +3669,8 @@ namespace Aaris.MapReview
                 if (!float.IsNaN(rightAnkleY))
                 {
                     float rightWeight = ankleRigWeight;
-                    Quaternion rightRotation = PrepareHeroSoleSupport(rightFootBone,
+                    Quaternion rightRotation = PrepareHeroSoleSupport(
+                        new WorldBootSole(rightFootBone, rightHeroSole),
                         rightFootGoal, rightSupportNormal, ref rightAnkleY,
                         ref rightClearance, rightWeight, 26f, .72f);
                     PlantCrouchLeg(rightThigh, rightShin, rightFootBone,

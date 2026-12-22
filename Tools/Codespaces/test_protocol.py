@@ -41,9 +41,15 @@ assert combat.count('Vector3 candidateOffset = nearest - origin;') == 1
 assert 'Vector3 delta = nearest - origin;' not in combat
 assert 'Vector3 delta = destination - origin;' in combat
 assert 'float candidateDistance = candidateOffset.sqrMagnitude;' in combat
-assert 'distance = candidateDistance;' in combat
-assert 'IAarisDamageable receiver = FindPunchReceiver(collider);' in combat
-assert 'receiver != null && HasPunchLineOfSight(origin, nearest, receiver, mask)' in combat
+# Punch now rejects null receivers before computing a surface point. Check
+# that both cover tests still precede selection within this same method.
+punch = combat[combat.index('private void Punch()'):combat.index('private bool HasPunchLineOfSight(')]
+punch = ' '.join(re.sub(r'//[^\n]*', '', punch).split())
+receiver_check = 'IAarisDamageable receiver = FindPunchReceiver(collider); if (receiver == null) continue;'
+body_check = '!HasPunchLineOfSight(origin, body.bounds.center, receiver, mask)) continue;'
+contact_check = 'if (HasPunchLineOfSight(origin, nearest, receiver, mask)) { distance = candidateDistance; best = i; point = nearest; }'
+assert punch.index(receiver_check) < punch.index('Vector3 nearest;') < punch.index(body_check) < punch.index(contact_check)
+assert punch.count('best = i;') == 1
 assert "AarisPhysicsHitBuffer.Raycast(new Ray(origin, delta / length)," in combat
 assert "length, mask, ref punchRayHits, 128, out RaycastHit[] hits)" in combat
 query_buffer = (r/'Assets/AarisWorld/Scripts/AarisPhysicsHitBuffer.cs').read_text()

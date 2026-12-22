@@ -14,11 +14,16 @@ class VisibleCarBounds(unittest.TestCase):
         section = WORLD.split('internal static bool TryGetVisualBoundsLocal(Transform localSpace,\n', 1)[1].split(
             'private static void AccumulateLocalBounds(', 1)[0]
         # Both MeshFilter+MeshRenderer and SkinnedMeshRenderer paths are visibility gated.
-        self.assertIn('filter.sharedMesh.vertexCount == 0', section)
+        self.assertIn('Mesh mesh = filter.sharedMesh;', section)
+        self.assertIn('mesh == null || mesh.vertexCount == 0', section)
+        self.assertIn('AccumulateLocalBounds(mesh.bounds,', section)
         self.assertIn('renderer == null || !renderer.enabled', section)
         self.assertIn('renderer.forceRenderingOff', section)
         self.assertIn('!renderer.gameObject.activeInHierarchy', section)
-        self.assertIn('skinned.sharedMesh.vertexCount == 0 || !skinned.enabled', section)
+        self.assertIn('skinned == null || !skinned.enabled', section)
+        self.assertIn('Mesh skinMesh = skinned.sharedMesh;', section)
+        self.assertIn('skinMesh == null || skinMesh.vertexCount == 0', section)
+        self.assertIn('AccumulateLocalBounds(skinned.localBounds,', section)
         self.assertIn('skinned.forceRenderingOff', section)
         self.assertIn('!skinned.gameObject.activeInHierarchy', section)
         self.assertEqual(section.count('AccumulateLocalBounds('), 2)

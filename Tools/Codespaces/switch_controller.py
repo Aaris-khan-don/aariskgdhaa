@@ -111,6 +111,12 @@ HANDOVER_TERMINAL = {"READY", "FAILED", "ABORTED", "ROLLED_BACK", "ROLLBACK_FAIL
                      "RECONCILE_REQUIRED", "NOT_FOUND"}
 HANDOVER_PENDING = {"STAGED", "PREPARED", "DRAINING", "WAITING_FOR_NETWORK",
                     "CUTOVER_REQUESTED", "VERIFYING_AGENT", "ROLLBACK_REQUESTED", "ROLLBACK_DRAINING"}
+# Cover the broker's 90 s heartbeat window even when STOP has just completed.
+# This budget only limits observation. Eligibility always comes from the broker.
+HANDOVER_RECHECK_SECONDS = 105
+HANDOVER_RECHECK_INTERVAL = 10
+# The owner may stop an idle predecessor while the phone is already watching.
+HANDOVER_STOP_GRACE_SECONDS = 60
 HANDOVER_ERRORS = {"ACTIVE_CONFIGURATION_CHANGED", "COMMITTED_GENERATION_POINTER_MISMATCH",
                    "JOB_COMPLETION_UNCONFIRMED", "LEGACY_BROKER_UPGRADE_REQUIRED",
                    "READY_AGENT_NOT_RUNNING", "ACTIVE_TARGET_CHANGED", "BACKEND_RECONCILIATION_REQUIRED",
@@ -2247,6 +2253,72 @@ class Controller:
         if health.get("terminal_control_protocol") != 1 or ((self.detach_stale or self.saved_handover) and health.get("detach_protocol") != 1):
             raise SetupError("TERMINAL_BROKER_UPGRADE_UNCONFIRMED")
 
+    def inspect_previous_terminal(self):
+        """Wait for a late report or a broker-verified change of eligibility."""
+        deadline = time.monotonic() + HANDOVER_RECHECK_SECONDS
+        waiting_for = None
+        heartbeat = last_change = None
+        while True:
+            check = self.terminal_transaction("inspect-detach")
+            if check.get("detach_protocol") != 1:
+                raise SetupError("TERMINAL_DETACH_NOT_ELIGIBLE")
+            if check.get("eligible") is True or check.get("detached") is True:
+                return check
+            reason = check.get("reason")
+            if reason == "CANDIDATE_NOT_DRAINING":
+                raise SetupError("TERMINAL_DETACH_CANDIDATE_NOT_DRAINING", rc=75)
+            if reason not in ("PREVIOUS_AGENT_NOT_STALE", "RUNNING_JOB_NOT_EXPIRED", "DRAIN_ALREADY_EMPTY"):
+                raise SetupError("TERMINAL_DETACH_NOT_ELIGIBLE")
+            snapshot = check.get("snapshot")
+            candidate = snapshot.get("candidate") if isinstance(snapshot, dict) else None
+            if (not isinstance(candidate, dict) or candidate.get("machine") != self.op["machine"]
+                    or candidate.get("transaction_id") != self.op["id"]
+                    or candidate.get("generation") != check.get("generation")
+                    or not isinstance(snapshot.get("claims"), list)):
+                raise SetupError("TERMINAL_DETACH_SNAPSHOT_INVALID")
+            # A completion can race the first status read. Even an empty
+            # snapshot must pass the selected host's independent locked recheck.
+            if not snapshot["claims"]:
+                return None
+            if reason == "DRAIN_ALREADY_EMPTY":
+                raise SetupError("TERMINAL_DETACH_SNAPSHOT_INVALID")
+            now = time.monotonic()
+            remaining = deadline - now
+            if reason == "PREVIOUS_AGENT_NOT_STALE":
+                previous = snapshot.get("previous")
+                machine = previous.get("machine") if isinstance(previous, dict) else None
+                if (not isinstance(machine, str) or not MACHINE_RE.fullmatch(machine)
+                        or machine.lower() in ("auto", "new", self.op["machine"].lower())):
+                    raise SetupError("TERMINAL_DETACH_SNAPSHOT_INVALID")
+                stamp = snapshot.get("heartbeat_at")
+                if type(stamp) is not int or stamp <= 0:
+                    raise SetupError("TERMINAL_PREVIOUS_HEARTBEAT_UNCONFIRMED", rc=75)
+                if stamp != heartbeat:
+                    heartbeat, last_change = stamp, now
+                # The agent normally pings every 25 s. If its timestamp stopped
+                # advancing, finish observing that last pulse within a hard cap.
+                # Phone time never establishes eligibility or changes a claim.
+                if remaining <= 0 and now - last_change >= 35:
+                    remaining = min(deadline + HANDOVER_STOP_GRACE_SECONDS,
+                                    last_change + HANDOVER_RECHECK_SECONDS) - now
+            if remaining <= 0:
+                if reason == "PREVIOUS_AGENT_NOT_STALE":
+                    self.reporter.note("पुरानी कमांड का नतीजा या एजेंट के रुकने की पुष्टि अभी बाकी है। "
+                                       "पुष्टि के बाद इसी फ़ोन पर cd --resume चलाएँ।")
+                    raise SetupError("TERMINAL_PREVIOUS_AGENT_ONLINE", rc=75)
+                raise SetupError("TERMINAL_PREVIOUS_JOB_PENDING", rc=75)
+            if waiting_for != reason:
+                waiting_for = reason
+                if reason == "PREVIOUS_AGENT_NOT_STALE":
+                    self.reporter.note(f"नया Codespace चालू रखें — {self.op['machine']}\n"
+                                       f"पुराना Codespace — {machine}\n"
+                                       "पुराने काम का नतीजा बाकी है। अगर काम सेव है और कुछ चल नहीं रहा है, "
+                                       "तो https://github.com/codespaces पर सिर्फ़ पुराने वाले को Stop करें। "
+                                       "यह कमांड अपने आप दोबारा जाँच करेगी।")
+                else:
+                    self.reporter.note("पुरानी कमांड का समय बाकी है। उसके पूरा होने का इंतज़ार है।")
+            time.sleep(min(HANDOVER_RECHECK_INTERVAL, remaining))
+
     def detach_previous_terminal(self):
         """Authorized independent takeover; retain unknown results, never replay."""
         if not (self.terminal_only or self.saved_handover) or not (
@@ -2254,13 +2326,12 @@ class Controller:
             raise SetupError("TERMINAL_DETACH_EXPLICIT_OPTION_REQUIRED")
         intent = self.op.get("terminal_detach_intent")
         if intent is None:
-            inspection = self.terminal_transaction("inspect-detach")
+            inspection = self.inspect_previous_terminal()
+            if inspection is None:
+                return  # recover_expired_drain rechecks the journal before resuming.
             snapshot = inspection.get("snapshot")
-            if inspection.get("detach_protocol") != 1 or not (
-                    inspection.get("eligible") is True or inspection.get("detached") is True):
-                raise SetupError("TERMINAL_DETACH_NOT_ELIGIBLE")
             candidate = snapshot.get("candidate", {}) if isinstance(snapshot, dict) else {}
-            if (candidate.get("transaction_id") != self.op["id"]
+            if (not isinstance(candidate, dict) or candidate.get("transaction_id") != self.op["id"]
                     or candidate.get("machine") != self.op["machine"]
                     or candidate.get("generation") != inspection["generation"]
                     or not re.fullmatch(r"[a-f0-9]{64}", str(snapshot.get("snapshot_sha256", "")))):
@@ -2322,6 +2393,19 @@ class Controller:
             time.sleep(3)
 
     def remote_transaction(self, action):
+        # A long SSH wait can lose its reply after the detached supervisor
+        # accepted the request. Only read the exact journal on that retry.
+        if not (self.saved_handover or self.terminal_only) or action not in ("commit", "resume", "status"):
+            return self._remote_transaction_once(action)
+        try:
+            return self._remote_transaction_once(action, bounded=True)
+        except SetupError as failure:
+            if failure.code not in ("REMOTE_TRANSACTION_OUTCOME_UNCONFIRMED", "TRANSPORT_OUTCOME_UNCONFIRMED"):
+                raise
+        self.reporter.note("SSH का जवाब नहीं मिला। उसी अनुरोध की स्थिति दोबारा जाँच रहे हैं।")
+        return self._remote_transaction_once("status", bounded=True)
+
+    def _remote_transaction_once(self, action, *, bounded=False):
         if action not in ("status", "commit", "abort", "resume", "rollback", "inspect-abort", "recheck-drain"):
             raise ValueError(action)
         machine = self.op.get("machine", "")
@@ -2329,7 +2413,7 @@ class Controller:
             raise SetupError("EXACT_MACHINE_REQUIRED")
         arguments = ["--" + action, self.op["id"]]
         if action not in ("status", "inspect-abort", "recheck-drain"):
-            arguments += ["--wait", "10" if action == "abort" else "180"]
+            arguments += ["--wait", "10" if action == "abort" or bounded else "180"]
             # Mutations print safe markers. Only the subsequent authoritative
             # status JSON is a receipt, including after a lost/mixed SSH reply.
         program = ("import os,pathlib,pwd,subprocess,sys\n"
@@ -2383,11 +2467,13 @@ class Controller:
             program += "os.execv(sys.executable,[sys.executable,script,'--status'," + repr(self.op["id"]) + "])\n"
         cmd = "python3 -c " + shlex.quote(program)
         rc, output = self.gh(["codespace", "ssh", "-c", machine, "--", cmd], self.hosting_profile(), check=False,
-                             **({"transport_limit": 45} if action == "abort" else {}))
+                             **({"transport_limit": 45} if action == "abort" or bounded else {}))
         for line in reversed(output.splitlines()):
             try:
                 result = json.loads(line)
                 if isinstance(result, dict) and result.get("transaction_id") == self.op["id"]:
+                    if bounded and result.get("state") != "NOT_FOUND" and result.get("machine") != machine:
+                        raise SetupError("TERMINAL_TRANSACTION_IDENTITY_UNCONFIRMED")
                     return result
             except ValueError:
                 continue
@@ -2410,7 +2496,10 @@ class Controller:
             self.op["commit_requested"] = True
             self.save()
             status = self.remote_transaction("commit")
-        deadline = time.monotonic() + 180
+        # Short SSH calls keep the phone responsive while the same remote
+        # supervisor drains. Retain the previous total observation window.
+        deadline = time.monotonic() + (350 if self.saved_handover or self.terminal_only else 180)
+        previous_state = None
         recovery_attempted = False
         while True:
             if (not recovery_attempted and self.op.get("command") == "codespace"
@@ -2421,12 +2510,25 @@ class Controller:
                 if retired.get("state") == "ABORTED" and retired.get("abort_verified") is True:
                     status = retired
                 else:
-                    status = self.recover_expired_drain() or status
+                    try:
+                        status = self.recover_expired_drain() or status
+                    except SetupError as exc:
+                        if exc.code != "TERMINAL_DETACH_CANDIDATE_NOT_DRAINING":
+                            raise
+                        # Preparation may have expired mid-watch. Only the same
+                        # selected host's locked abort proof permits a retry.
+                        retired = self.remote_transaction("inspect-abort")
+                        if retired.get("state") != "ABORTED" or retired.get("abort_verified") is not True:
+                            raise
+                        status = retired
             if status.get("state", status.get("phase")) not in HANDOVER_PENDING:
                 break
             if time.monotonic() >= deadline:
                 raise SetupError("AGENT_HANDOVER_STILL_PENDING", rc=75)
-            self.reporter.note("⏳ चल रहे काम के बाद agent handover पूरा होगा।")
+            if previous_state != status.get("state"):
+                previous_state = status.get("state")
+                self.reporter.note("⏳ पिछली कमांड पूरी होने का इंतज़ार है।"
+                                   if previous_state == "DRAINING" else "⏳ उसी एजेंट का कनेक्शन जाँच रहे हैं।")
             time.sleep(5)
             status = self.remote_transaction("status")
         state = status.get("state", status.get("phase"))

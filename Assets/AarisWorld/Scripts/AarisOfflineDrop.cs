@@ -953,6 +953,10 @@ namespace Aaris.MapReview
             float halfSegment = Mathf.Max(0f, capsule.height * 0.5f - radius);
             float clearance = Mathf.Max(0.18f, capsule.skinWidth + 0.12f);
 
+            // Up to 113 points can hit the same tile in this synchronous search.
+            // Recheck on tile changes and every new recovery, including after streaming.
+            int checkedTile = -1;
+            bool usable = false;
             for (int ring = 0; ring < radii.Length; ring++)
             {
                 int count = ring == 0 ? 1 : directions;
@@ -965,17 +969,24 @@ namespace Aaris.MapReview
                     {
                         ref FlightTile surface = ref flightTerrains[i];
                         if (!surface.Contains(x, z)) continue;
-                        Terrain tile = surface.terrain;
-                        if (tile == null || tile.terrainData == null ||
-                            !tile.gameObject.activeInHierarchy) continue;
-                        TerrainCollider terrainCollider = tile.GetComponent<TerrainCollider>();
-                        if (terrainCollider == null || !terrainCollider.enabled) continue;
-
                         Vector3 origin = surface.origin, size = surface.size;
                         float inset = radius + 0.35f;
                         if (x < origin.x + inset || x > origin.x + size.x - inset ||
                             z < origin.z + inset || z > origin.z + size.z - inset)
                             continue;
+
+                        Terrain tile = surface.terrain;
+                        if (checkedTile != i)
+                        {
+                            checkedTile = i;
+                            usable = false;
+                            if (tile == null || tile.terrainData == null ||
+                                !tile.gameObject.activeInHierarchy) continue;
+                            TerrainCollider terrainCollider = tile.GetComponent<TerrainCollider>();
+                            if (terrainCollider == null || !terrainCollider.enabled) continue;
+                            usable = true;
+                        }
+                        if (!usable) continue;
 
                         Vector3 sample = new Vector3(x, 0f, z);
                         float ground = origin.y + tile.SampleHeight(sample);

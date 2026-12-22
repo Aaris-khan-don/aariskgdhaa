@@ -165,6 +165,7 @@ def csharp(directory):
     sources = [ROOT / 'Assets/AarisWorld/Scripts/AarisLeafMotion.cs',
                ROOT / 'Assets/AarisWorld/Scripts/AarisFoliageReactions.cs',
                ROOT / 'Assets/AarisWorld/Scripts/AarisLandscapeWind.cs',
+               ROOT / 'Assets/AarisWorld/Scripts/AarisWindTreeIndex.cs',
                ROOT / 'Tools/Validation/LeafMotionUnityStubs.cs',
                ROOT / 'Tools/Validation/FoliageReactionTests.cs',
                ROOT / 'Tools/Validation/LivingWindTests.cs',

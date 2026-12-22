@@ -484,6 +484,7 @@ namespace Aaris.MapReview
             SetPosition(miniNorth.rectTransform, north.normalized * 45f);
 
             bool full = openPanel == Panel.Map && minimap.HasTerrain;
+            int previousVehicleCount = mapVehicleCount;
             if (Time.unscaledTime >= nextMapVehiclePoll)
             {
                 nextMapVehiclePoll = Time.unscaledTime + .2f;
@@ -534,11 +535,23 @@ namespace Aaris.MapReview
                 if (i == 0) firstBearing = direction;
                 if (full) PlaceOverview(overviewAttackers[i], live, enemy);
             }
-            for (int i = 0; i < VehicleMarkerCount; i++)
+            DrawVehicleMarkers(full, previousVehicleCount);
+        }
+
+        private void DrawVehicleMarkers(bool full, int previousCount)
+        {
+            // MapMarker starts hidden. CopyMapVehicles fills a dense prefix.
+            // Retire its old tail once, even if the overview is closed.
+            for (int i = mapVehicleCount; i < previousCount; i++)
             {
-                bool live = i < mapVehicleCount;
-                PlaceMini(miniVehicles[i], live, mapVehicles[i]);
-                if (full) PlaceOverview(overviewVehicles[i], live, mapVehicles[i]);
+                SetActive(miniVehicles[i].gameObject, false);
+                SetActive(overviewVehicles[i].gameObject, false);
+            }
+            // Keep projecting every live slot between polls as the camera turns.
+            for (int i = 0; i < mapVehicleCount; i++)
+            {
+                PlaceMini(miniVehicles[i], true, mapVehicles[i]);
+                if (full) PlaceOverview(overviewVehicles[i], true, mapVehicles[i]);
             }
         }
 

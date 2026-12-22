@@ -135,6 +135,60 @@ internal sealed class VolleyFixture
     private float localMixGain;
     private double nextWorldMixAt;
     /* WORLD_MIX */
+    private readonly float[] voiceGains = new float[VoiceCount];
+    private float localMixScale = 1f;
+    private double nextLocalMixAt = double.PositiveInfinity;
+    /* LOCAL_MIX */
+
+    private void StartLocal(int selected, float gain, double now, double end)
+    {
+        AudioSource voice = voices[selected];
+        voiceGains[selected] = gain;
+        voiceUntil[selected] = end;
+        /* LOCAL_START */
+        voice.Play();
+    }
+
+    internal void LocalMix()
+    {
+        for (int i = 0; i < LocalVoiceCount; i++) voices[i] = new AudioSource();
+        // Gunshot, kill cue, announcer and hit confirmation in one frame.
+        StartLocal(1, .85f, 0, .25);
+        StartLocal(3, .62f, 0, .125);
+        StartLocal(4, 1f, 0, .5);
+        StartLocal(0, .42f, 0, .125);
+        int reads = 0, writes = 0;
+        for (int i = 0; i < LocalVoiceCount; i++)
+        {
+            reads += voices[i].reads;
+            writes += voices[i].writes;
+            if (Math.Abs(voices[i].rawVolume - voiceGains[i] * .62f / 2.89f) > .00001f)
+                throw new Exception("Local volley gain changed");
+        }
+        Console.WriteLine("Local kill mix playback reads=" + reads + " volume writes=" + writes);
+        if (reads != 0 || writes != 10 || nextLocalMixAt != .125 || nextWorldMixAt != 0)
+            throw new Exception("Redundant local playback reads, writes or incorrect mix deadline");
+
+        // Only one of the two cues at the first deadline has actually ended.
+        voices[0].Stop();
+        UpdateLocalHeadroom(.125, 1);
+        if (voices[0].reads != 1 || voices[3].reads != 1 || voiceUntil[0] != 0 ||
+            nextLocalMixAt != .125 + .022 || nextWorldMixAt != .125 ||
+            Math.Abs(localMixGain - .62f) > .00001f)
+            throw new Exception("Lost delayed DSP tail or wrong world mix deadline");
+        voices[3].Stop();
+        UpdateLocalHeadroom(nextLocalMixAt, 1);
+        if (voices[0].reads != 1 || voices[3].reads != 2 || nextLocalMixAt != .25)
+            throw new Exception("Retired local voice polled again or tail retained");
+        voices[1].Stop();
+        voices[4].Stop();
+        UpdateLocalHeadroom(.5, 1);
+        if (!double.IsPositiveInfinity(nextLocalMixAt) || localMixGain != 0 || localMixScale != 1)
+            throw new Exception("Local mix failed to settle");
+        StartLocal(0, .42f, .75, 1);
+        if (voices[0].rawVolume != .42f || voices[0].plays != 2 || nextLocalMixAt != 1)
+            throw new Exception("Reused voice lost its initial volume at unchanged scale");
+    }
 
     internal void Mix()
     {
@@ -420,6 +474,7 @@ internal static class IdleAudioAnimationTests
     }
     public static void Main()
     {
+        new VolleyFixture().LocalMix();
         new VolleyFixture().Mix();
         new VolleyFixture().Run();
         Audio(); Animation(); ForestRecovery(); ForestMotion();

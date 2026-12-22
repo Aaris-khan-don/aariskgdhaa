@@ -44,6 +44,31 @@ public static class AarisDistantGrassQA
     // different kind of plant before the camera crossed a patch boundary.
     private delegate bool PlaneTest(in Matrix4x4 matrix, in Plane plane);
 
+    private delegate int SelectPlanes(Bounds bounds, float radius, out int other);
+
+    private static void CheckPatchPlanes(AarisDistantGrass layer)
+    {
+        var select = (SelectPlanes)typeof(AarisDistantGrass).GetMethod("CuttingPlane", Hidden)
+            .CreateDelegate(typeof(SelectPlanes), layer);
+        var planes = (Plane[])typeof(AarisDistantGrass).GetField("planes", Hidden).GetValue(layer);
+        // A shallow patch with roots spanning +/-8 m horizontally and +/-.5 m vertically.
+        // The silhouette bounds include a further 2 m around every side.
+        var patch = new Bounds(Vector3.zero, new Vector3(20f, 5f, 20f));
+        planes[0] = new Plane(Vector3.up, 1f);
+        planes[1] = new Plane(Vector3.right, 6f);
+        planes[2] = new Plane(Vector3.down, 25f);
+        planes[3] = new Plane(Vector3.left, 25f);
+        Check(select(patch, 2f, out int other) == 1 && other == -1,
+            "Discarded the farther plane that still cuts the roots");
+        planes[1] = new Plane(Vector3.right, 9f);
+        Check(select(patch, 2f, out other) == -1 && other == -1,
+            "Interior roots still need per-plant plane checks");
+        planes[0] = new Plane(Vector3.up, .5f);
+        planes[1] = new Plane(new Vector3(1, 0, 1).normalized, 10f);
+        Check(select(patch, 2f, out other) == 0 && other == 1,
+            "Lost a grazing or diagonal plane");
+    }
+
     private static void CheckResidentBounds(AarisDistantGrass layer, Matrix4x4[] matrices)
     {
         var mesh = (Mesh)typeof(AarisDistantGrass).GetField("tuft", Hidden).GetValue(layer);
@@ -264,6 +289,7 @@ public static class AarisDistantGrassQA
         long allocated = 0, ticks = 0, scopeCandidates = 0, scopeSkipped = 0;
         try
         {
+            CheckPatchPlanes(layer);
             CheckScopeRows(eye);
             eye.aspect = 16f / 9f;
             foreach (var tile in Layers(layer))

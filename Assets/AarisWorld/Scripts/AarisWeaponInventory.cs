@@ -607,6 +607,19 @@ namespace Aaris.MapReview
                 while (request == null);
                 yield return request;
             }
+#if UNITY_EDITOR && ENABLE_MONO
+            // The first streamed car can arrive during descent. Use the same
+            // one-method flight budget, after all weapon texture requests.
+            var vehicles = AarisVehicleWorld.ActiveWorld;
+            if (vehicles != null && vehicles.FreshVehicleBuilds == 0 && !FlightEnded(drop))
+            {
+                yield return PrepareEditorMethods(drop, new (System.Type type, string[] names)[]
+                {
+                    (typeof(AarisVehicleWorld), AarisVehicleWorld.FirstBuildMethods),
+                    (typeof(AarisVehicleMotor), AarisVehicleMotor.FirstBuildMethods)
+                });
+            }
+#endif
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Lowest flight priority. A cold Gloo or medkit mesh would cost
             // a second supply scan on landing. Never block the near-ground scan.
@@ -626,10 +639,7 @@ namespace Aaris.MapReview
         // the skeleton or advancing random state. IL2CPP is already AOT.
         private IEnumerator PrepareEditorGroundCode(AarisOfflineDrop drop)
         {
-            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.DeclaredOnly |
-                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
-            var groups = new (System.Type type, string[] names)[]
+            return PrepareEditorMethods(drop, new (System.Type type, string[] names)[]
             {
                 (typeof(AarisCharacterVisual), AarisCharacterVisual.GroundEntryMethods),
                 (typeof(AarisThirdPersonPlayer), AarisThirdPersonPlayer.GroundEntryMethods),
@@ -646,7 +656,14 @@ namespace Aaris.MapReview
                     nameof(RotatedBackBounds), nameof(SetHierarchyLayer), nameof(ApplyTextureAwareWeaponFinish),
                     nameof(CreatePbrFinish)
                 })
-            };
+            });
+        }
+
+        private IEnumerator PrepareEditorMethods(AarisOfflineDrop drop, (System.Type type, string[] names)[] groups)
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.DeclaredOnly |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
             foreach (var group in groups)
             {
                 foreach (var method in group.type.GetMethods(flags))

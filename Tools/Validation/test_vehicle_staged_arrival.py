@@ -10,6 +10,24 @@ MOTOR = (SCRIPTS / "AarisVehicleMotor.cs").read_text(encoding="utf-8")
 
 
 class StagedArrival(unittest.TestCase):
+    def test_editor_first_car_compilation_is_optional_and_after_texture_requests(self):
+        inventory = (SCRIPTS / "AarisWeaponInventory.cs").read_text(encoding="utf-8")
+        start = braced(inventory, "private IEnumerator Start()")
+        guard = "#if UNITY_EDITOR && ENABLE_MONO"
+        self.ordered(start, "yield return request;", guard, "AarisVehicleWorld.ActiveWorld",
+                     "FreshVehicleBuilds == 0", "AarisVehicleWorld.FirstBuildMethods",
+                     "AarisVehicleMotor.FirstBuildMethods", "#endif")
+        for source, fit, finish in ((WORLD, "TryFitVehicle", "FinishVehicle"),
+                                    (MOTOR, "ConfigureChassis", "BuildLampDetail")):
+            names = braced(source, "internal static readonly string[] FirstBuildMethods")
+            self.assertIn("nameof(" + fit + ")", names)
+            self.assertIn("nameof(" + finish + ")", names)
+            self.assertIn(names, source.split(guard, 1)[1].split("#endif", 1)[0])
+        prepare = braced(inventory, "private IEnumerator PrepareEditorMethods(")
+        self.ordered(prepare, "foreach (var method", "yield return null;", "FlightEnded(drop)",
+                     "!QuietFlightFrame(drop)", "IsInteractionFrame", "GetFunctionPointer()")
+        self.assertNotIn(".Invoke(", prepare)
+
     def ordered(self, body, *tokens):
         offset = 0
         for token in tokens:

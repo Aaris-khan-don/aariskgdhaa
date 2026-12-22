@@ -110,6 +110,24 @@ namespace Aaris.MapReview.Editor
         { try { action(); } catch (Exception e) { report.errors.Add(context + ": " + e.GetBaseException()); } }
         static void Save() => File.WriteAllText(Path.Combine(directory, "vehicle-rolling-native-evidence.json"), JsonUtility.ToJson(report, true));
 
+        static void CheckCabin(string id)
+        {
+            int count = 0;
+            foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (filter.name != "Cabin upholstery and dash") continue;
+                count++;
+                Mesh mesh = filter.sharedMesh;
+                int pieces = id == "Utility" ? 9 : 13;
+                Need(mesh != null && mesh.vertexCount == pieces * 32 && mesh.subMeshCount == 1 &&
+                    mesh.indexFormat == IndexFormat.UInt16 && mesh.GetIndexCount(0) == pieces * 180 &&
+                    mesh.GetTopology(0) == MeshTopology.Triangles &&
+                    mesh.HasVertexAttribute(VertexAttribute.Normal) && mesh.HasVertexAttribute(VertexAttribute.Color),
+                    "Cabin geometry or interior shader inputs changed for " + id);
+            }
+            Need(count == (id == "GT" ? 0 : 1), "Unexpected generated cabin count for " + id);
+        }
+
         static Rig Build(int index, Subject subject)
         {
             object item = Activator.CreateInstance(Fixture.GetNestedType("Subject", BindingFlags.NonPublic), true);
@@ -118,6 +136,7 @@ namespace Aaris.MapReview.Editor
             // BuildCar measures real native wheel geometry against Fixture.floor.
             Need(ReferenceEquals(FixtureRead("floor"),floor) && floorCollider != null, "Production fixture floor was not bound");
             root = (GameObject)FixtureCall("BuildCar",world,item);
+            CheckCabin(subject.id);
             subject.factoryBuilt = (bool)Read(item,"factoryBuilt"); subject.fallbackUsed = (bool)Read(item,"usedFallback");
             subject.fourWheelsSettled = (bool)Read(item,"groundedFourWheels");
             subject.sourceBody = (string)Read(item,"actualBodyAsset"); subject.sourceWheels = (string)Read(item,"actualWheelAsset");
@@ -139,12 +158,29 @@ namespace Aaris.MapReview.Editor
             rig.mass=body.mass; rig.centerOfMass=body.centerOfMass; rig.constraints=body.constraints;
             rig.linearDamping=body.linearDamping; rig.angularDamping=body.angularDamping;
             subject.mass=body.mass; subject.shellCenter=rig.shell.center; subject.shellSize=rig.shell.size;
+            // The receiver is flat, dry road. Verify the actual PhysX values after settling,
+            // before direct torque or steering is applied by this fixture.
+            object profile = null;
+            foreach (object entry in (Array)Read(world, "vehicleTypes"))
+                if ((string)Read(entry, "id") == subject.id) { profile = entry; break; }
+            Need(profile != null, "Missing handling profile for " + subject.id);
+            float travel = (float)Read(profile, "suspensionTravelScale");
+            float rate = (float)Read(profile, "suspensionScale");
+            float grip = (float)Read(profile, "tyreGripScale");
+            float massFactor = Mathf.Clamp(body.mass / 1500f, .55f, 1.55f);
             float radius=0f;
             for (int i=0;i<4;i++)
             {
                 WheelCollider wheel=rig.wheels[i]; Need(wheel!=null && rig.visuals[i]!=null,"Production wheel/visual missing");
                 Need(wheel.attachedRigidbody==body && wheel.enabled && Finite(rig.offsets[i]) && Finite(rig.rotations[i]),"Invalid wheel binding");
                 JointSpring spring=wheel.suspensionSpring;
+                Need(Mathf.Approximately(wheel.suspensionDistance, .24f * travel) &&
+                    Mathf.Approximately(spring.spring, 32000f * massFactor * rate / Mathf.Sqrt(travel)) &&
+                    Mathf.Approximately(spring.damper, 4200f * massFactor * Mathf.Sqrt(rate / travel)) &&
+                    Mathf.Approximately(spring.targetPosition, .5f) &&
+                    Mathf.Approximately(wheel.forwardFriction.stiffness, 1.15f * grip) &&
+                    Mathf.Approximately(wheel.sidewaysFriction.stiffness, 1.35f * grip),
+                    "Unexpected settled wheel profile for " + subject.id + " wheel " + i);
                 subject.wheels.Add(new Wheel { index=i,collider=wheel.name,visual=rig.visuals[i].name,radius=wheel.radius,
                     suspensionDistance=wheel.suspensionDistance,targetPosition=spring.targetPosition,spring=spring.spring,damper=spring.damper,
                     visualCenterOffset=rig.offsets[i],visualRotationOffset=rig.rotations[i] });

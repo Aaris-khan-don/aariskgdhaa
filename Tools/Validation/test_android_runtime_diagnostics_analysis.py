@@ -150,6 +150,70 @@ class RuntimeDiagnosticEvidence(unittest.TestCase):
         self.assertEqual(result["frame_windows"]["cpu_dominant_sample_windows"], 1)
         self.assertEqual(result["frame_windows"]["gpu_dominant_sample_windows"], 1)
 
+    def test_render_bound_frame_window_is_not_reported_as_gpu_bound(self):
+        sample = dict(reason="sample", gpuTimingSamples=12, meanCpuMainMs=6,
+                      meanGpuFrameMs=24, interval={"frames": 450})
+        for render, cpu, gpu in [(6, 0, 1), (22, 0, 0), (38, 1, 0), (0, 0, 1)]:
+            with self.subTest(render=render):
+                data = report(dict(sample, meanCpuRenderMs=render,
+                                   cpuLimitedSamples=12 * cpu, gpuLimitedSamples=12 * gpu))
+                self.assertEqual(data["frame_windows"]["gpu_dominant_sample_windows"], gpu)
+                self.assertEqual(data["frame_windows"]["cpu_dominant_sample_windows"], cpu)
+                self.assertEqual(data["intervals"]["recent"][0]["meanCpuRenderMs"], render)
+
+    def test_alternating_threads_cannot_turn_cpu_votes_into_gpu_evidence(self):
+        # Alternate (30, 2) and (2, 30) ms with GPU at 24 ms. Every paired
+        # observation is CPU-heavy even though both thread means are 16 ms.
+        row = dict(reason="sample", gpuTimingSamples=10, meanCpuMainMs=16,
+                   meanCpuRenderMs=16, meanGpuFrameMs=24, cpuLimitedSamples=10,
+                   gpuLimitedSamples=0)
+        result = report(row)["frame_windows"]
+        self.assertEqual(result["gpu_dominant_sample_windows"], 0)
+        self.assertEqual(result["cpu_dominant_sample_windows"], 0)
+
+    def test_incomplete_or_conflicting_timings_do_not_assign_a_bottleneck(self):
+        sample = dict(reason="sample", gpuTimingSamples=8, meanCpuMainMs=5,
+                      meanCpuRenderMs=6, meanGpuFrameMs=30, interval={"frames": 42})
+        variants = [dict(meanCpuRenderMs=x) for x in (-1, float("inf"), "private", None)]
+        variants += [dict(gpuTimingSamples=5.5), dict(meanCpuMainMs=0, meanCpuRenderMs=0),
+                     dict(meanCpuMainMs=30, meanGpuFrameMs=0), dict(cpuLimitedSamples=0),
+                     dict(cpuLimitedSamples=4, gpuLimitedSamples=4),
+                     dict(cpuLimitedSamples=0, gpuLimitedSamples=0),
+                     dict(cpuLimitedSamples=4, gpuLimitedSamples=8),
+                     dict(cpuLimitedSamples=False, gpuLimitedSamples=8)]
+        data = report(*(dict(sample, **v) for v in variants))
+        self.assertEqual(data["frame_windows"]["gpu_dominant_sample_windows"], 0)
+        self.assertEqual(data["frame_windows"]["cpu_dominant_sample_windows"], 0)
+        self.assertNotIn("private", json.dumps(data))
+
+    def test_flight_to_ground_views_partition_but_actions_can_overlap(self):
+        # Same seven intervals as the FrameInterval fixture in MobileDiagnosticsTests.
+        def group(count, peak, slow=0, hundred=0, streamed=0):
+            return dict(frames=count, maxMs=peak, atLeast50Ms=slow,
+                        atLeast100Ms=hundred, slowWithStreaming=streamed)
+
+        window = dict(frames=7, loadingOrUnknown=group(1, 30), plane=group(1, 50, 1),
+                      freefall=group(1, 100, 1, 1, 1), canopy=group(3, 1250, 1, 1, 1),
+                      ground=group(1, 250, 1, 1), turn=group(3, 250, 3, 2, 1),
+                      botWake=group(3, 1250, 1, 1, 1), loot=group(1, 250, 1, 1),
+                      shot=group(0, 0))
+        cases = [window, dict(window, frames=8), dict(window, loot=group(1, 10, 0, 0, 1)),
+                 dict(window, shot=group(True, 20)), dict(window, plane="private"),
+                 dict(window, turn=group(8, 10)), {"frames": 7}]
+        data = report(*(dict(reason="sample", interval=w) for w in cases))
+        first, gap, bad, boolean, missing, excess, legacy = data["intervals"]["recent"]
+        self.assertEqual(sum(v["frames"] for v in first["views"].values()), 7)
+        self.assertEqual(first["views"]["canopy"], window["canopy"])
+        self.assertEqual(first["views"]["ground"], window["ground"])
+        self.assertEqual(first["activities"]["turn"], window["turn"])
+        self.assertEqual(first["activities"]["shot"], window["shot"])
+        self.assertIsNone(gap["views"])
+        self.assertIsNone(missing["views"])
+        for row in (bad, boolean, excess, legacy):
+            self.assertIsNone(row["activities"])
+        self.assertIsNone(legacy["views"])
+        self.assertNotIn("private", json.dumps(data))
+
     def test_malformed_oversized_and_nonfinite_data_do_not_crash(self):
         result = report(
             "bad-json",

@@ -36,11 +36,16 @@ class VehicleBoundsReuse(unittest.TestCase):
                 'private static void AccumulateLocalBounds(', 1)[0]
         for token in (
             'Matrix4x4 toLocal = localSpace.worldToLocalMatrix;',
-            'filter.sharedMesh.vertexCount == 0',
+            'Mesh mesh = filter.sharedMesh;',
+            'mesh == null || mesh.vertexCount == 0',
+            'AccumulateLocalBounds(mesh.bounds,',
             'renderer == null || !renderer.enabled',
             'renderer.forceRenderingOff',
             '!renderer.gameObject.activeInHierarchy',
-            'skinned.sharedMesh.vertexCount == 0 || !skinned.enabled',
+            'skinned == null || !skinned.enabled',
+            'Mesh skinMesh = skinned.sharedMesh;',
+            'skinMesh == null || skinMesh.vertexCount == 0',
+            'AccumulateLocalBounds(skinned.localBounds,',
             'skinned.forceRenderingOff',
             '!skinned.gameObject.activeInHierarchy',
             'toLocal * filter.transform.localToWorldMatrix',

@@ -164,13 +164,24 @@ sole_support = visual.split('private float HeroSoleSupportY(', 1)[1].split(
     'private Quaternion PrepareHeroSoleSupport(', 1)[0]
 prepare_support = visual.split('private Quaternion PrepareHeroSoleSupport(', 1)[1].split(
     'private static float RelaxedLegReach(', 1)[0]
-assert 'finalRotation * Quaternion.Inverse(foot.rotation)' in sole_support
-assert 'foot.TransformVector(sole.lengthAxis)' in sole_support
-assert 'foot.TransformVector(sole.widthAxis)' in sole_support
+# A contact is solved in one unchanged bone pose. Re-read the actual
+# transform on the next solve, including scale from the animated parents.
+assert 'private readonly struct WorldBootSole' in visual
+snapshot = visual.split('private readonly struct WorldBootSole', 1)[1].split(
+    'private float HeroSoleSupportY(', 1)[0]
+assert snapshot.count('foot.rotation') == 1
+assert 'if (!sole.valid)' in snapshot
+assert 'foot == leftFootBone ? leftHeroSole' in snapshot
+assert 'foot == rightFootBone ? rightHeroSole : default' in snapshot
+assert 'if (!pose.valid || float.IsNaN(sampledAnkleY)' in sole_support
+for axis in ('centre', 'lengthAxis', 'widthAxis'):
+    assert snapshot.count(f'{axis} = foot.TransformVector(sole.{axis});') == 1
+    assert f'delta * pose.{axis}' in sole_support
+assert 'finalRotation * Quaternion.Inverse(pose.rotation)' in sole_support
 assert 'supportPoint.y = sampledAnkleY - sampledClearance;' in sole_support
 assert 'return supportPoint.y + (.002f - soleOffset) / supportNormal.y;' in sole_support
-assert 'Quaternion rotation = SupportedFootRotation(foot, normal,' in prepare_support
-assert 'ankleY = HeroSoleSupportY(foot, goal, originalY,' in prepare_support
+assert 'Quaternion rotation = SupportedFootRotation(pose, normal,' in prepare_support
+assert 'ankleY = HeroSoleSupportY(pose, goal, originalY,' in prepare_support
 assert 'originalClearance, normal, rotation);' in prepare_support
 assert 'clearance += ankleY - originalY;' in prepare_support
 for helper in (sole_support, prepare_support):
@@ -186,7 +197,8 @@ for side in ('left', 'right'):
     assert missing_release in low_support
     supported_foot = low_support.split(f'if (!float.IsNaN({side}AnkleY))', 1)[1].split(
         missing_release, 1)[0]
-    assert f'Quaternion {side}Rotation = PrepareHeroSoleSupport({side}FootBone,' in supported_foot
+    assert f'Quaternion {side}Rotation = PrepareHeroSoleSupport(' in supported_foot
+    assert f'new WorldBootSole({side}FootBone, {side}HeroSole)' in supported_foot
     assert f'{side}FootGoal, {side}SupportNormal, ref {side}AnkleY,' in supported_foot
     assert f'ref {side}Clearance, {side}Weight, 26f, .72f);' in supported_foot
     assert f'{side}FootBone.rotation = {side}Rotation;' in supported_foot
@@ -195,7 +207,24 @@ for side in ('left', 'right'):
         f'{side}FootBone.rotation = {side}Rotation;')
 upright_support = visual.split('private void PlantUprightContact(', 1)[1].split(
     'private Quaternion SupportedFootRotation(', 1)[0]
-assert 'Quaternion supportedRotation = PrepareHeroSoleSupport(foot,' in upright_support
+assert upright_support.count('var pose = ReadSole(foot);') == 1
+assert 'HeroSoleSupportY(pose, sampleWorld, sampledSupportY,' in upright_support
+assert 'Quaternion supportedRotation = PrepareHeroSoleSupport(pose,' in upright_support
+assert 'BootEdgeRise(pose, delta, floor, supportNormal)' in upright_support
+assert 'supportedRotation * Quaternion.Inverse(pose.rotation)' in upright_support
+assert 'delta * pose.centre' in upright_support and 'delta * pose.lengthAxis' in upright_support
+assert 'delta * pose.widthAxis' in upright_support
+low_leg = visual.split('private void PlantHeroLeg(', 1)[1].split(
+    'float swing = Mathf.Sin(Mathf.PI * recovery)', 1)[0]
+assert low_leg.count('new WorldBootSole(foot, sole)') == 1
+assert 'Vector3 bootForward = pose.lengthAxis.normalized;' in low_leg
+assert 'Vector3.Cross(bootForward, pose.widthAxis)' in low_leg
+assert 'HeroSoleSupportY(pose, probe, ground, 0f, up, rotation)' in low_leg
+assert 'BootEdgeRise(pose, delta, probe, up)' in low_leg
+for block in (sole_support, prepare_support, upright_support, low_leg,
+              visual.split('private Quaternion SupportedFootRotation(', 1)[1].split(
+                  'private void AlignFootToSupport(', 1)[0]):
+    assert '.TransformVector(' not in block
 assert 'sampleWorld, supportNormal, ref supportY, ref finalClearance,' in upright_support
 assert 'finalWeight, 32f, .85f);' in upright_support
 assert 'supportNormal: supportNormal, enforceFootSupport: fittedSole,' in upright_support
@@ -294,9 +323,10 @@ assert 'bool stableSoldier = uprightGroundedSoldier && planar < 0.15f;' in visua
 assert 'Transform stanceFoot = leftFootBone.position.y <= rightFootBone.position.y' in visual
 assert 'float supportY = SupportedAnkleY(stanceFoot,' in visual
 assert 'height = supportY, normal = supportNormal' in visual
-assert 'float soleSupportY = HeroSoleSupportY(stanceFoot,' in visual
+assert 'float soleSupportY = HeroSoleSupportY(stancePose,' in visual
 assert 'stanceFoot.position, supportY, UprightAnkleClearance(planar),' in visual
-assert 'supportNormal, stanceFoot.rotation);' in visual
+assert 'var stancePose = float.IsNaN(supportY) ? default : ReadSole(stanceFoot);' in visual
+assert 'supportNormal, stancePose.rotation);' in visual
 assert 'float stanceGap = stanceFoot.position.y - soleSupportY;' in visual
 assert 'if (!float.IsNaN(stanceGap) && Mathf.Abs(stanceGap) > 0.07f)' in visual
 # A missing support hit must not fabricate a ground plane at the motor origin.
