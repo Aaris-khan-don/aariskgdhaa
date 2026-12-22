@@ -1,3 +1,11 @@
+## 2026-12-22 — Forest ambience lookup and landing investigation
+
+[PR #521](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/521) merged as 408907d6f1296084c0bd7757e438fa3561d55742, tested head a942465396e6cf59ee917e49494655f4bb4ba528 on 776d18040412ef7f07905d1f1682df64489d7ca8. Verified identical tree 1b36efdbce2ff8798ab45c4fd7403f214c408342, two PR, one branch and four main workflows passed. #520 already handled local combat mixing.
+
+The async forest callback checks 13,457 offsets on the main thread. Decode the existing little-endian pairs in place. Mono ABBA twice using the baked asset, 20 warm batch means per variant. Median managed validation 113.595 to 38.468 microseconds, sample 0.799 to 0.743 microseconds, 48 B/read and zero query allocations unchanged, excluding native bytes copy. Four process-first reads per variant, median 539.2 to 463.9 microseconds but candidate worst 709.4 vs 543.4. Living wind, leaf motion, foliage, clip loops, all 1,939 emitter positions and invalid endpoints passed. Wrong high-byte shift rejected. Forest camera neighbourhood has only 5–6 candidate records per sample, map maximum 22. No evidence this explains a long frame.
+
+Source-only sync in progress under the provisioner's operation lock with sequential LFS and full integrity checks. Check existing work before any sync or Unity import. The phone setup pinned an ancestor of the current checkout and stopped at DIVERGENT_SOURCE_PROTECTED. Do not change its journal or roll back the checkout. Pending real scene checks, no APK or Android timing.
+
 ## 2026-12-22 — Aaris local combat audio and pending checkout sync
 
 [PR #520](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/520) merged into main as 776d18040412ef7f07905d1f1682df64489d7ca8. Tested d11e74dcac99eadbe0b8d51d00b9777051019d12 on 7200675f0ae84f05356bbfe2e0817d27bc3ab5d7. All four blobs matched main. Three PR and five main workflows passed.
