@@ -1511,6 +1511,53 @@ internal static class AdditiveChunkStreamingTests
         // Supply positions share the broad phase with authored chunks.
         // A 64m bin query must retain the original source order even when
         // adjacent cells are visited in world order across negative seams.
+        // Simulate incremental flight slices, then append the last roof after
+        // publishing. A full grid should allocate only at construction time.
+        const int supplySlots = 1024 + 96;
+        var island = new AarisChunkSpatialIndex(supplySlots, 64d, islandPoints: true);
+        var oracle = new AarisChunkSpatialIndex(supplySlots, 64d);
+        for (int phase = 0; phase < 2; phase++)
+        {
+            int begin = phase == 0 ? 0 : 1024;
+            int end = phase == 0 ? 1024 : supplySlots;
+            long prior = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = begin; i < end; i++)
+                island.Add(i, i < 1024 ? (i % 32 - 16) * 64f : -1f,
+                    i < 1024 ? (i / 32 - 16) * 64f : 0f, 0f, 0f);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - prior;
+            Check(bytes == 0, "island supply insertion allocated bucket storage");
+            for (int i = begin; i < end; i++)
+                oracle.Add(i, i < 1024 ? (i % 32 - 16) * 64f : -1f,
+                    i < 1024 ? (i / 32 - 16) * 64f : 0f, 0f, 0f);
+            for (int i = 0; i < 4096; i++)
+            {
+                float x = i < 2 ? -1f : (i % 64 - 32) * 36f;
+                float z = i < 2 ? 0f : (i / 64 - 32) * 36f;
+                bool sorted = (i & 1) == 0;
+                int expected = oracle.Query(x, z, 50f, sorted);
+                Check(island.Query(x, z, 50f, sorted) == expected, "supply count mismatch");
+                for (int j = 0; j < expected; j++)
+                    Check(island.CandidateAt(j) == oracle.CandidateAt(j), "supply order changed");
+            }
+        }
+        Check(island.Query(0f, 0f, 8192f) == -1, "huge supply query must scan");
+        var outside = new AarisChunkSpatialIndex(2, 64d, islandPoints: true);
+        outside.Add(0, 1023.99f, -1024f, 0f, 0f);
+        Check(outside.Query(1024f, -1024f, 2f) == 1, "boundary supply hidden");
+        outside.Add(1, 1024f, -1024f, 0f, 0f);
+        Check(outside.Query(1024f, -1024f, 2f) == -1, "off-grid supply must request full scan");
+
+        var lastLink = new AarisChunkSpatialIndex(ushort.MaxValue, 64d, islandPoints: true);
+        for (int i = 0; i < ushort.MaxValue; i++)
+            lastLink.Add(i, i % 32 * 64 - 1024, i / 32 % 32 * 64 - 1024, 0f, 0f);
+        int lastCount = lastLink.Query(896f, 960f, 0f);
+        Check(lastCount == 64 && lastLink.CandidateAt(lastCount - 1) == ushort.MaxValue - 1,
+            "highest compact link must not wrap to the empty sentinel");
+        var wide = new AarisChunkSpatialIndex(ushort.MaxValue + 1, 64d, islandPoints: true);
+        wide.Add(ushort.MaxValue, 0f, 0f, 0f, 0f);
+        Check(wide.Query(0f, 0f, 0f) == 1 && wide.CandidateAt(0) == ushort.MaxValue,
+            "larger inventories must retain full-width sparse indices");
+
         var supplies = new AarisChunkSpatialIndex(5, 64d);
         supplies.Add(0, 1f, 1f, 0f, 0f);
         supplies.Add(1, -64f, -64f, 0f, 0f);

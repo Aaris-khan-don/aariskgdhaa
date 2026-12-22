@@ -148,19 +148,42 @@ namespace Aaris.MapReview
         private int generation, candidateCount, entryCount;
         private bool fullScan;
 
+        // Supply sites are points on the 2 km island. Use one fixed grid
+        // and one link per reserved site, including late roofs and homes.
+        // Zero is the empty link, so no fill pass is needed. Other callers
+        // keep their sparse, multi-bucket bounds index.
+        private const int GridSide = 32;
+        private struct PointBucket { internal ushort first, last; }
+        private struct PointLink { internal ushort index, next; }
+        private readonly PointBucket[] pointBuckets;
+        private readonly PointLink[] pointLinks;
+
+        private static int GridOffset(int x, int z)
+        {
+            x += GridSide / 2;
+            z += GridSide / 2;
+            return (uint)x < GridSide && (uint)z < GridSide ? x * GridSide + z : -1;
+        }
+
         private struct LargeCell
         {
             internal int index;
             internal double x, z, halfX, halfZ;
         }
 
-        internal AarisChunkSpatialIndex(int cellCount, double bucketMeters = 256d)
+        internal AarisChunkSpatialIndex(int cellCount, double bucketMeters = 256d, bool islandPoints = false)
         {
             if (!(bucketMeters > 0d) || double.IsInfinity(bucketMeters))
                 throw new ArgumentOutOfRangeException(nameof(bucketMeters));
             this.bucketMeters = bucketMeters;
             visited = new int[cellCount];
             candidates = new int[cellCount];
+            // Links are one-based. Keep larger indexes on the sparse path.
+            if (islandPoints && cellCount <= ushort.MaxValue)
+            {
+                pointBuckets = new PointBucket[GridSide * GridSide];
+                pointLinks = new PointLink[cellCount];
+            }
         }
 
         private static long BucketKey(int x, int z)
@@ -195,6 +218,25 @@ namespace Aaris.MapReview
                 fullScan = true;
                 buckets.Clear();
                 largeCells.Clear();
+                return;
+            }
+            if (pointBuckets != null)
+            {
+                int slot = GridOffset(x0, z0);
+                // Fall back to the existing full scan if the map grows
+                // beyond the grid or a caller supplies a spanning cell.
+                if (slot < 0 || x0 != x1 || z0 != z1 || (uint)index >= pointLinks.Length ||
+                    entryCount >= pointLinks.Length)
+                {
+                    fullScan = true;
+                    return;
+                }
+                ushort link = (ushort)++entryCount;
+                pointLinks[link - 1].index = (ushort)index;
+                int tail = pointBuckets[slot].last;
+                if (tail == 0) pointBuckets[slot].first = link;
+                else pointLinks[tail - 1].next = link;
+                pointBuckets[slot].last = link;
                 return;
             }
             long nx = (long)x1 - x0 + 1;
@@ -263,6 +305,14 @@ namespace Aaris.MapReview
             for (int xBin = x0; xBin <= x1; xBin++)
             for (int zBin = z0; zBin <= z1; zBin++)
             {
+                if (pointBuckets != null)
+                {
+                    int slot = GridOffset(xBin, zBin);
+                    if (slot < 0) continue;
+                    for (int link = pointBuckets[slot].first; link != 0; link = pointLinks[link - 1].next)
+                        AddCandidate(pointLinks[link - 1].index);
+                    continue;
+                }
                 System.Collections.Generic.List<int> list;
                 if (!buckets.TryGetValue(BucketKey(xBin, zBin), out list))
                     continue;

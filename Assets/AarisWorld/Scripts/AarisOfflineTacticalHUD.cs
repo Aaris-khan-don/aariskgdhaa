@@ -1312,7 +1312,7 @@ namespace Aaris.MapReview
                     runtimeGlooSites.Length - runtimeGlooSlotsUsed +
                     runtimeBonusSites.Length - runtimeBonusSlotsUsed + RoofCapacity;
                 if (medicalSites.Capacity < reservedCount) medicalSites.Capacity = reservedCount;
-                medicalSiteIndex = new AarisChunkSpatialIndex(reservedCount, 64d);
+                medicalSiteIndex = new AarisChunkSpatialIndex(reservedCount, 64d, islandPoints: true);
             }
             int end = medicalSites.Count;
 #if UNITY_ANDROID && !UNITY_EDITOR
