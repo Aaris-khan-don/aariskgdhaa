@@ -111,7 +111,11 @@ def grass_range_replay(source):
     stop = source.index("private void AppendPatch(", start)
     predicate = source.index("private static bool IsCollapsed(")
     return source[start:stop] + source[predicate:source.index(";", predicate) + 1] + """
-    record struct Vector3(float x, float y, float z);
+    record struct Vector3(float x, float y, float z) {
+        public static Vector3 one => new(1,1,1);
+        public static Vector3 operator -(Vector3 a, Vector3 b) => new(a.x-b.x,a.y-b.y,a.z-b.z);
+        public static Vector3 operator *(Vector3 a, float b) => new(a.x*b,a.y*b,a.z*b);
+    }
     static void CheckRootRange() {
         var rng = new Random(615);
         float Sample(float length) => (float)rng.NextDouble() * length;
@@ -150,6 +154,53 @@ def grass_range_replay(source):
         }
         if (full == 0 || empty == 0 || mixed == 0) throw new Exception("Missing patch case");
         Console.WriteLine($"GRASS_RANGE full={full} empty={empty} mixed={mixed} roots=3840000");
+    }
+"""
+
+
+def grass_plane_replay(source):
+    """Replay the production selector on flat and sloped patches, including diagonal cuts."""
+    start = source.index("private int CuttingPlane(")
+    stop = source.index("private static bool OutsidePlane(", start)
+    return source[start:stop] + """
+    record struct Bounds(Vector3 center, Vector3 extents);
+    record struct Plane(Vector3 normal, float distance) {
+        public float GetDistanceToPoint(Vector3 p) =>
+            normal.x*p.x + normal.y*p.y + normal.z*p.z + distance;
+    }
+    Plane[] planes = new Plane[4];
+    void CheckPatchPlanes() {
+        var rng = new Random(610);
+        float Sample(float n) => (float)rng.NextDouble() * n;
+        int skipped = 0, retained = 0, promoted = 0;
+        for (int i = 0; i < 20000; ++i) {
+            var c = new Vector3(Sample(2000)-1000, Sample(250), Sample(2000)-1000);
+            float half = 7.8125f, rise = i % 2 == 0 ? 0 : Sample(12);
+            float radius = RootMargin + Sample(4.73f);
+            var bounds = new Bounds(c, new Vector3(half+radius,rise+radius,half+radius));
+            for (int j = 0; j < 4; ++j) {
+                float yaw = Sample(6.28f), y = Sample(2)-1, h = Mathf.Sqrt(1-y*y);
+                var n = new Vector3(h*Mathf.Cos(yaw), y, h*Mathf.Sin(yaw));
+                // Deliberately order the nearest two by distance, NOT projected extent.
+                float d = j < 2 ? j*6 + Sample(5) : 30 + j;
+                planes[j] = new Plane(n, d - new Plane(n, 0).GetDistanceToPoint(c));
+            }
+            int first = CuttingPlane(bounds, radius, out int second);
+            if (first == 1) ++promoted;
+            for (int j = 0; j < 2; ++j) {
+                if (first == j || second == j) { ++retained; continue; }
+                ++skipped;
+                // Signed distance is affine, so its minimum is at a box corner.
+                for (int k = 0; k < 8; ++k) {
+                    var corner = new Vector3(c.x + ((k&1)==0 ? half : -half),
+                        c.y + ((k&2)==0 ? rise : -rise), c.z + ((k&4)==0 ? half : -half));
+                    if (planes[j].GetDistanceToPoint(corner) < 0)
+                        throw new Exception("Omitted a cutting plane");
+                }
+            }
+        }
+        if (skipped == 0 || promoted == 0 || retained == 0) throw new Exception("Missing plane case");
+        Console.WriteLine($"GRASS_PLANES skipped={skipped} retained={retained} promoted={promoted}");
     }
 """
 
@@ -207,7 +258,7 @@ class Replay {
     Slot[] scopeSlots;
     uint[] scopeUse;
     uint scopePass;
-    """ + selector + grass_range_replay(source) + """
+    """ + selector + grass_range_replay(source) + grass_plane_replay(source) + """
     int ReplayView(int capacity, int[] patches, int tiles) {
         scopeSlots = new Slot[capacity];
         scopeUse = new uint[capacity];
@@ -231,6 +282,7 @@ class Replay {
     static void Main() {
         CheckRootRange();
         var replay = new Replay();
+        replay.CheckPatchPlanes();
         int[] dense = { """ + ",".join(map(str, patches)) + """ };
         int misses = replay.ReplayView(57, dense, 1);
         Console.WriteLine($"SCOPE_CACHE direct=2908 bounded={misses}");
