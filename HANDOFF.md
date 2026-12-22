@@ -1,3 +1,11 @@
+## 2026-12-23 IST — #539 Android diagnostic attribution
+
+PR #539 head 1a9365c455256dec9cf9fdcae9f3d613531e0f0b on ff4b7aa5e0e44494ad82e91bb67a5f99d0a53b36, squash 4379869274f1b89965fc8eb4d7f5e08c8217a26e. Verified main tree c4630c7b58aaac91d64a9231c039b965d4792874 and both blobs. Head backup and mobile workflow passed. Conditional AI compile skipped. All three main push workflows passed.
+
+Analysis tools only. For 6 ms main, 38 ms render, 24 ms GPU the old analyzer suggested GPU despite CPU votes. Check the busier CPU thread and agreement with paired votes when supplied. The offline summary now retains separate plane, freefall, canopy, ground and overlapping action groups including peaks below 50 ms. Synthetic constant timing grid of 2016 windows, 284 false GPU indications before, zero after. Round-trip validation of 300 synthetic intervals and 201150 frames. 34 Android diagnostic Python tests passed. No fresh Editor or handset timings. Do not interpret as an FPS change.
+
+Selected terminal stale and Durable Objects request quota errors confirmed again. Sync of #526 and #539 remains unverified. Recheck selected host, queue, fresh heartbeat and completed pwd after recovery. Verify actual checkout, LFS and local content before safe fast-forward. Keep prior job identities. No power cycling. Then compare first forest landing with Play Again using matched chute timing, selectively preparing Mono HUD, rig and audio methods. Separately time observer Begin/End and setup, which forces Land before the soak controller meter is installed, and follow preceding native work around LoadedWarmup.
+
 ## 2026-12-23 IST — #526 hidden trajectory idle work
 
 Recovered [PR #526](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/526) at b0e561e17e345d190130af64290aa2ddcfebe867. Squashed onto 52d90173dc93b22844f3981266d475b6bc4735bb as ff4b7aa5e0e44494ad82e91bb67a5f99d0a53b36. GitHub confirmed merged and both blobs match on main. Two PR workflows, branch backup and all four main push workflows succeeded, including the runtime policy and streaming checks. The unrelated conditional AI compile job skipped. No APK.
