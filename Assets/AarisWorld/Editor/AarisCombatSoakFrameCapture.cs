@@ -23,7 +23,7 @@ namespace Aaris.MapReview.Editor
         {
             internal int frame, events, precedingEvents, workMask, damageLabels;
             internal Phase phase;
-            internal float cpuMs, intervalMs;
+            internal float cpuMs, intervalMs, controllerWallMs;
             internal long totalGc, observerGc, controllerGc, observerAllocations, controllerAllocations;
             internal bool directorEnabled;
         }
@@ -77,6 +77,7 @@ namespace Aaris.MapReview.Editor
         private readonly Func<int> activityFrame, activity, workMask, damageLabels;
         private readonly Func<bool> directorEnabled;
         private readonly EventHistory eventHistory = new EventHistory();
+        private readonly long[] controllerTicks = new long[16];
         private readonly int[] controllerFrames = new int[16];
         private readonly long[] controllerBytes = new long[16], controllerEvents = new long[16];
         private AarisCombatSoakAllocationScope allocationScope;
@@ -223,6 +224,11 @@ namespace Aaris.MapReview.Editor
                             ? (capture.controllerFrames[index] == row.frame ? capture.controllerBytes[index] : 0) : -1;
                         row.controllerAllocations = capture.controllerFrames[index] == row.frame
                             ? capture.controllerEvents[index] : 0;
+                        // Pair only the callback for this exact completed frame. Never
+                        // subtract it from the raw interval or profiler counters.
+                        row.controllerWallMs = capture.controllerFrames[index] == row.frame
+                            ? (float)(capture.controllerTicks[index] * (1000d / System.Diagnostics.Stopwatch.Frequency))
+                            : -1f;
                         capture.PeakControllerGc = Math.Max(capture.PeakControllerGc, row.controllerGc);
                         capture.PeakControllerAllocations = Math.Max(capture.PeakControllerAllocations, row.controllerAllocations);
                         if (!available) capture.CounterUnavailableFrames++;
@@ -313,11 +319,15 @@ namespace Aaris.MapReview.Editor
             }
         }
 
-        internal void RecordControllerAllocation(int frame, long bytes, long events)
+        internal void RecordController(int frame, long bytes, long events, long elapsedTicks)
         {
             int index = frame & 15;
             if (controllerFrames[index] != frame)
-            { controllerFrames[index] = frame; controllerBytes[index] = 0; controllerEvents[index] = 0; }
+            {
+                controllerFrames[index] = frame;
+                controllerBytes[index] = controllerEvents[index] = controllerTicks[index] = 0;
+            }
+            controllerTicks[index] += elapsedTicks;
             if (bytes < 0) controllerBytes[index] = -1;
             else if (controllerBytes[index] >= 0) controllerBytes[index] += bytes;
             controllerEvents[index] += events;
@@ -372,7 +382,7 @@ namespace Aaris.MapReview.Editor
             // including >20ms frames and the three-frame combat aftermath.
             using (var output = new StreamWriter(path, false))
             {
-                output.WriteLine("frame,phase,main_thread_ms,frame_interval_ms,total_gc_bytes,observer_gc_bytes,controller_gc_bytes,observer_gc_alloc_events,controller_gc_alloc_events,events,preceding_3_frame_events,work_mask,active_damage_labels,production_director_enabled,over_20ms");
+                output.WriteLine("frame,phase,main_thread_ms,frame_interval_ms,total_gc_bytes,observer_gc_bytes,controller_gc_bytes,observer_gc_alloc_events,controller_gc_alloc_events,events,preceding_3_frame_events,work_mask,active_damage_labels,production_director_enabled,over_20ms,controller_wall_ms");
                 for (int i = 0; i < Samples.Count; i++)
                 {
                     Sample row = Samples[i];
@@ -387,7 +397,9 @@ namespace Aaris.MapReview.Editor
                     output.Write(row.controllerAllocations); output.Write(','); output.Write(row.events); output.Write(',');
                     output.Write(row.precedingEvents); output.Write(','); output.Write(row.workMask); output.Write(',');
                     output.Write(row.damageLabels); output.Write(','); output.Write(row.directorEnabled ? 1 : 0); output.Write(',');
-                    output.WriteLine(row.cpuMs > 20f || row.intervalMs > 20f ? 1 : 0);
+                    output.Write(row.cpuMs > 20f || row.intervalMs > 20f ? 1 : 0); output.Write(',');
+                    output.WriteLine(row.controllerWallMs >= 0f
+                        ? row.controllerWallMs.ToString("F4", CultureInfo.InvariantCulture) : "UNAVAILABLE");
                 }
             }
         }
