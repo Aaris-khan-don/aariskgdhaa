@@ -1,3 +1,13 @@
+## 2026-12-23 IST — #526 hidden trajectory idle work
+
+Recovered [PR #526](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/526) at b0e561e17e345d190130af64290aa2ddcfebe867. Squashed onto 52d90173dc93b22844f3981266d475b6bc4735bb as ff4b7aa5e0e44494ad82e91bb67a5f99d0a53b36. GitHub confirmed merged and both blobs match on main. Two PR workflows, branch backup and all four main push workflows succeeded, including the runtime policy and streaming checks. The unrelated conditional AI compile job skipped. No APK.
+
+The hidden HUD and LateUpdate could clear the same trajectory twice per flight frame. Disable the line before shader lookup and return immediately on zero visible points after resetting the timer. The six frag checks failed one case on #535 and passed on the integrated files. Five temporary mutations rejected. Rechecked prior isolated Unity 6000.3.26f1 Editor evidence for this patch, 323 checks passed. Warm median ns per call, 16 batches each, idle 56.15 to 13.58, flight with extra reset 103.88 to 17.02. No timed allocations. No fresh Unity or Android comparison. No claim about whole-frame improvement.
+
+Sync pending. Provider restart #538 reached Available but terminal recovery failed. Current Worker telemetry confirmed Durable Objects request quota errors. Do not repeat power cycling. After daily reset recheck selected target, generation, pauses and jobs, then confirm fresh heartbeat and completed pwd. Check status, staged, unstaged and untracked content hashes and LFS before safe fast-forward to verified main and again afterwards. Recheck Editor and license. Previous clean #535 evidence is historical only.
+
+Next compare cold versus prepared Mono methods in isolated combat soak and obtain Android first and repeated lethal shot traces plus three frames. Rechecked #535 captures, PlayerElimination cost 0.56–0.57 ms on first and repeat. Fall setup and loot dominated the cold difference. No kill or following sample above 20 ms. Keep damage, removal and cues synchronous pending evidence.
+
 ## 2026-12-23 IST — #535 crossing between nearby crates
 
 [PR #535](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/535), head 075b32a4cce8c88022c6259b20da9f5c6fffdc19 on 2173b88277edd0893562add93a250ee33374e6a9, squash 52d90173dc93b22844f3981266d475b6bc4735bb. Verified GitHub merged state, both blobs and the integrated tree ed0f671a600b7112fc3085c3205404e2d68dbc42. Selected checkout fast-forwarded, HEAD and origin/main equal to live main, staged, unstaged and untracked hashes unchanged and clean. All 2020 LFS payloads verified by size and SHA256 (4503726352 bytes). Three PR workflows and branch backup passed, historical branch-specific compile gate skipped. No APK.
