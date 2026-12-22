@@ -3144,10 +3144,7 @@ namespace Aaris.MapReview
             float widthMetres = fitted.width;
             bool importedCar = fitted.imported;
             var motor = root.AddComponent<AarisVehicleMotor>();
-            motor.Configure(record.type.id, record.type.maxSpeedMetres, record.type.massKg);
-            motor.ConfigureHandling(record.type.drivetrain,
-                record.type.tyreGripScale, record.type.suspensionScale,
-                record.type.steeringScale, record.type.suspensionTravelScale);
+            motor.ConfigureForSpawn(record.type);
             // After the mesh is recentered to local Y=.48, its size remains
             // valid in chassis space at every road yaw. Align physical shell
             // and wheels to the visible type instead of a generic sedan.

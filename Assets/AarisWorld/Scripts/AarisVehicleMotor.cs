@@ -604,6 +604,17 @@ namespace Aaris.MapReview
         }
 
         public void Configure(string id, float maxSpeedMetres, float kilograms)
+            => ConfigureChassis(id, maxSpeedMetres, kilograms, 1f, 1f, 1f);
+
+        internal void ConfigureForSpawn(AarisVehicleType type)
+        {
+            SetHandlingProfile(type.drivetrain, type.tyreGripScale, type.suspensionScale,
+                type.steeringScale, type.suspensionTravelScale, out float springScale, out float travelScale);
+            ConfigureChassis(type.id, type.maxSpeedMetres, type.massKg, springScale, travelScale, tyreCompoundMultiplier);
+        }
+
+        private void ConfigureChassis(string id, float maxSpeedMetres, float kilograms,
+            float springScale, float travelScale, float grip)
         {
             VehicleId = id;
             topSpeed = Mathf.Clamp(maxSpeedMetres, 16f, 28f);
@@ -631,10 +642,21 @@ namespace Aaris.MapReview
             impactShell = shell;
             shell.center = new Vector3(0f, .52f, 0f);
             shell.size = new Vector3(1.85f, 1.03f, 3.85f);
-            CreateWheel(0, -.84f, 1.38f);
-            CreateWheel(1, .84f, 1.38f);
-            CreateWheel(2, -.84f, -1.38f);
-            CreateWheel(3, .84f, -1.38f);
+            // All four wheels share this chassis profile. Compute the final values
+            // before touching PhysX so no intermediate suspension has to be read back.
+            float massScale = Mathf.Clamp(body.mass / 1500f, .55f, 1.55f);
+            var spring = new JointSpring
+            {
+                spring = 32000f * massScale,
+                damper = 4200f * massScale,
+                targetPosition = .5f
+            };
+            TuneSpring(ref spring, springScale, travelScale);
+            float travel = Mathf.Clamp(.24f * travelScale, .18f, .31f);
+            CreateWheel(0, -.84f, 1.38f, spring, travel, grip);
+            CreateWheel(1, .84f, 1.38f, spring, travel, grip);
+            CreateWheel(2, -.84f, -1.38f, spring, travel, grip);
+            CreateWheel(3, .84f, -1.38f, spring, travel, grip);
             appliedDriveTorque = appliedBrakeTorque = appliedSteeringAngle = float.NaN;
             appliedServiceBrakeDirection = 0;
             // Two/three PhysX vehicle substeps stabilize tyre/suspension forces
@@ -662,16 +684,8 @@ namespace Aaris.MapReview
             float suspensionTravelScale = 1f)
         {
             if (body == null || wheels[0] == null) return;
-            frontDriveFraction = string.Equals(drivetrain, "FWD",
-                StringComparison.OrdinalIgnoreCase) ? 1f :
-                string.Equals(drivetrain, "AWD",
-                StringComparison.OrdinalIgnoreCase) ? .46f : 0f;
-            tyreCompoundMultiplier = SafeHandlingScale(tyreGrip, .88f, 1.12f);
-            steeringResponseMultiplier = SafeHandlingScale(
-                steeringResponse, .78f, 1.16f);
-            float springScale = SafeHandlingScale(suspension, .86f, 1.18f);
-            float travelScale = SafeHandlingScale(
-                suspensionTravelScale, .82f, 1.25f);
+            SetHandlingProfile(drivetrain, tyreGrip, suspension, steeringResponse,
+                suspensionTravelScale, out float springScale, out float travelScale);
             for (int i = 0; i < wheels.Length; i++)
             {
                 WheelCollider wheel = wheels[i];
@@ -683,9 +697,7 @@ namespace Aaris.MapReview
                 wheel.suspensionDistance = Mathf.Clamp(
                     wheel.suspensionDistance * travelScale, .18f, .31f);
                 JointSpring spring = wheel.suspensionSpring;
-                spring.spring *= springScale / Mathf.Sqrt(travelScale);
-                spring.damper *= Mathf.Sqrt(springScale);
-                spring.damper /= Mathf.Sqrt(travelScale);
+                TuneSpring(ref spring, springScale, travelScale);
                 wheel.suspensionSpring = spring;
                 WheelFrictionCurve forwardGrip = wheel.forwardFriction;
                 forwardGrip.stiffness = BaseForwardGripStiffness *
@@ -699,10 +711,32 @@ namespace Aaris.MapReview
             appliedDriveTorque = float.NaN;
         }
 
+        private void SetHandlingProfile(string drivetrain, float tyreGrip, float suspension,
+            float steeringResponse, float suspensionTravelScale, out float springScale, out float travelScale)
+        {
+            frontDriveFraction = string.Equals(drivetrain, "FWD",
+                StringComparison.OrdinalIgnoreCase) ? 1f :
+                string.Equals(drivetrain, "AWD",
+                StringComparison.OrdinalIgnoreCase) ? .46f : 0f;
+            tyreCompoundMultiplier = SafeHandlingScale(tyreGrip, .88f, 1.12f);
+            steeringResponseMultiplier = SafeHandlingScale(
+                steeringResponse, .78f, 1.16f);
+            springScale = SafeHandlingScale(suspension, .86f, 1.18f);
+            travelScale = SafeHandlingScale(
+                suspensionTravelScale, .82f, 1.25f);
+        }
+
+        private static void TuneSpring(ref JointSpring spring, float springScale, float travelScale)
+        {
+            spring.spring *= springScale / Mathf.Sqrt(travelScale);
+            spring.damper *= Mathf.Sqrt(springScale);
+            spring.damper /= Mathf.Sqrt(travelScale);
+        }
+
         private static readonly string[] WheelNames =
             { "PhysicsWheel_0", "PhysicsWheel_1", "PhysicsWheel_2", "PhysicsWheel_3" };
 
-        private void CreateWheel(int index, float x, float z)
+        private void CreateWheel(int index, float x, float z, JointSpring spring, float travel, float grip)
         {
             var anchor = new GameObject(WheelNames[index]);
             anchor.transform.SetParent(transform, false);
@@ -710,33 +744,22 @@ namespace Aaris.MapReview
             var wheel = anchor.AddComponent<WheelCollider>();
             wheel.radius = WheelRadius;
             wheel.mass = 24f;
-            wheel.suspensionDistance = .24f;
+            wheel.suspensionDistance = travel;
             wheel.wheelDampingRate = .32f;
-            // Keep suspension response consistent across the 850-2300 kg
-            // vehicle catalog. Unity's WheelCollider spring/damper forces are
-            // mass-proportional; fixed values make light cars harsh and heavy
-            // cars float/bounce. Scale only once at construction time.
-            float massScale = Mathf.Clamp(
-                body != null ? body.mass / 1500f : 1f, .55f, 1.55f);
-            wheel.suspensionSpring = new JointSpring
-            {
-                spring = 32000f * massScale,
-                damper = 4200f * massScale,
-                targetPosition = .5f
-            };
-            WheelFrictionCurve forwardGrip = wheel.forwardFriction;
+            wheel.suspensionSpring = spring;
+            WheelFrictionCurve forwardGrip = default;
             forwardGrip.extremumSlip = .36f;
             forwardGrip.extremumValue = 1.2f;
             forwardGrip.asymptoteSlip = .83f;
             forwardGrip.asymptoteValue = .83f;
-            forwardGrip.stiffness = BaseForwardGripStiffness;
+            forwardGrip.stiffness = BaseForwardGripStiffness * grip;
             wheel.forwardFriction = forwardGrip;
-            WheelFrictionCurve sideGrip = wheel.sidewaysFriction;
+            WheelFrictionCurve sideGrip = default;
             sideGrip.extremumSlip = .28f;
             sideGrip.extremumValue = 1.2f;
             sideGrip.asymptoteSlip = .7f;
             sideGrip.asymptoteValue = .85f;
-            sideGrip.stiffness = BaseSideGripStiffness;
+            sideGrip.stiffness = BaseSideGripStiffness * grip;
             wheel.sidewaysFriction = sideGrip;
             surfaceGripMultipliers[index] = 1f;
             // An initially sleeping, unoccupied car still needs parking brakes.

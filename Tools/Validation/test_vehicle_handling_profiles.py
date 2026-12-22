@@ -26,9 +26,22 @@ class TestHandlingProfiles(unittest.TestCase):
    self.assertTrue(.88<=v['tyreGripScale']<=1.12)
    self.assertTrue(.86<=v['suspensionScale']<=1.18)
    self.assertTrue(.78<=v['steeringScale']<=1.16)
-  self.assertIn('motor.ConfigureHandling(record.type.drivetrain,',W)
+  self.assertIn('motor.ConfigureForSpawn(record.type);',W)
+  self.assertIn('SetHandlingProfile(type.drivetrain, type.tyreGripScale, type.suspensionScale,',M)
   self.assertIn('spring.damper *= Mathf.Sqrt(springScale)',M)
   self.assertIn('tyreCompoundMultiplier * multiplier',M)
+ def test_spawn_writes_final_wheel_profile_once(self):
+  finish=W.split('private bool FinishVehicle(',1)[1].split('private bool TryReuseParkedVehicle(',1)[0]
+  self.assertEqual(finish.count('motor.ConfigureForSpawn(record.type);'),1)
+  self.assertNotIn('motor.ConfigureHandling(',finish)
+  self.assertLess(finish.index('motor.ConfigureForSpawn('),finish.index('motor.FitShellAndWheelbase('))
+  create=M.split('private void CreateWheel(',1)[1].split('public void FitShellAndWheelbase(',1)[0]
+  for field in ('suspensionSpring','suspensionDistance','forwardFriction','sidewaysFriction'):
+   self.assertEqual(create.count('wheel.'+field),1,field)
+   self.assertIn('wheel.'+field+' = ',create)
+  self.assertIn('wheel.brakeTorque = ParkingBrakeTorque;',create)
+  self.assertIn('wheel.suspensionSpring = spring;',create)
+  self.assertIn('wheel.suspensionDistance = travel;',create)
  def test_torque_conservation_and_safety(self):
   for fraction in (0,.46,1):
    for torque in (-700,0,1500):
