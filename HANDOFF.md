@@ -1,3 +1,13 @@
+## 2026-12-22 — Vehicle body and wheel mesh reads
+
+[PR #525](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/525) tested head 7f2d1f4e3fccb7c5af73c219650d0c8111599454 on 776e81ba006f5781fd3f6894672550aa8707fa87, squash 7e4d94acbb88edc76ebc7733764f2e79a7d045f4. Verified five files and tree 1280c89b0e0f4a6199189f18bd99e276599ddfd6 on a clean fast-forward of the selected checkout, local HEAD and origin/main matched live main. Verified all 2,020 LFS payloads by SHA256 (4,503,726,352 bytes). One branch and eight PR workflows passed. All 11 main workflows passed after retrying only the wheel-name job that timed out during Mono download.
+
+TryGetVisualBoundsLocal reads each sharedMesh once per element, skips hidden skins before fetching geometry and keeps no cross-query references. The new fixture rejected the original method. 80 queries read the monitored static mesh 240 → 80 times, visible skin 160 → 80 and disabled skin 160 → 0. 346 managed checks, 223 Python tests across 48 vehicle suites, vehicle system and mobile hotpaths passed. Reran the three changed Python suites on the hydrated checkout.
+
+Unity 6000.3.26f1 headless Editor in a disposable project, extracted methods from #523 and #525, five Authored FBXs, 25 body/wheel queries per set, 236 exact comparisons across yaw and renderer visibility. After 40 warm sets each, 8 ABBA cycles with 100 sets per batch. Median batch means 64.695 → 61.544 µs per set, maximum batch means 66.155 → 68.422 µs. Zero measured managed allocations in either timed loop. This does not explain a multi-ms cold spike or establish handset performance. The merged checkout passed the streaming admission fixture with 63,153 Android-policy checks and 615 checks each for the Editor and desktop branches. No APK, no full scene or mobile capture on #525.
+
+Keep #524 Editor compilation work separate. Next prioritize the natural first landing versus Play Again, comparing first vehicle activation, loot, HUD and motor callbacks against the later +32-frame peak. Use actual Android markers for IL2CPP attribution.
+
 ## 2026-12-22 — #523 release OPEN on moving out of reach
 
 [PR #523](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/523) merged as 776e81ba006f5781fd3f6894672550aa8707fa87. Tested f04c793c183f0e135ea79a0630f5ccb82290c697 on f8a746a1e6fd7d63fd128576f5532b2971aab96e. Verified all four blobs and tree 21ecf90deed5e9152227c953b8a7e24ad439d56f. Two branch and three PR workflows passed, historical native gate skipped by branch filter, all six main workflows passed. Existing selected checkout safely advanced ff-only. HEAD, origin/main and live main matched with unchanged clean manifests and all 2020 LFS SHA256 hashes verified (4503726352 bytes).
