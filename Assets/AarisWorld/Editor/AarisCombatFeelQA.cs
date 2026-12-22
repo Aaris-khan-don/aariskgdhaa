@@ -590,6 +590,7 @@ namespace Aaris.MapReview.Editor
             gun.Configure(shotgun, 213u);
             var block = new MaterialPropertyBlock();
             var parts = ice.GetComponentsInChildren<Renderer>();
+            long initialTints = AarisGlooWallHealth.DamageTintCount;
             for (int shot = 1; shot <= 2; shot++)
             {
                 Set(gun, "nextFire", Time.time - .01f);
@@ -599,6 +600,8 @@ namespace Aaris.MapReview.Editor
                 int passes = (int)Read(wall, "damageTintPasses");
                 report.AppendLine($"ICE_PELLETS shot={shot} hp={wall.CurrentHealth} passes={passes}");
                 Check(passes == shot, "One tint per discharge on a single wall");
+                Check(AarisGlooWallHealth.DamageTintCount - initialTints == shot,
+                    "The soak sees exactly one completed tint per shot");
                 foreach (var part in parts)
                 {
                     var layers = part.sharedMaterials;
@@ -630,6 +633,8 @@ namespace Aaris.MapReview.Editor
             Check(gun.TryFire(camera, actor) && wall.CurrentHealth == 0f &&
                 !(bool)Read(wall, "initialized") && (int)Read(wall, "damageTintPasses") == 3,
                 "Lethal pellet retires cover immediately without a stale tint");
+            Check(AarisGlooWallHealth.DamageTintCount - initialTints == 3,
+                "Direct damage counts once, reuse and lethal pellets add no tint");
             ice.SetActive(false);
         }
 

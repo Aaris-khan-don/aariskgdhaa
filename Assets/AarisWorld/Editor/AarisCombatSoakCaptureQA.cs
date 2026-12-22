@@ -140,6 +140,11 @@ namespace Aaris.MapReview.Editor
                 long gun = offset == 0 ? 0 : offset % 4 == 0 ? ticks / 4 : -1;
                 capture.RecordController(frame, allocation.bytes, allocation.events, ticks, player, gun);
                 capture.RecordController(frame, 0, 0, 0);
+                // An immediate tint can take zero ticks. Follow a multiple
+                // tint shot with a no-tint discharge, then wrap the ring.
+                if (offset == 0) capture.RecordAcceptedPlayerShot(frame, 1, 1, 0);
+                if (offset == 4) capture.RecordAcceptedPlayerShot(frame, 2, 2, ticks / 8);
+                if (offset == 8) capture.RecordAcceptedPlayerShot(frame, 3, 0, 0);
             }
             knownBytes[offset] = retainedProbe.Length;
             knownEvents[offset] = allocation.events;
@@ -178,10 +183,15 @@ namespace Aaris.MapReview.Editor
                     offset == 0 ? 0f : (float)((knownTicks[offset] / 4) * msPerTick);
                 Check(Math.Abs(row.playerFireWallMs - playerMs) < .0001f &&
                     Math.Abs(row.tryFireWallMs - gunMs) < .0001f, "FIRE_WALL_TIME_MISALIGNED");
+                int passes = offset == 0 ? 1 : offset == 4 ? 2 : 0;
+                float tintMs = offset == 0 ? 0f : offset == 4 ? (float)((knownTicks[offset] / 8) * msPerTick) : -1f;
+                Check(row.glooTintPasses == passes && Math.Abs(row.glooTintMs - tintMs) < .0001f,
+                    "GLOO_TINT_TIME_MISALIGNED");
+                int expectedEvents = ProbeEvent | (offset == 0 || offset == 4 || offset == 8 ? 2 : 0);
                 long expected = knownBytes[offset];
                 if ((offset & 1) == 0)
                 {
-                    Check(expected >= ProbeBytes && knownEvents[offset] == 1 && row.events == ProbeEvent &&
+                    Check(expected >= ProbeBytes && knownEvents[offset] == 1 && row.events == expectedEvents &&
                         row.totalGc >= expected && row.totalGc < expected + ProbeBytes / 2,
                         "ALLOCATION_COUNTER_OR_EVENT_NOT_ALIGNED_TO_PROBE_FRAME");
                     pulses++;
