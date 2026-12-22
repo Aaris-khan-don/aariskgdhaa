@@ -22,6 +22,7 @@ namespace Aaris.MapReview.Editor
         private static readonly string Output = Path.Combine(Path.GetTempPath(), "aaris-combat-health-qa");
         private static StringBuilder report;
         private static bool runtimeError;
+        private static int defeatMessages, defeatStacks;
         private delegate void Elimination(GameObject killer, GameObject victim);
 
         static AarisCombatHealthConsistencyQA() { EditorApplication.update += Tick; }
@@ -92,6 +93,11 @@ namespace Aaris.MapReview.Editor
         }
         private static void Log(string message, string stack, LogType type)
         {
+            if (type == LogType.Log && message == "Aaris offline combat: combatant defeated.")
+            {
+                defeatMessages++;
+                if (!string.IsNullOrEmpty(stack)) defeatStacks++;
+            }
             if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert)
                 runtimeError = true;
         }
@@ -535,7 +541,18 @@ namespace Aaris.MapReview.Editor
             health.Damaged += (changed, loss, attacker) => { hits++; totalLoss += loss; };
             health.Died += changed => deaths++;
 
-            float outerLoss = Hit(health, 10f, firstAttacker);
+            defeatMessages = defeatStacks = 0;
+            var previousTrace = Application.GetStackTraceLogType(LogType.Log);
+            float outerLoss;
+            try
+            {
+                Application.SetStackTraceLogType(LogType.Log, StackTraceLogType.ScriptOnly);
+                outerLoss = Hit(health, 10f, firstAttacker);
+                Check(defeatMessages == 1 && defeatStacks == 0 &&
+                    Application.GetStackTraceLogType(LogType.Log) == StackTraceLogType.ScriptOnly,
+                    "Nested lethal hit logs once without a stack or changing other log traces");
+            }
+            finally { Application.SetStackTraceLogType(LogType.Log, previousTrace); }
             Check(Mathf.Approximately(outerLoss, 10f) && Mathf.Approximately(innerLoss, 190f) &&
                 Mathf.Approximately(totalLoss, 200f) && hits == 2,
                 "Nested hits each return and publish only their own accepted HP loss");
@@ -660,6 +677,7 @@ namespace Aaris.MapReview.Editor
         private static void CheckFlightWithoutVisual(Transform root, bool autoEject)
         {
             var scenario = Child(root, "Aircraft boundary fixture");
+            int previousFrameRate = Application.targetFrameRate;
             try
             {
                 var camera = Child(scenario.transform, "Flight camera").AddComponent<Camera>();
@@ -667,6 +685,10 @@ namespace Aaris.MapReview.Editor
                 var actor = Child(scenario.transform, "Aerial player");
                 actor.SetActive(false);
                 var drop = actor.AddComponent<AarisOfflineDrop>();
+                // OnAction rejects inactive players. Let the required motor finish
+                // Awake with this fixture's camera before installing flight state.
+                Set(actor.GetComponent<AarisThirdPersonPlayer>(), "followCamera", camera);
+                actor.SetActive(true);
                 var capsule = actor.GetComponent<CharacterController>();
                 capsule.enabled = false;
                 var aircraft = Child(scenario.transform, "Cosmetic aircraft");
@@ -696,6 +718,7 @@ namespace Aaris.MapReview.Editor
             finally
             {
                 Object.DestroyImmediate(scenario);
+                Application.targetFrameRate = previousFrameRate;
             }
         }
 

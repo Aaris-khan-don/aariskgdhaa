@@ -228,10 +228,11 @@ namespace Aaris.MapReview
             if (appliedLoss > 0f) DamageReceived?.Invoke(this, notice);
             if (!becameDead) return appliedLoss;
             Died?.Invoke(this);
-            // Elimination logs should not capture stack traces for up to 100 bots
-            // in a production Android match. Keep development diagnostics.
+            // Keep the development event without walking the damage stack for
+            // every elimination. Warnings and errors retain their normal traces.
             if (Debug.isDebugBuild)
-                Debug.Log("Aaris offline combat: combatant defeated.");
+                Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, this,
+                    "Aaris offline combat: combatant defeated.", Array.Empty<object>());
             return appliedLoss;
         }
 
