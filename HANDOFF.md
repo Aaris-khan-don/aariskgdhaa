@@ -1,3 +1,13 @@
+## 2026-12-22 — Player discharge and ice damage timing
+
+[PR #488](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/488) merged 77ec65223e9f6fc9036660f1ff695d80e50a7c6d on 40761c5774eff9b1d67643fffe4f0aed425d591b as c8a34adec67164e802bd27bbc1c11d68b61ed67e. Verified the merged tree and five file hashes, clean selected checkout fast-forwarded, 2,020 LFS payloads. Four PR workflows, two branch pushes and seven main push workflows passed. Unity CombatSoakCaptureQA alignment, CombatFeelQA, FullSceneCombatSoak, MobileHitchCaptureQA, mobile hotpath checks and 254 Python tests passed. No APK.
+
+Unity 6000.3.26f1, compact 100-bot 20 s Loaded windows. Baseline then two diagnostic runs, 71 / 66 / 88 discharges. Frame interval ms p50 16.668 / 16.667 / 16.668, p95 17.842 / 16.727 / 16.729, p99 21.649 / 16.766 / 16.765, worst 43.729 / 18.669 / 19.709. Of 1197 / 1201 / 1200 frames, 619 / 602 / 609 strictly over 1000/60, 24 / 0 / 0 over 20, none over 50 or 100. Mean GC B 179 / 182 / 188. Different encounters and host load, no speedup inference.
+
+AarisGlooWallHealth.FlushDamageTint now has a development Profiler marker and the Editor soak records per-discharge count and wall time. 5 and 2 tinted shots. First tint 2.5157 / 3.6311 ms within TryFire 5.8577 / 7.0234 ms, both event mask 2050 and 21,360 B whole-frame GC. Repeats 0.0116–0.0149 ms. In an isolated headless test the first material color read took 8.77 ms, versus 0.089 ms in software GL with two prior renders. Device causality unresolved. Keep art and timing intact.
+
+Next isolate first kill with loot (2946) and following frame. TryFire 28.4658 / 7.3493 / 11.7268 ms, both instrumented first kills had zero tint. Later kills took 0.5383–1.7115 ms. All three first kills had 16 controller allocation events and 908 B whole-frame GC, later kills 8 events and 580 B. The baseline first kill and following frame lasted 36.08 and 43.73 ms. Compare kill, nonlethal hit and subsequent kills, separating synchronous damage/death, HUD, crate activation and deferred work. Android GPU, thermal, touch latency and repeat-match evidence outstanding.
+
 ## 2026-12-22 — Hidden outdoor rival movement
 
 [PR #486](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/486) merged c00d372a8d98b2ebc43e1e1f3b5d1b2509166066 on 444f52ac48bced8ebe06561d5dc517c0fb3b294b as e1755bb90f6132e0b639fc9144f1d9d09fe11fe0. Confirmed the merge tree and all four blobs. Clean selected checkout and origin/main at 40761c5774eff9b1d67643fffe4f0aed425d591b after #487, no tracked or untracked edits, all 2,020 LFS payloads verified. Five PR checks passed, unrelated gunplay feature gate skipped by its branch filter, two branch and seven merge push workflows passed. No APK.
