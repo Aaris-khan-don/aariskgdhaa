@@ -37,15 +37,21 @@ namespace Aaris.MapReview
             entries.Add(new Sample(x, z, margin));
         }
 
+        internal static void CellRange(float center, float halfExtent, out int first, out int last)
+        {
+            // Match the grouping in the strict test below. A blocking tree's
+            // distance rounds below this reach, so its coordinate lies inside
+            // the inclusive rounded endpoints, even on a negative cell seam.
+            float reach = halfExtent + MaximumMargin;
+            first = Cell(center - reach);
+            last = Cell(center + reach);
+        }
+
         internal bool Blocks(float x, float z, float halfX, float halfZ)
         {
-            // Expand by the largest authored tree margin, then one guard cell
-            // for float rounding at cell edges. Keep the original strict <
-            // test below: broadphase candidates never become false obstacles.
-            int firstX = Cell(x - halfX - MaximumMargin) - 1;
-            int lastX = Cell(x + halfX + MaximumMargin) + 1;
-            int firstZ = Cell(z - halfZ - MaximumMargin) - 1;
-            int lastZ = Cell(z + halfZ + MaximumMargin) + 1;
+            if (cells.Count == 0) return false;
+            CellRange(x, halfX, out int firstX, out int lastX);
+            CellRange(z, halfZ, out int firstZ, out int lastZ);
             for (int cx = firstX; cx <= lastX; cx++)
                 for (int cz = firstZ; cz <= lastZ; cz++)
                 {

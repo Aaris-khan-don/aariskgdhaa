@@ -76,6 +76,37 @@ internal static class TreeClearanceIndexTests
         Equal(invalid, bad, 0, 0, 20, 20);
     }
 
+    private static void TightCellRanges()
+    {
+        // A small footprint inside one cell should not visit its eight neighbours.
+        foreach (float center in new[] { -48f, -16f, 16f, 48f })
+        {
+            AarisTreeClearanceIndex.CellRange(center, 8f, out int first, out int last);
+            if (first != last || first != (int)Math.Floor(center / 32f))
+                throw new Exception("Redundant cells around an interior footprint");
+        }
+
+        // Place one tree immediately on either side of every island grid line.
+        // Check both axes with a second coordinate fixed inside the footprint.
+        const float seamStep = 1f / 16384f; // One float spacing at 992 m.
+        for (int cell = -31; cell <= 31; ++cell)
+        foreach (float shift in new[] { -seamStep, 0f, seamStep })
+        {
+            float tree = 32f * cell + shift;
+            var trees = new List<Tree>();
+            var index = new AarisTreeClearanceIndex();
+            Insert(index, trees, tree, tree, 3.8f);
+            foreach (float half in new[] { 3f, 8.1915f, 12.2f, 37.35534f })
+            foreach (int sign in new[] { -1, 1 })
+            foreach (float step in new[] { -2f * seamStep, 0f, 2f * seamStep })
+            {
+                float center = tree + sign * (half + 3.8f) + step;
+                Equal(index, trees, center, tree, half, 3f);
+                Equal(index, trees, tree, center, 3f, half);
+            }
+        }
+    }
+
     private static void ForestParityAndWork()
     {
         var rng = new Random(20261119);
@@ -115,7 +146,7 @@ internal static class TreeClearanceIndexTests
         foreach (IList bucket in cells.Values)
         { stored += bucket.Count; largestCell = Math.Max(largestCell, bucket.Count); }
         if (stored != trees.Count) throw new Exception("Tree snapshot lost samples");
-        // Largest footprint queries at most 6x6 cells including guards.
+        // Keep the original conservative six-cell bound for this density check.
         if (largestCell * 36 >= trees.Count)
             throw new Exception("Sparse forest broadphase did not reduce candidate work");
 
@@ -146,6 +177,7 @@ internal static class TreeClearanceIndexTests
                 hashes.Add(AarisSpatialCellComparer.Instance.GetHashCode(((long)x << 32) | (uint)z) & int.MaxValue);
         if (hashes.Count < 4000) throw new Exception("Grid hash clustering: " + hashes.Count);
         Boundaries();
+        TightCellRanges();
         ForestParityAndWork();
         Console.WriteLine("TREE_CLEARANCE_PRODUCTION_CS_PASS comparisons=" + checks);
         Console.WriteLine("Algorithm evidence only; not Unity Play Mode or Android FPS.");
