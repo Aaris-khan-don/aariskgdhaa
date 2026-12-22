@@ -102,6 +102,23 @@ class AndroidFragVisualPool(unittest.TestCase):
                         notify.index("if (AddExplosion(position, radius) >= 0)"))
 
 
+    def test_idle_trajectory_reset_skips_native_state_reads(self):
+        source = (ROOT / "Assets/AarisWorld/Scripts/AarisGrenadeTrajectory.cs").read_text()
+        awake = source.split("private void Awake()", 1)[1].split("private void LateUpdate()", 1)[0]
+        self.assertLess(awake.index("arc.enabled = false;"), awake.index("if (shader == null)"))
+        self.assertIn("impact.SetActive(false);", awake)
+        refresh = source.split("public void RefreshPreview()", 1)[1].split("private bool BlockedRelease", 1)[0]
+        self.assertLess(refresh.index("VisiblePointCount = used;"), refresh.index("arc.enabled = true;"))
+        self.assertLess(refresh.index("VisiblePointCount = used;"), refresh.index("impact.SetActive(HasImpact);"))
+        reset = source.split("public void ResetForNewMatch()", 1)[1].split("private void HidePreview()", 1)[0]
+        self.assertLess(reset.index("nextRefresh = 0f;"), reset.index("HidePreview();"))
+        hide = source.split("private void HidePreview()", 1)[1].split("private void OnDisable()", 1)[0]
+        guard = hide.index("if (VisiblePointCount == 0) return;")
+        for token in ("arc != null", "impact != null", "arc.enabled = false;",
+                      "impact.SetActive(false);", "HasImpact = false;",
+                      "VisiblePointCount = 0;", "PredictedImpact = Vector3.zero;"):
+            self.assertGreater(hide.index(token), guard)
+
     def test_reused_grenade_releases_old_ignored_owner(self):
         launch = FRAG.split("private void Launch(", 1)[1].split("private void ClearIgnoredThrower(", 1)[0]
         clear = FRAG.split("private void ClearIgnoredThrower(", 1)[1].split("private void Update()", 1)[0]
