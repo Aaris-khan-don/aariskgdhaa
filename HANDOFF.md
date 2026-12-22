@@ -1,3 +1,7 @@
+## 2026-12-22 — First vehicle physics setup in progress
+
+Following #490 on 576f34b88f7fa1c6b04c28c39c125e09ae1f5604, testing one-pass final suspension and grip initialization in AarisVehicleWorld.FinishVehicle and AarisVehicleMotor plus rolling QA and vehicle guards. Avoid duplicate edits. Three failing checks reproduced on old source, targeted tests green with the change. Comparing old and new setup, fit and first physics simulation in disposable Unity. Native timing and correctness, scene, PR checks and merge pending. No device claims.
+
 ## 2026-12-22 — #496 active validation, do not duplicate
 
 [PR #496](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/496) ready head 6a9a6d7474b236d1598190e61c372e0802301edf on fa5adaea6f36fed45c37981c7dce0217d8d3faca. Three PR checks and two push workflows passed. Current integration on 576f34b88f7fa1c6b04c28c39c125e09ae1f5604 tree 82ebdaa5b1931b81942ccaf44afcbff80333653d passed 375 source tests and the C# flight suite. Existing machine shutdown interrupted the integration soak. Terminal and local hashes recovered. Rebuilding disposable tests. Keep a single Unity run. Pending strict software GL and repeated soak, then merge and sync. First 30 Hz GL caught a swing boot at -40.097 mm vs -40 mm cutoff. Control -35.097 mm at a different animation sample. Subsequent software rasterizer stalled. No test limits changed.
