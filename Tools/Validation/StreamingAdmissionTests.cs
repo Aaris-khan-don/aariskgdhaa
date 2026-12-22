@@ -1656,6 +1656,67 @@ internal static class StreamingAdmissionTests
         Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Right lift left a stale fence");
     }
 
+    // Run the production fallback with controlled catalog and inventory results.
+    private sealed class EmergencyStarter
+    {
+        private sealed class AarisWeaponState
+        {
+            internal AarisWeaponState(object spec, uint seed) { }
+        }
+        private static class AarisWeaponCatalog
+        {
+            internal static object Select(ref uint rng, bool premium) => new object();
+        }
+        private static class Debug { internal static void LogWarning(string text) { } }
+        private sealed class Inventory
+        {
+            internal bool HasAnyGun, accept;
+            internal int attempts;
+            internal bool TryPickup(AarisWeaponState state, out AarisWeaponState previous)
+            {
+                attempts++;
+                previous = null;
+                HasAnyGun = accept;
+                return accept;
+            }
+        }
+        private readonly Inventory inventory = new Inventory();
+        private bool starterLootSettled;
+        private float starterUnarmedSince = 1f;
+        private uint rng = 42, matchSeed = 42;
+        private int playerPickupFrame = -1;
+        private void Equip() { /* EMERGENCY_EQUIP */ }
+
+        internal void Verify(int ram, int fps)
+        {
+            Configure(ram, "Adreno 610", fps, fps);
+            Frame(4 * fps - 1, 1f / fps);
+            Equip();
+            Check(inventory.attempts == 0, "Starter bypassed the three-second wait");
+            Frame(4 * fps, 1f / fps);
+            Equip();
+            Check(inventory.attempts == 1 && !starterLootSettled && playerPickupFrame < 0 &&
+                !AarisMobileStreamingFrameGate.WorldWorkReserved, "Failed equip stalled streaming");
+            Frame(4 * fps + 1, 1f / fps);
+            inventory.accept = true;
+            Equip();
+            Check(inventory.HasAnyGun && starterLootSettled, "Starter delayed");
+            var work = AarisMobileStreamingFrameGate.Work.GroundSupply;
+            Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true),
+                "Optional supply creation admitted on emergency equip");
+            Check(playerPickupFrame == Time.frameCount && AarisMobileStreamingFrameGate.WorldWorkReserved,
+                "Automatic pickup could retire a second hierarchy on emergency equip");
+            Frame(4 * fps + 2, 1f / fps);
+            Equip();
+            AarisMobileStreamingFrameGate.ReadCompletedFrame(out int activity, out _);
+            Check((activity & (int)AarisMobileStreamingFrameGate.FrameActivity.Loot) != 0,
+                "Emergency pickup missing from mobile diagnostics");
+            Check(inventory.attempts == 2 && !AarisMobileStreamingFrameGate.WorldWorkReserved &&
+                AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true),
+                "Starter repeated or held the next quiet frame");
+        }
+    }
+
     private sealed class RoomStream
     {
         private struct Vector3 { }
@@ -3963,6 +4024,8 @@ internal static class StreamingAdmissionTests
         OwnedSwipeTiming();
         WallDragTiming();
         RoomStreamDuringTurn();
+        foreach (int ram in new[] { 2048, 4096 })
+            foreach (int fps in new[] { 30, 60 }) new EmergencyStarter().Verify(ram, fps);
         RidgeApproach();
         RoomArtOnApproach();
         CompletedFrameMarkers();
