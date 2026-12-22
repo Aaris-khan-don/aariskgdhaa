@@ -1567,11 +1567,13 @@ namespace Aaris.MapReview
         private bool BeginRivalDeathPresentation()
         {
             if (visualRoot == null) { gameObject.SetActive(false); return false; }
-            RestoreRivalCompletedPose();
             rivalDeathFalling = true; rivalDeathPoseSettled = false; rivalDeathAt = Time.time;
-            rivalDeathPoseVisible = visualRoot.activeInHierarchy && rivalHips != null;
+            // Close rivals can keep an active rig while all skin renderers
+            // are forced off. After death the AI no longer changes that band.
+            rivalDeathPoseVisible = !detailedRenderingSuppressed && visualRoot.activeInHierarchy && rivalHips != null;
             if (rivalDeathPoseVisible)
             {
+                RestoreRivalCompletedPose();
                 rivalDeathPivot = rivalHips.position; rivalDeathGround = transform.position;
                 if (rivalSupportValid && rivalSupportNormal.y >= .65f)
                     rivalDeathGround.y -= Vector3.Dot(rivalDeathGround - rivalSupportPoint, rivalSupportNormal) / rivalSupportNormal.y;
@@ -1588,6 +1590,12 @@ namespace Aaris.MapReview
                     rivalDeathWeaponOffset = rivalHeldWeapon.position - rivalDeathPivot;
                     rivalDeathWeaponRotation = rivalHeldWeapon.rotation;
                 }
+            }
+            else if (rivalHeldWeapon != null && rivalHeldWeapon.gameObject.activeSelf)
+            {
+                // The weapon is a sibling of the model. A lethal hit can
+                // disable the AI before LateUpdate hides it, even on pause.
+                rivalHeldWeapon.gameObject.SetActive(false);
             }
             // A hidden actor may still own a dormant native rig/graph. It
             // also reaches the delayed, bounded retirement path below.
