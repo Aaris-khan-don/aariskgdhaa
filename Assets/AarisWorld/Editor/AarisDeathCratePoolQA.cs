@@ -309,6 +309,7 @@ namespace Aaris.MapReview.Editor
             Call(crates, "Update");
             Check(!OpenShown(), "Supply starts outside pickup reach");
 
+            object forwardSupply = drops[drops.Count - 1];
             // Hold the clock fixed. Neither distant kills nor crossing
             // the pickup boundary should restart the world scan.
             var poll = typeof(AarisDeathCrateWorld).GetField("nextPoll", Hidden);
@@ -325,7 +326,7 @@ namespace Aaris.MapReview.Editor
             bool ready = OpenShown();
             report.AppendLine("REMOTE_SCAN_WAKES=" + wakes + " PICK_ON_TIME=" + ready);
             Check(wakes == 0 && ready && (float)poll.GetValue(crates) == deadline &&
-                Read(crates, "pickupApproach") == null,
+                (bool)Read(forwardSupply, "insidePickupRadius"),
                 "PICK wakes on approach without restarting the world scan");
 
             // Movement can finish after Update, before the HUD reads the
@@ -337,9 +338,41 @@ namespace Aaris.MapReview.Editor
             Check(OpenShown() && (float)poll.GetValue(crates) == deadline,
                 "Returning before the next poll restores OPEN");
 
-            // Repeat with blocked sight. A failed entry must not schedule
-            // a physics retry every frame for a stationary player.
             observer.position -= Vector3.forward * .2f;
+
+            // The nearest crate at poll time need not be the first one
+            // the player reaches. Hold the world clock fixed for both turns.
+            Vector3 origin = observer.position;
+            int side = supply(origin + Vector3.right * 2.6f, gun, 992u);
+            Call(crates, "Update");
+            deadline = (float)poll.GetValue(crates);
+            Check(side != 0 && !OpenShown(), "Both approaches start outside reach");
+            observer.position = origin + Vector3.forward * .2f;
+            Check(OpenShown() && (float)poll.GetValue(crates) == deadline,
+                "OPEN follows the first crossing even when a closer crate is off to the side");
+            observer.position = origin;
+            Check(!OpenShown(), "Exiting one approach restores the floor prompt");
+            observer.position = origin + Vector3.right * .1f;
+            Check(OpenShown() && (float)poll.GetValue(crates) == deadline,
+                "Changing direction keeps the other approach before the next poll");
+            observer.position = origin;
+            Check(!OpenShown(), "Leaving the second crate also releases OPEN");
+
+            observer.position = origin + new Vector3(.2f, 0f, .4f);
+            poll.SetValue(crates, 0f);
+            Call(crates, "Update");
+            deadline = (float)poll.GetValue(crates);
+            Check(OpenShown() && ReferenceEquals(Read(crates, "cachedPickupNear"), forwardSupply),
+                "Both supplies in reach with forward supply nearest");
+            observer.position = origin;
+            Check(!OpenShown(), "One step leaves both supplies");
+            observer.position = origin + Vector3.right * .1f;
+            Check(OpenShown() && (float)poll.GetValue(crates) == deadline,
+                "Returning to the other supply after a joint exit restores OPEN");
+            observer.position = origin;
+            Call(crates, "RemoveSupply", side);
+
+            // A failed entry must not schedule a physics retry every frame.
             var wall = new GameObject("Pickup cover");
             wall.transform.SetParent(root.transform, false);
             wall.transform.position = observer.position + new Vector3(0f, .8f, 1.5f);
@@ -347,12 +380,19 @@ namespace Aaris.MapReview.Editor
             Physics.SyncTransforms();
             poll.SetValue(crates, 0f);
             Call(crates, "Update");
-            Check(Read(crates, "pickupApproach") != null, "Watching supply just beyond reach");
+            deadline = (float)poll.GetValue(crates);
+            Check(!(bool)Read(forwardSupply, "insidePickupRadius"), "Watching supply just beyond reach");
             observer.position += Vector3.forward * .2f;
             Call(crates, "Update");
-            Check(!OpenShown() && Read(crates, "pickupApproach") == null,
+            Check(!OpenShown() && (bool)Read(forwardSupply, "insidePickupRadius"),
                 "Covered pickup remains blocked until the normal poll");
             wall.SetActive(false);
+            Physics.SyncTransforms();
+            Check(!OpenShown() && (float)poll.GetValue(crates) == deadline,
+                "A second HUD read cannot retry a blocked entry");
+            poll.SetValue(crates, 0f);
+            Call(crates, "Update");
+            Check(OpenShown(), "The next scheduled scan notices removed cover");
 
             spawn(observer.position + Vector3.forward * .5f, gun, 3, 17, 0, 990u);
             object nearby = drops[drops.Count - 1];
