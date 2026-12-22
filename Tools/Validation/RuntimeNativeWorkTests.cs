@@ -53,6 +53,7 @@ namespace UnityEngine
     }
     public struct Vector3
     {
+        public static Vector3 zero => default;
         public float x, y, z;
         public Vector3(float a, float b, float c) { x=a; y=b; z=c; }
         public static Vector3 operator -(Vector3 a, Vector3 b) =>
@@ -77,6 +78,7 @@ namespace UnityEngine
         public const float Deg2Rad=(float)(Math.PI/180);
         public static float Cos(float radians) => (float)Math.Cos(radians);
         public static float Sqrt(float value) => (float)Math.Sqrt(value);
+        public static float Exp(float value) => (float)Math.Exp(value);
         public static float Abs(float a) => Math.Abs(a);
         public static int Min(int a,int b) => Math.Min(a,b);
         public static float Min(float a,float b) => Math.Min(a,b);
@@ -295,6 +297,27 @@ internal sealed class PlayerStepFixture
     internal Vector2 travel;
     private enum DropPhase { InPlane, Gliding, Landing, Landed }
     private DropPhase phase = DropPhase.Gliding;
+    private Vector3 cameraTravel;
+    internal int extraSweeps, terrainChecks;
+    internal bool blockStep;
+    private Vector3 CameraSafePosition(Vector3 focus, Vector3 goal)
+    {
+        extraSweeps++;
+        return blockStep ? focus : goal;
+    }
+    private Vector3 ClampCameraAboveTerrain(Vector3 point)
+    {
+        terrainChecks++;
+        return point;
+    }
+    // pos already passed the primary sweep. Count the interpolated sweep only.
+    internal Vector3 CameraStep(Vector3 carried, Vector3 pos, float orbitSeconds, bool plane=false)
+    {
+        phase = plane ? DropPhase.InPlane : DropPhase.Gliding;
+        Vector3 focus = new Vector3(0,0,0);
+        /* FLIGHT_CAMERA_STEP */
+        return next;
+    }
     private float yaw, pitch, dragYaw, dragPitch;
     private float pendingAerialYaw, pendingAerialPitch, pendingOrbitYaw, pendingOrbitPitch;
     private bool hasPendingAerialLook;
@@ -705,6 +728,39 @@ internal static class RuntimeNativeWorkTests
         float up = (float)Math.Sin(14 * Math.PI / 180);
         float height = 1.45f - up * PlayerStepFixture.UpwardOrbitDistance(4.2f, up);
         Check(height >= .9f && height < 1.1f, "Forest view lost standing eye clearance");
+    }
+
+    private static void GlideCamera()
+    {
+        foreach(int hz in new[]{30,60})
+            foreach(float x in new[]{0f,-800f,800f})
+            {
+                var f = new PlayerStepFixture();
+                Vector3 position = new Vector3(x+.3f,60,0);
+                Vector3 travel = new Vector3(0,-9.5f/hz,15.555f/hz);
+                Vector3 target = new Vector3(x,60,0);
+                for(int frame=0;frame<4*hz;frame++)
+                {
+                    target += travel;
+                    position = f.CameraStep(position+travel,target,1f/hz);
+                    if(frame==0) Check(f.extraSweeps==1 && position.x>x,"Lost glide smoothing");
+                    if(frame==2*hz-1) f.extraSweeps=0;
+                }
+                Check(f.extraSweeps==0 && position.x==x,"Settled glide kept sweeping at "+x);
+                Check(f.terrainChecks==4*hz,"Missed terrain floor");
+            }
+        var blocked = new PlayerStepFixture { blockStep=true };
+        var end = new Vector3(800,10,12);
+        var close = new Vector3(800.0003f,10,12);
+        Check(blocked.CameraStep(close,end,1f/60f).x==end.x && blocked.extraSweeps==0,
+              "Reuse the actual swept endpoint");
+        Check(blocked.CameraStep(close,end,0f).x==0f && blocked.extraSweeps==1,
+              "Do not settle through an obstruction on pause");
+        var corner = new Vector3(800.00045f,10.00045f,12);
+        Check(blocked.CameraStep(corner,end,1f/60f).x==0f && blocked.extraSweeps==2,
+              "A distinct diagonal step must still respect the second sweep");
+        Check(blocked.CameraStep(corner,end,1f/60f,true).x==end.x &&
+              blocked.extraSweeps==2 && blocked.terrainChecks==3,"Aircraft performed ground work");
     }
 
     private static void FlightLook()
@@ -1160,6 +1216,7 @@ internal static class RuntimeNativeWorkTests
         SoundRankingWork();
         DropSteps();
         UpwardCamera();
+        GlideCamera();
         FlightLook();
         LandingSwipe();
         TouchControls();

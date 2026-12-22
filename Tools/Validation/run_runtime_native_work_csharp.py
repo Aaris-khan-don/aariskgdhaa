@@ -118,6 +118,8 @@ def fixture_source():
 
     transfer = segment(braced(drop, 'private void RestoreFootControls()'),
                        'footMotor.PrepareAerialCameraHandoff', 'if (carryMove)')
+    flight_step = segment(braced(drop, 'private void LateUpdate()'),
+                          'Vector3 next = phase == DropPhase.InPlane', 'view.transform.position = next;')
     take = segment(braced(player, 'private void PlaceCamera(bool instant)'),
                    'float swipe = pendingOrbitYaw;', 'if (followCamera == null)')
     for signature in ('public static Vector2 SwipeDegrees(Vector2 pixels, int screenHeight)',
@@ -143,6 +145,7 @@ def fixture_source():
         '/* PLAYER_STEP_METHODS */': '\n'.join(motor),
         '/* APPLY_FLIGHT_DRAG */': braced(drop, 'private void ApplyLookDrag(Vector2 pixels)'),
         '/* LANDING_TRANSFER */': transfer,
+        '/* FLIGHT_CAMERA_STEP */': flight_step,
         '/* TAKE_SWIPE */': take,
     }.items():
         assert template.count(marker) == 1, marker
