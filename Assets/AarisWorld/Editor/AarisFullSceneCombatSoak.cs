@@ -112,10 +112,10 @@ namespace Aaris.MapReview.Editor
             internal Transform pose;
             internal AarisOfflineHealth health;
             internal Func<bool> visible;
-            internal Func<GameObject> detailed;
-            internal Func<CharacterController> body;
         }
         private static RivalObservation[] rivalObservations;
+        private static Func<object, GameObject> rivalVisualRoot;
+        private static Func<object, CharacterController> rivalCapsule;
         private static long rosterObservationGc, rosterObservationAllocations;
         private static Array rivals;
         private static int stage, lastFrame = -1, warmup, loadedFrames, damageEvents;
@@ -681,6 +681,9 @@ namespace Aaris.MapReview.Editor
                 if (bot == null || !IsAlive(bot)) continue;
                 if (HasVisibleBody(bot)) visible++;
                 var close = (GameObject)Read(bot, "visualRoot");
+                if (!ReferenceEquals(close, rivalVisualRoot(bot)) ||
+                    (MeasurePlayerFire && !ReferenceEquals(Read(bot, "capsule"), rivalCapsule(bot))))
+                    throw new InvalidOperationException("ROSTER_OBSERVER_FIELD_MISMATCH");
                 var distant = (GameObject)Read(bot, "farVisualRoot");
                 if (close != null && close.activeInHierarchy) humanoids++;
                 if (distant != null && distant.activeInHierarchy) far++;
@@ -858,20 +861,22 @@ namespace Aaris.MapReview.Editor
 
         private static void CacheRivalObservations()
         {
+            // Compile once for the typed roster. Read the current rig from each actor as LOD changes.
+            Type type = rivals.GetType().GetElementType();
+            rivalVisualRoot = ObjectFieldReader<GameObject>(type, "visualRoot");
+            rivalCapsule = MeasurePlayerFire ? ObjectFieldReader<CharacterController>(type, "capsule") : null;
+            MethodInfo visible = type.GetProperty("HasVisibleBody", Private)?.GetGetMethod(true);
             rivalObservations = new RivalObservation[rivals.Length];
             for (int i = 0; i < rivals.Length; i++)
             {
                 Component bot = rivals.GetValue(i) as Component;
                 if (bot == null) continue;
-                MethodInfo visible = bot.GetType().GetProperty("HasVisibleBody", Private)?.GetGetMethod(true);
                 AarisOfflineHealth hp = bot.GetComponent<AarisOfflineHealth>();
                 if (visible == null || hp == null)
                     throw new InvalidOperationException("CAPTURE_RIVAL_ACCESSOR_MISSING");
                 rivalObservations[i] = new RivalObservation {
                     actor = bot, source = bot.gameObject, pose = bot.transform, health = hp,
-                    visible = (Func<bool>)visible.CreateDelegate(typeof(Func<bool>), bot),
-                    detailed = FieldReader<GameObject>(bot, "visualRoot"),
-                    body = MeasurePlayerFire ? FieldReader<CharacterController>(bot, "capsule") : null
+                    visible = (Func<bool>)visible.CreateDelegate(typeof(Func<bool>), bot)
                 };
             }
         }
@@ -960,7 +965,7 @@ namespace Aaris.MapReview.Editor
                 if (rival.health == null) continue;
                 rival.health.Damaged += TrackPlayerOutgoingDamage;
                 rival.health.Died += TrackPlayerOutgoingDeath;
-                rival.body();
+                rivalCapsule(rival.actor);
             }
             Note("PLAYER_FIRE_SETUP=real SMG equipped before 80-frame warmup; original rivals, health, muzzle/camera rays, HUD and crate pools");
             Note("PLAYER_FIRE_SCOPE=spaced player fire inside unchanged production-enabled Loaded; no target healing, damage injection or measured relocation");
@@ -996,7 +1001,7 @@ namespace Aaris.MapReview.Editor
                     if (candidate.actor == null || candidate.health.IsDead ||
                         (candidate.pose.position - player.transform.position).sqrMagnitude > 65f * 65f)
                         continue;
-                    CharacterController body = candidate.body();
+                    CharacterController body = rivalCapsule(candidate.actor);
                     if (body == null || !body.enabled) continue;
                     loadedTarget = slot;
                     playerTargetReadyAt = now + .25f;
@@ -1009,7 +1014,7 @@ namespace Aaris.MapReview.Editor
             }
             if (loadedTarget < 0) return;
             RivalObservation target = rivalObservations[loadedTarget];
-            CharacterController capsule = target.body();
+            CharacterController capsule = rivalCapsule(target.actor);
             if (capsule == null || !capsule.enabled) { loadedTarget = -1; return; }
             // Aim the existing camera only; real native muzzle obstruction,
             // streamed cover, spread, ammo and authoritative HP decide success.
@@ -1246,7 +1251,7 @@ namespace Aaris.MapReview.Editor
                     if (probe.actor == null || probe.health.IsDead) continue;
                     if ((probe.pose.position - playerPosition).sqrMagnitude < 155f * 155f) near++;
                     if (probe.visible()) visible++;
-                    GameObject rig = probe.detailed();
+                    GameObject rig = rivalVisualRoot(probe.actor);
                     if (rig != null && rig.activeInHierarchy) close++;
                 }
                 peakNearbyAlive = Mathf.Max(peakNearbyAlive, near);
@@ -1911,14 +1916,20 @@ namespace Aaris.MapReview.Editor
             Type siteType = type.GetNestedType("MedicalSite", BindingFlags.NonPublic);
             VerifySupplyStorage(siteType, inventory.Current.Spec);
             var kind = siteType.GetField("kind");
+            var geometry = type.Assembly.GetType("Aaris.MapReview.AarisSupplyGeometry", true);
+            var create = geometry.GetMethod("Create", BindingFlags.Static | BindingFlags.NonPublic);
             object Ground(string name, float distance)
             {
                 object site = Activator.CreateInstance(siteType, true);
-                var visual = new GameObject("Temporary " + name);
+                // Collected cases enter the real reuse pool. Contact registration needs their mesh bounds.
+                object supplyKind = Enum.Parse(kind.FieldType, name);
+                var visual = (GameObject)create.Invoke(null, new[] { supplyKind });
+                if (visual == null || !visual.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null)
+                    throw new InvalidOperationException("SUPPLY_FIXTURE_MESH_MISSING_" + name);
                 visual.transform.position = player.transform.position + Vector3.right * distance;
                 siteType.GetField("visual").SetValue(site, visual);
                 siteType.GetField("position").SetValue(site, visual.transform.position);
-                kind.SetValue(site, Enum.Parse(kind.FieldType, name));
+                kind.SetValue(site, supplyKind);
                 sites.Add(site);
                 return site;
             }
