@@ -138,11 +138,8 @@ namespace Aaris.MapReview
         private const int MaxQueryBuckets = 128;
         private const int MaxTotalEntries = 65536;
         private readonly System.Collections.Generic.Dictionary<long,
-            System.Collections.Generic.List<int>> buckets =
-            new System.Collections.Generic.Dictionary<long,
-                System.Collections.Generic.List<int>>(AarisSpatialCellComparer.Instance);
-        private readonly System.Collections.Generic.List<LargeCell> largeCells =
-            new System.Collections.Generic.List<LargeCell>();
+            System.Collections.Generic.List<int>> buckets;
+        private readonly System.Collections.Generic.List<LargeCell> largeCells;
         private readonly int[] visited;
         private readonly int[] candidates;
         private int generation, candidateCount, entryCount;
@@ -184,6 +181,12 @@ namespace Aaris.MapReview
                 pointBuckets = new PointBucket[GridSide * GridSide];
                 pointLinks = new PointLink[cellCount];
             }
+            else
+            {
+                buckets = new System.Collections.Generic.Dictionary<long,
+                    System.Collections.Generic.List<int>>(AarisSpatialCellComparer.Instance);
+                largeCells = new System.Collections.Generic.List<LargeCell>();
+            }
         }
 
         private static long BucketKey(int x, int z)
@@ -212,12 +215,26 @@ namespace Aaris.MapReview
         {
             if (fullScan) return;
             int x0, x1, z0, z1;
-            if (!ToRange((double)centerX - halfX, (double)centerX + halfX, out x0, out x1) ||
+            if (pointBuckets != null && halfX == 0f && halfZ == 0f)
+            {
+                // Supply points need one bin per axis. Check the half-open grid
+                // before casting so NaN, infinities and off-island sites fail open.
+                double x = centerX / bucketMeters, z = centerZ / bucketMeters;
+                const int edge = GridSide / 2;
+                if (!(x >= -edge && x < edge && z >= -edge && z < edge))
+                {
+                    fullScan = true;
+                    return;
+                }
+                x0 = x1 = (int)Math.Floor(x);
+                z0 = z1 = (int)Math.Floor(z);
+            }
+            else if (!ToRange((double)centerX - halfX, (double)centerX + halfX, out x0, out x1) ||
                 !ToRange((double)centerZ - halfZ, (double)centerZ + halfZ, out z0, out z1))
             {
                 fullScan = true;
-                buckets.Clear();
-                largeCells.Clear();
+                buckets?.Clear();
+                largeCells?.Clear();
                 return;
             }
             if (pointBuckets != null)
@@ -321,7 +338,7 @@ namespace Aaris.MapReview
             }
             // Extremely large authored cells are not replicated across a huge
             // number of hash buckets. Their bounds are queried exactly.
-            for (int i = 0; i < largeCells.Count; i++)
+            for (int i = 0, count = largeCells?.Count ?? 0; i < count; i++)
             {
                 LargeCell cell = largeCells[i];
                 if (Math.Abs((double)x - cell.x) <= (double)radius + cell.halfX &&
@@ -337,6 +354,22 @@ namespace Aaris.MapReview
                     int write = 0;
                     for (int i = 0; i < visited.Length; i++)
                         if (visited[i] == generation) candidates[write++] = i;
+                }
+                else if (candidateCount <= 64)
+                {
+                    // Array.Sort allocates on the tested Mono runtime. Nearby
+                    // supplies and bushes arrive in short, partially ordered runs.
+                    // Bound insertion sort so large sparse queries keep O(n log n).
+                    for (int i = 1; i < candidateCount; i++)
+                    {
+                        int value = candidates[i], j = i;
+                        while (j > 0 && candidates[j - 1] > value)
+                        {
+                            candidates[j] = candidates[j - 1];
+                            j--;
+                        }
+                        candidates[j] = value;
+                    }
                 }
                 else Array.Sort(candidates, 0, candidateCount);
             }
