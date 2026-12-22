@@ -258,6 +258,7 @@ namespace Aaris.MapReview
         internal bool HasBufferedJump => Time.unscaledTime <= jumpUntil;
         public Camera AimCamera => followCamera;
         internal float SprintTreeScale { get; private set; } = 1f;
+        internal bool AimRequested => weaponAimFov > 0f;
         internal float AimPresentation => weaponCameraBlend;
         internal AarisNearbyColliders CombatCover => nearbyColliders;
         internal float AimLookScale

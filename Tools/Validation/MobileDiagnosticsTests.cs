@@ -33,7 +33,7 @@ static class AarisMobileStreamingFrameGate
     public static int RetiredAdditiveSceneCount;
     public static bool Constrained;
     public static bool IsConstrainedDevice() => Constrained;
-    public static bool Available = true, Claimed, CameraTurning;
+    public static bool Available = true, Claimed, CameraTurning, DueOnly;
     public static bool ContinuationAvailable = true;
     public static bool UnusedAssetCleanupInProgress;
     public static int Requests, PeriodicSignals;
@@ -49,7 +49,7 @@ static class AarisMobileStreamingFrameGate
     public static bool TryClaimMeasuredWork(Work work, bool due = false)
     {
         Requests++;
-        if (!Available || Claimed) return false;
+        if (!Available || Claimed || (DueOnly && !due)) return false;
         Claimed = true;
         return true;
     }
@@ -150,7 +150,7 @@ static class AarisChunkHlodGroup
     public static void LimitDistantProxies(bool value, Vector3 eye) { Limited = value; }
 }
 sealed class Camera { public Transform transform = new Transform(); public bool isActiveAndEnabled = true, orthographic; public float fieldOfView = 60f, aspect = 1.8f; }
-sealed class AarisThirdPersonPlayer { public Camera AimCamera; public float AimLookScale = 1f, AimPresentation, SprintTreeScale = 1f; }
+sealed class AarisThirdPersonPlayer { public bool AimRequested = true; public Camera AimCamera; public float AimLookScale = 1f, AimPresentation, SprintTreeScale = 1f; }
 sealed class AarisOfflineDrop
 {
     public enum DropPhase { InPlane, Freefall, Opening, Gliding, Landing, Landed }
@@ -785,6 +785,82 @@ static class MobileDiagnosticsTests
                 AarisMobileStreamingFrameGate.CameraTurning = false;
                 f.worldBudget.Restore();
             }
+        }
+
+        private static void TestLensRetarget()
+        {
+            // The lens traverses 30 degrees before reaching 16. An admitted
+            // medium step must not commit all remaining tiles to that range.
+            AarisDistantGrass.Available = true;
+            for (int prepared = 1; prepared <= 3; ++prepared)
+            {
+                var f = BudgetPhone(12f, 720);
+                var p = f.scopedViewPlayer;
+                f.Tick(1);
+                p.AimPresentation = .8f;
+                p.AimCamera.fieldOfView = 30f;
+                p.AimLookScale = Mathf.Tan(15f * Mathf.Deg2Rad) / Mathf.Tan(30f * Mathf.Deg2Rad);
+                for (int i = 0; i < prepared; ++i) f.Tick(2 + i);
+                Require(f.scopedVegetationTier == 1 && f.vegetationRecoveryPending, "Expected partial scope");
+                p.AimCamera.fieldOfView = 16f;
+                p.AimLookScale = .23f;
+                AarisMobileStreamingFrameGate.CameraTurning = true;
+                f.Tick(6);
+                AarisMobileStreamingFrameGate.CameraTurning = false;
+                f.Tick(7, false);
+                Require(f.scopedVegetationTier == 1 &&
+                    Array.FindAll(f.terrains, t => t.treeDistance > 360f).Length == prepared,
+                    "Retarget ignored turn or reservation");
+                int requests = AarisMobileStreamingFrameGate.Requests;
+                for (int i = 0; i < 4; ++i)
+                {
+                    f.Tick(8 + i);
+                    Require(Array.FindAll(f.terrains, t => t.detailObjectDistance == 68f).Length == i + 1,
+                        "Stale medium growth or multiple scope expansions");
+                    Require(i == 3 || GrassEnd() == 40f, "Exposed unfinished scope seam");
+                }
+                Require(AarisMobileStreamingFrameGate.Requests == requests + 4 &&
+                    !f.vegetationRecoveryPending && GrassEnd() > 40f, "Scope work did not settle");
+                f.worldBudget.Restore();
+            }
+            AarisDistantGrass.Available = false;
+
+            var view = new WorldFrameFixture(tileCount: 4);
+            view.scopedVegetationRangeAvailable = true;
+            var player = view.scopedViewPlayer = new AarisThirdPersonPlayer {
+                AimCamera = new Camera { fieldOfView = 30f }, AimPresentation = .5f, AimLookScale = .46f
+            };
+            view.Tick(1);
+            player.AimCamera.fieldOfView = 16f;
+            player.AimLookScale = .23f;
+            AarisMobileStreamingFrameGate.DueOnly = true;
+            view.Tick(2);
+            AarisMobileStreamingFrameGate.DueOnly = false;
+            Require(view.scopedVegetationTier == 1 &&
+                Array.FindAll(view.terrains, t => t.treeDistance > 360f).Length == 2,
+                "Due continuation was lost or spent on a deeper zoom");
+            player.AimRequested = false;
+            int before = AarisMobileStreamingFrameGate.Requests;
+            for (int i = 3; i <= 7; ++i) view.Tick(i);
+            Require(AarisMobileStreamingFrameGate.Requests == before &&
+                Array.FindAll(view.terrains, t => t.treeDistance > 360f).Length == 2,
+                "Released lens expanded or prematurely discarded coverage");
+            player.AimRequested = true;
+            view.Tick(8);
+            Require(view.scopedVegetationTier == 2, "Re-aim lost its first eligible frame");
+            player.AimRequested = false;
+            player.AimCamera.fieldOfView = 30f;
+            player.AimLookScale = .46f;
+            view.Tick(9, false);
+            Require(view.scopedVegetationTier == 1 &&
+                Array.TrueForAll(view.terrains, t => t.treeDistance < 440f), "Release delayed contraction");
+            player.AimCamera.fieldOfView = 60f;
+            player.AimLookScale = 1f;
+            view.Tick(10, false);
+            Require(!view.vegetationRecoveryPending &&
+                Array.TrueForAll(view.terrains, t => t.treeDistance == 360f), "Wide lens retained scope work");
+            view.worldBudget.Restore();
+            Console.WriteLine("LENS_RETARGET_PASS mediumSteps=1,2,3 finalSteps=4 releasedClaims=0");
         }
 
         private static void TestScopeTierChangeDuringTurn()
@@ -1887,6 +1963,7 @@ static class MobileDiagnosticsTests
             TestScopeTurnAdmission();
             TestFoliageViewPriority();
             TestScopeTierChangeDuringTurn();
+            TestLensRetarget();
             TestScopedGrassRamp();
             TestGrassTransition();
             TestSustainedGroundLoad();
