@@ -15,11 +15,6 @@ namespace Aaris.MapReview
         private const float DamageFlashSeconds = .8f;
         private static readonly ProfilerMarker PublishMarker = new ProfilerMarker("Aaris.TacticalSound.Publish");
         private static readonly ProfilerMarker TickMarker = new ProfilerMarker("Aaris.TacticalHUD.Tick");
-        private static readonly string[] Headings = BuildHeadings();
-        private static readonly string[] Bearings = { "N", "30", "60", "E", "120", "150", "S", "210", "240", "W", "300", "330" };
-        private static readonly string[] RivalLabels = BuildRivalLabels();
-        private static readonly string[] EliminationCounts = BuildEliminationCounts();
-        private static readonly string[] SoundDistanceLabels = BuildSoundDistanceLabels();
         private static AarisTacticalAwareness instance;
         private readonly AarisTacticalSoundQueue sounds = new AarisTacticalSoundQueue();
         private readonly AarisTacticalSoundEvent[] visibleSounds = new AarisTacticalSoundEvent[SoundDisplayCount];
@@ -76,7 +71,23 @@ namespace Aaris.MapReview
         private float headshotUntil, eliminationUntil, environmentDamageUntil;
         private int shownMetres = -1;
         private static readonly Color HuntInk = new Color(1f, .32f, .11f);
-        private static readonly string[] HuntMetres = BuildHuntMetres();
+
+        // Only the capture HUD and explicit Editor cue probes use these tables.
+        // Keep initialization precise so booting the compact radar never formats
+        // thousands of strings. Detailed captures still warm them before combat.
+        private static class DetailedLabels
+        {
+            static DetailedLabels() { }
+            internal static void Warm() { }
+            internal static readonly string[] Headings = BuildHeadings();
+            internal static readonly string[] Bearings = { "N", "30", "60", "E", "120", "150", "S", "210", "240", "W", "300", "330" };
+            internal static readonly string[] RivalLabels = BuildRivalLabels();
+            internal static readonly string[] EliminationCounts = BuildEliminationCounts();
+            internal static readonly string[] SoundDistanceLabels = BuildSoundDistanceLabels();
+            internal static readonly string[] HuntMetres = BuildHuntMetres();
+        }
+
+        private static string[] HuntMetres => DetailedLabels.HuntMetres;
 
         private static string[] BuildHuntMetres()
         {
@@ -228,7 +239,7 @@ namespace Aaris.MapReview
                 Color accent = headshot ? new Color(1f, .08f, .065f) : new Color(1f, .86f, .38f);
                 hud.eliminationLabel.color = hud.eliminationIcon.color = accent;
                 hud.eliminationIcon.sprite = headshot ? hud.headshotSymbol : hud.eliminationSymbol;
-                hud.eliminationCount.text = EliminationCounts[hud.playerEliminations];
+                hud.eliminationCount.text = DetailedLabels.EliminationCounts[hud.playerEliminations];
                 hud.eliminationStartedAt = Time.time;
                 hud.eliminationUntil = Time.time + 1.65f;
                 hud.eliminationGroup.alpha = 1f;
@@ -244,7 +255,7 @@ namespace Aaris.MapReview
             if (actor == null) return "WORLD";
             if (actor == gameObject || actor.transform.IsChildOf(transform)) return "YOU";
             if (actor.TryGetComponent<AarisOfflineRival>(out var rival))
-                return RivalLabels[Mathf.Clamp(rival.SpatialSlot, 0, RivalLabels.Length - 1)];
+                return DetailedLabels.RivalLabels[Mathf.Clamp(rival.SpatialSlot, 0, DetailedLabels.RivalLabels.Length - 1)];
             return "RIVAL";
         }
 
@@ -294,17 +305,18 @@ namespace Aaris.MapReview
             compassMarkersSeparated = false;
             bountyLabelRight = airdropLabelRight = false;
             if (canvas == null) return;
-            HideEnemyCues();
             for (int i = 0; i < SoundDisplayCount; i++) SetActive(radarSounds[i].gameObject, false);
-            for (int i = 0; i < EdgeDisplayCount; i++) SetActive(edgeSounds[i].gameObject, false);
             for (int i = 0; i < DamageDisplayCount; i++) SetActive(damageArcs[i].gameObject, false);
-            for (int i = 0; i < feedRows.Length; i++) SetActive(feedRows[i].gameObject, false);
             SetActive(environmentDamage.gameObject, false);
+            SetActive(radarBounty.gameObject, false); SetActive(radarAirdrop.gameObject, false);
+            HideEnemyCues();
+            if (!AarisMobileHudStyle.DetailedHud) return;
+            for (int i = 0; i < EdgeDisplayCount; i++) SetActive(edgeSounds[i].gameObject, false);
+            for (int i = 0; i < feedRows.Length; i++) SetActive(feedRows[i].gameObject, false);
             SetActive(headshotLabel.gameObject, false);
             SetActive(eliminationBadge.gameObject, false);
             SetActive(huntGuide.gameObject, false);
             SetActive(bountyMarker.gameObject, false); SetActive(airdropMarker.gameObject, false);
-            SetActive(radarBounty.gameObject, false); SetActive(radarAirdrop.gameObject, false);
         }
 
         private void LateUpdate()
@@ -441,14 +453,14 @@ namespace Aaris.MapReview
 
         private void DrawCompass(float heading)
         {
-            string value = Headings[Mathf.RoundToInt(heading) % 360];
+            string value = DetailedLabels.Headings[Mathf.RoundToInt(heading) % 360];
             if (headingLabel.text != value) headingLabel.text = value;
             int middle = Mathf.RoundToInt(heading / 30f);
             for (int i = 0; i < compassTicks.Length; i++)
             {
                 int bearing = ((middle + i - 3) % 12 + 12) % 12;
                 Text label = compassTicks[i];
-                if (label.text != Bearings[bearing]) label.text = Bearings[bearing];
+                if (label.text != DetailedLabels.Bearings[bearing]) label.text = DetailedLabels.Bearings[bearing];
                 float offset = Mathf.DeltaAngle(heading, bearing * 30f);
                 SetActive(label.gameObject, Mathf.Abs(offset) <= 91f);
                 SetPosition(label.rectTransform, new Vector2(offset * compassPixelsPerDegree, -22f));
@@ -502,7 +514,7 @@ namespace Aaris.MapReview
                 edgeDirections[i].rectTransform.localRotation = Quaternion.Euler(0f, 0f, -angle * Mathf.Rad2Deg);
                 edgeDirections[i].color = color;
                 int metres = Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, sound.Position)), 0, 180);
-                string description = SoundDistanceLabels[(int)sound.Kind * 181 + metres];
+                string description = DetailedLabels.SoundDistanceLabels[(int)sound.Kind * 181 + metres];
                 if (edgeLabels[i].text != description) edgeLabels[i].text = description;
                 edgeLabels[i].color = color;
             }
@@ -697,6 +709,55 @@ namespace Aaris.MapReview
             if (!AarisMobileHudStyle.DetailedHud) root.SetActive(false);
             safeRoot = Rect(root.transform, "Tactical safe area", Vector2.zero, Vector2.zero, Vector2.zero);
             safeRoot.anchorMax = Vector2.one; safeRoot.offsetMin = safeRoot.offsetMax = Vector2.zero;
+            if (AarisMobileHudStyle.DetailedHud) BuildDetailedCompass();
+            radarRoot = Rect(safeRoot, "Sound radar 180 metres", new Vector2(0f, 1f), new Vector2(128f, 128f), new Vector2(77f, -76f));
+            radarCanvas = radarRoot.gameObject.AddComponent<Canvas>();
+            radarRaycaster = radarRoot.gameObject.AddComponent<GraphicRaycaster>();
+            var mapBacking = AarisMobileHudStyle.Backing(radarRoot, "Minimap bezel", Vector2.one * .5f,
+                Vector2.zero, Vector2.one * 126f, false, Color.white);
+            mapBacking.raycastTarget = false;
+            RectTransform relief = Rect(radarRoot, "Terrain minimap", new Vector2(.5f, .5f),
+                Vector2.one * (RadarRadius * 2f), Vector2.zero);
+            minimap = relief.gameObject.AddComponent<AarisTacticalMinimap>();
+            minimap.raycastTarget = false;
+            var radarBorder = Arc(radarRoot, "Radar ring", 360f, (RadarRadius + 4f) * 2f);
+            radarBorder.color = new Color(.82f, .93f, .99f, .95f);
+            radarBounty = HuntPin(radarRoot, 11f);
+            radarAirdrop = Marker(radarRoot, "Drop point", new Color(1f, .77f, .20f), false, out _);
+            for (int i = 0; i < SoundDisplayCount; i++) radarSounds[i] = Icon(radarRoot, "Heard sound", new Vector2(16f, 16f), SoundSprite(AarisTacticalSoundKind.Footstep));
+            if (AarisMobileHudStyle.DetailedHud) BuildDetailedSoundCues();
+            // Centre on the actual camera, even with an asymmetric safe area.
+            // Isolate rotations from the static, raycastable minimap canvas.
+            var hitLayer = Rect(root.transform, "Damage bearings", Vector2.one * .5f,
+                Vector2.zero, Vector2.zero);
+            hitLayer.gameObject.AddComponent<Canvas>();
+            for (int i = 0; i < DamageDisplayCount; i++) damageArcs[i] = Arc(hitLayer, "Incoming damage arc", 46f, 194f);
+            environmentDamage = Arc(hitLayer, "Environmental damage ring", 360f, 202f);
+            if (AarisMobileHudStyle.DetailedHud) BuildDetailedCombat();
+            BuildMapsAndBag();
+            BuildScore();
+            AarisHudGlyphs.ApplyCanvasShader(root.transform);
+            if (!AarisMobileHudStyle.DetailedHud) return;
+            RefreshSafeArea();
+            // Warm every cached confirmation/feed string's glyph repertoire
+            // and longest mesh while loading, before Reset hides the pool.
+            WarmCombatText(bountyMarkerLabel, "0123456789m");
+            WarmCombatText(huntDistance, "0123456789m");
+            WarmCombatText(headshotLabel, "HEADSHOT");
+            WarmCombatText(eliminationLabel, "HEADSHOT ELIMINATED");
+            WarmCombatText(eliminationCount, "ELIMINATIONS  0123456789");
+            for (int i = 0; i < feedRows.Length; i++)
+            {
+                WarmCombatText(feedKillers[i], "RIVAL 0123456789 YOU WORLD");
+                WarmCombatText(feedVictims[i], "RIVAL 0123456789 YOU");
+                WarmCombatText(feedKinds[i], "HS>");
+            }
+            Canvas.ForceUpdateCanvases();
+        }
+
+        private void BuildDetailedCompass()
+        {
+            DetailedLabels.Warm();
             compassRoot = Rect(safeRoot, "Compass", new Vector2(.5f, 1f), new Vector2(380f, 60f), new Vector2(0f, -14f));
             headingLabel = Label(compassRoot, "Heading", new Vector2(.5f, .5f), new Vector2(58f, 22f), Vector2.zero, 16);
             headingLabel.fontStyle = FontStyle.Bold;
@@ -737,22 +798,10 @@ namespace Aaris.MapReview
             huntDistance = Label(huntCaption, "Target distance", Vector2.one * .5f,
                 new Vector2(45f, 22f), new Vector2(31f, 0f), 13);
             huntDistance.fontStyle = FontStyle.Bold;
+        }
 
-            radarRoot = Rect(safeRoot, "Sound radar 180 metres", new Vector2(0f, 1f), new Vector2(128f, 128f), new Vector2(77f, -76f));
-            radarCanvas = radarRoot.gameObject.AddComponent<Canvas>();
-            radarRaycaster = radarRoot.gameObject.AddComponent<GraphicRaycaster>();
-            var mapBacking = AarisMobileHudStyle.Backing(radarRoot, "Minimap bezel", Vector2.one * .5f,
-                Vector2.zero, Vector2.one * 126f, false, Color.white);
-            mapBacking.raycastTarget = false;
-            RectTransform relief = Rect(radarRoot, "Terrain minimap", new Vector2(.5f, .5f),
-                Vector2.one * (RadarRadius * 2f), Vector2.zero);
-            minimap = relief.gameObject.AddComponent<AarisTacticalMinimap>();
-            minimap.raycastTarget = false;
-            var radarBorder = Arc(radarRoot, "Radar ring", 360f, (RadarRadius + 4f) * 2f);
-            radarBorder.color = new Color(.82f, .93f, .99f, .95f);
-            radarBounty = HuntPin(radarRoot, 11f);
-            radarAirdrop = Marker(radarRoot, "Drop point", new Color(1f, .77f, .20f), false, out _);
-            for (int i = 0; i < SoundDisplayCount; i++) radarSounds[i] = Icon(radarRoot, "Heard sound", new Vector2(16f, 16f), SoundSprite(AarisTacticalSoundKind.Footstep));
+        private void BuildDetailedSoundCues()
+        {
             for (int i = 0; i < EdgeDisplayCount; i++)
             {
                 edgeSounds[i] = Icon(safeRoot, "Sound edge cue", new Vector2(20f, 20f), SoundSprite(AarisTacticalSoundKind.Gunfire));
@@ -761,13 +810,10 @@ namespace Aaris.MapReview
                 edgeDirections[i].rectTransform.anchoredPosition = new Vector2(-22f, 0f);
                 edgeLabels[i] = Label(edgeSounds[i].transform, "Sound kind and distance", new Vector2(.5f, .5f), new Vector2(56f, 14f), new Vector2(0f, -18f), 10);
             }
-            // Centre on the actual camera, even with an asymmetric safe area.
-            // Isolate rotations from the static, raycastable minimap canvas.
-            var hitLayer = Rect(root.transform, "Damage bearings", Vector2.one * .5f,
-                Vector2.zero, Vector2.zero);
-            hitLayer.gameObject.AddComponent<Canvas>();
-            for (int i = 0; i < DamageDisplayCount; i++) damageArcs[i] = Arc(hitLayer, "Incoming damage arc", 46f, 194f);
-            environmentDamage = Arc(hitLayer, "Environmental damage ring", 360f, 202f);
+        }
+
+        private void BuildDetailedCombat()
+        {
             headshotLabel = Label(safeRoot, "Headshot confirmation", new Vector2(.5f, .5f), new Vector2(180f, 25f), new Vector2(0f, 76f), 16);
             headshotLabel.text = "HEADSHOT"; headshotLabel.color = new Color(1f, .08f, .065f);
             eliminationBadge = Rect(safeRoot, "Elimination badge", new Vector2(0f, 1f), new Vector2(164f, 40f), new Vector2(255f, -188f));
@@ -794,26 +840,6 @@ namespace Aaris.MapReview
                 feedVictims[i] = Label(feedRows[i], "Victim", new Vector2(.5f, .5f), new Vector2(85f, 22f), new Vector2(60f, 0f), 12);
             }
             BuildEnemyCues();
-            BuildMapsAndBag();
-            BuildScore();
-            SetActive(compassRoot.gameObject, AarisMobileHudStyle.DetailedHud);
-            AarisHudGlyphs.ApplyCanvasShader(root.transform);
-            if (!AarisMobileHudStyle.DetailedHud) return;
-            RefreshSafeArea();
-            // Warm every cached confirmation/feed string's glyph repertoire
-            // and longest mesh while loading, before Reset hides the pool.
-            WarmCombatText(bountyMarkerLabel, "0123456789m");
-            WarmCombatText(huntDistance, "0123456789m");
-            WarmCombatText(headshotLabel, "HEADSHOT");
-            WarmCombatText(eliminationLabel, "HEADSHOT ELIMINATED");
-            WarmCombatText(eliminationCount, "ELIMINATIONS  0123456789");
-            for (int i = 0; i < feedRows.Length; i++)
-            {
-                WarmCombatText(feedKillers[i], "RIVAL 0123456789 YOU WORLD");
-                WarmCombatText(feedVictims[i], "RIVAL 0123456789 YOU");
-                WarmCombatText(feedKinds[i], "HS>");
-            }
-            Canvas.ForceUpdateCanvases();
         }
 
         private static void WarmCombatText(Text label, string glyphs)
@@ -956,13 +982,12 @@ namespace Aaris.MapReview
             canvas.enabled = visible;
             awarenessRaycaster.enabled = visible;
             radarCanvas.enabled = visible;
-            bearingCanvas.enabled = visible;
-            if (!visible)
-            {
-                SetActive(huntGuide.gameObject, false);
-                HideEnemyCues();
-            }
             radarRaycaster.enabled = visible;
+            // The compact map shares the shooter visibility samples.
+            if (!visible) HideEnemyCues();
+            if (!AarisMobileHudStyle.DetailedHud) return;
+            bearingCanvas.enabled = visible;
+            if (!visible) SetActive(huntGuide.gameObject, false);
         }
         private static string[] BuildHeadings() { var values = new string[360]; for (int i = 0; i < values.Length; i++) values[i] = i.ToString("000") + "°"; return values; }
         private static string[] BuildRivalLabels() { var values = new string[100]; for (int i = 0; i < values.Length; i++) values[i] = "RIVAL " + (i + 1).ToString("00"); return values; }
