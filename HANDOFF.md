@@ -1,3 +1,11 @@
+## 2026-12-23 IST — #534 fitted boot contact reuse
+
+Squash 2173b88277edd0893562add93a250ee33374e6a9 on 7bac82ea1f36d14de44787b65a8f07db16d5e931 from c451fc9923f2d6bb8ff9b6ae19d66ee4a3fe0e59. One world-space sole per solve, never carried across bone motion. Both blobs and the full tree matched. Four head workflows and five main workflows succeeded. Selected checkout fast-forwarded cleanly, 2,020 LFS assets verified.
+
+Unity 6000.3.26f1 headless ABBA. Controlled median 2.109 to 1.536 us per contact, same 2,304 pose outputs. Forest sweep both-foot median 23.0 to 19.5 us cold and 21.7 to 19.2 us on Play Again. Eight sweeps verified swipe, firing, release, 224 terrain contacts and zero camera discontinuities each. First drop positions varied by about a metre. Keep all outliers, including long off-CPU intervals on the first control. Check cold +2 frames with matched canopy timing, as one route first used both boots there. Combat soak passed with 100 bots, five scopes, 30 s loaded and no capture gaps. Diagnostics, pose and full-LFS offline asset suites passed.
+
+Unresolved cold touchdown around 40 ms versus 19–21 ms replay. Next separate first-call costs in tactical awareness, tactical HUD, rig and audio from waits via grouped, quiet-flight Mono preparation controls. Treat forced landing in the soak separately. Frame 7 and LoadedWarmup spikes reproduced with little controller time. Check first observer setup and delayed native work around the previous general-work frame before assigning cause. No device, GPU or end-to-end latency result.
+
 ## 2026-12-22 — #527 tactical vehicle markers
 
 Squash merged to main at 7bac82ea1f36d14de44787b65a8f07db16d5e931 from 029be82414216454cb2846624eef621f7b30704b on d5f8b86750fb6ac2b64ff2d6a220a7f07802fcf3. All three blob IDs matched. Radar and overview now project the live vehicle prefix and clear retired markers once. Regression reproduced idle work on the old loop, 178 checks passed after. HUD, hot-path, loot, vehicle and bot validators and 173 related Python tests passed. Three pre-merge workflows succeeded, conditional AI compile job skipped.
