@@ -1026,6 +1026,8 @@ namespace Aaris.MapReview.Editor
             playerFireAttempts++;
             // Time every production attempt, including empty magazines. Only
             // confirmed discharges below may mark the shot event.
+            long tintCount = AarisGlooWallHealth.DamageTintCount;
+            long tintTicks = AarisGlooWallHealth.DamageTintTicks;
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             bool accepted = loadedGun.TryFire(loadedCamera, loadedPlayerObject);
             tryFireTicks = System.Diagnostics.Stopwatch.GetTimestamp() - started;
@@ -1038,7 +1040,9 @@ namespace Aaris.MapReview.Editor
             playerLastShotFrame = Time.frameCount;
             if (playerShotVersion == 1) playerFirstShotAt = now;
             playerLastShotAt = now;
-            capture.RecordAcceptedPlayerShot(Time.frameCount, playerShotVersion);
+            capture.RecordAcceptedPlayerShot(Time.frameCount, playerShotVersion,
+                AarisGlooWallHealth.DamageTintCount - tintCount,
+                AarisGlooWallHealth.DamageTintTicks - tintTicks);
             if (playerHitEvents > hits)
             {
                 VerifyPlayerHitMarker(markerBefore, "LOADED");
@@ -1161,7 +1165,7 @@ namespace Aaris.MapReview.Editor
 
         private static void VerifyLoadedPlayerFire()
         {
-            int shots = 0, hits = 0, labels = 0, timedAttempts = 0;
+            int shots = 0, hits = 0, labels = 0, timedAttempts = 0, tintedShots = 0;
             for (int i = 0; i < capture.Samples.Count; i++)
             {
                 var row = capture.Samples[i];
@@ -1170,6 +1174,11 @@ namespace Aaris.MapReview.Editor
                 if (row.tryFireWallMs > row.playerFireWallMs || row.playerFireWallMs > row.controllerWallMs ||
                     ((row.events & 2) != 0 && row.tryFireWallMs < 0f))
                     throw new InvalidOperationException("PLAYER_FIRE_TIMING_MISALIGNED");
+                if (row.glooTintMs > row.tryFireWallMs ||
+                    (row.glooTintPasses > 0) != (row.glooTintMs >= 0f) ||
+                    (row.glooTintPasses > 0 && (row.events & 2) == 0))
+                    throw new InvalidOperationException("PLAYER_GLOO_TINT_TIMING_MISALIGNED");
+                if (row.glooTintPasses > 0) tintedShots++;
                 if ((row.events & 2) != 0) shots++;
                 if ((row.events & 128) != 0) hits++;
                 if (row.damageLabels > 0) labels++;
@@ -1181,6 +1190,8 @@ namespace Aaris.MapReview.Editor
             if (timedAttempts != playerFireAttempts)
                 throw new InvalidOperationException("PLAYER_FIRE_ATTEMPT_TIMING_LOST");
             Note("PLAYER_FIRE_TIMING=controller_wall_ms includes player_fire_wall_ms (targeting, HUD and crate checks), which includes try_fire_wall_ms (gun and synchronous callbacks). Missing scopes are UNAVAILABLE.");
+            Note("PLAYER_GLOO_TINT shot_frames=" + tintedShots +
+                " scope=synchronous damage tint inside accepted TryFire only. A lethal hit can skip tint.");
             Note("PLAYER_FIRE_CAPTURE shot_frames=" + shots + " hit_frames=" + hits + " active_label_frames=" + labels);
             Note("PLAYER_FIRE_HUD mode=" + RequestedHudMode + " reused_hit_markers=" + playerMarkerEvents +
                 " active_marker_observations=" + playerMarkerFrames + " stable_health_ring_frames=" + compactHealthFrames +

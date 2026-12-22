@@ -22,6 +22,8 @@ namespace Aaris.MapReview.Editor
         internal struct Sample
         {
             internal int frame, events, precedingEvents, workMask, damageLabels;
+            internal int glooTintPasses;
+            internal float glooTintMs;
             internal Phase phase;
             internal float cpuMs, intervalMs, controllerWallMs, playerFireWallMs, tryFireWallMs;
             internal long totalGc, observerGc, controllerGc, observerAllocations, controllerAllocations;
@@ -85,7 +87,8 @@ namespace Aaris.MapReview.Editor
         private ProfilerRecorder cpu, gc;
         private Sample end;
         private int endFrame = -1, capturedFrame = -1, earlyFrame = -1;
-        private int acceptedShotFrame = -1, acceptedShotVersion;
+        private int acceptedShotFrame = -1, acceptedShotVersion, acceptedTintPasses;
+        private float acceptedTintMs;
         private long earlyGc, earlyAllocations;
         private Exception observerError;
         internal readonly Buffer Samples;
@@ -283,6 +286,8 @@ namespace Aaris.MapReview.Editor
                     workMask = work, damageLabels = labels,
                     directorEnabled = capture.directorEnabled()
                 };
+                capture.end.glooTintMs = -1f;
+                if (capture.acceptedShotFrame == frame) capture.CopyShotTint();
                 if (labels > 0) capture.end.events |= DamageTextActive;
                 capture.endFrame = frame;
             }
@@ -344,10 +349,20 @@ namespace Aaris.MapReview.Editor
             controllerEvents[index] += events;
         }
 
-        internal void RecordAcceptedPlayerShot(int frame, int version)
+        private void CopyShotTint()
+        {
+            end.glooTintPasses = acceptedTintPasses;
+            end.glooTintMs = acceptedTintMs;
+        }
+
+        internal void RecordAcceptedPlayerShot(int frame, int version, long tintPasses, long tintTicks)
         {
             if (frame != Time.frameCount || frame == acceptedShotFrame || version != acceptedShotVersion + 1)
                 throw new InvalidOperationException("ACCEPTED_PLAYER_SHOT_FRAME_OR_VERSION_INVALID");
+            if (tintPasses < 0 || tintPasses > int.MaxValue || tintTicks < 0 || (tintPasses == 0 && tintTicks != 0))
+                throw new InvalidOperationException("ACCEPTED_PLAYER_SHOT_TINT_INVALID");
+            acceptedTintPasses = (int)tintPasses;
+            acceptedTintMs = tintPasses > 0 ? WallMs(tintTicks) : -1f;
             acceptedShotFrame = frame;
             acceptedShotVersion = version;
             // EditorApplication.update can submit a real shot after the
@@ -356,6 +371,7 @@ namespace Aaris.MapReview.Editor
             if (endFrame == frame && capturedFrame != frame)
             {
                 end.events |= 2;
+                CopyShotTint();
                 eventHistory.Record(frame, end.events & (CombatEvents | DamageTextActive));
             }
         }
@@ -396,7 +412,7 @@ namespace Aaris.MapReview.Editor
             // including >20ms frames and the three-frame combat aftermath.
             using (var output = new StreamWriter(path, false))
             {
-                output.WriteLine("frame,phase,main_thread_ms,frame_interval_ms,total_gc_bytes,observer_gc_bytes,controller_gc_bytes,observer_gc_alloc_events,controller_gc_alloc_events,events,preceding_3_frame_events,work_mask,active_damage_labels,production_director_enabled,over_20ms,controller_wall_ms,player_fire_wall_ms,try_fire_wall_ms");
+                output.WriteLine("frame,phase,main_thread_ms,frame_interval_ms,total_gc_bytes,observer_gc_bytes,controller_gc_bytes,observer_gc_alloc_events,controller_gc_alloc_events,events,preceding_3_frame_events,work_mask,active_damage_labels,production_director_enabled,over_20ms,controller_wall_ms,player_fire_wall_ms,try_fire_wall_ms,gloo_tint_passes,gloo_tint_wall_ms");
                 for (int i = 0; i < Samples.Count; i++)
                 {
                     Sample row = Samples[i];
@@ -414,7 +430,9 @@ namespace Aaris.MapReview.Editor
                     output.Write(row.cpuMs > 20f || row.intervalMs > 20f ? 1 : 0); output.Write(',');
                     output.Write(FormatTime(row.controllerWallMs)); output.Write(',');
                     output.Write(FormatTime(row.playerFireWallMs)); output.Write(',');
-                    output.WriteLine(FormatTime(row.tryFireWallMs));
+                    output.Write(FormatTime(row.tryFireWallMs)); output.Write(',');
+                    output.Write(row.glooTintPasses); output.Write(',');
+                    output.WriteLine(FormatTime(row.glooTintMs));
                 }
             }
         }

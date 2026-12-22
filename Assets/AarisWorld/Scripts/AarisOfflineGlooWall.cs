@@ -697,6 +697,14 @@ namespace Aaris.MapReview
         private float health, maximum, expiry;
 #if UNITY_EDITOR
         private int damageTintPasses;
+        // The scene soak snapshots these totals on either side of synchronous
+        // TryFire. Damage from other frames and pool resets must stay outside.
+        public static long DamageTintCount { get; private set; }
+        public static long DamageTintTicks { get; private set; }
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private static readonly Unity.Profiling.ProfilerMarker DamageTintMarker =
+            new Unity.Profiling.ProfilerMarker("Aaris.GlooWall.DamageTint");
 #endif
         private Transform visual;
         private Renderer[] renderers;
@@ -762,10 +770,18 @@ namespace Aaris.MapReview
             if (!initialized || health >= maximum) return;
             // Preserve the authored ice and frost submaterials even after damage.
             // Damage shifts each existing layer independently toward cracked ice.
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            using var marker = DamageTintMarker.Auto();
+#endif
 #if UNITY_EDITOR
             damageTintPasses++;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
             AarisGlooWallVisuals.TintDamage(renderers, health / maximum);
+#if UNITY_EDITOR
+            DamageTintTicks += System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            DamageTintCount++;
+#endif
         }
 
         private void Retire()
