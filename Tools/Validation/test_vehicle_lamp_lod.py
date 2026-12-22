@@ -38,6 +38,21 @@ class VehicleLampLod(unittest.TestCase):
         refresh = MOTOR.split("private void RefreshExteriorLights()", 1)[1]
         self.assertIn("reversingLamps.enabled = reversing;", refresh)
 
+    def test_authored_lenses_skip_unused_housing_work(self):
+        build = MOTOR.split("private void BuildLampDetail(", 1)[1].split(
+            "private void UpdateLampDetailLod()", 1)[0]
+        legacy = build.split("if (!authoredLampGeometry)", 1)[1].split(
+            "frontLamps = CreateLampGroup", 1)[0]
+        for token in ("var bezel = new CombineInstance[4];", "bezel[side] = LampPart(",
+                      "bezel[side + 2] = LampPart(", '"Headlight and Taillight Bezels"'):
+            self.assertEqual(build.count(token), 1)
+            self.assertIn(token, legacy)
+        binding = MOTOR.split("private void BindAuthoredHeadlampSurface()", 1)[1].split(
+            "private void SetHeadlampSurface(", 1)[0]
+        self.assertEqual(binding.count("source.name"), 1)
+        self.assertIn('label == "AarisRoadGT_ClearLens"', binding)
+        self.assertIn('label == "AarisRoadGT_RedLens"', binding)
+
     def test_hysteresis_and_driver_safety(self):
         self.assertIn("LampDetailFarDistanceSq = 68f * 68f", MOTOR)
         self.assertIn("LampDetailNearDistanceSq = 52f * 52f", MOTOR)

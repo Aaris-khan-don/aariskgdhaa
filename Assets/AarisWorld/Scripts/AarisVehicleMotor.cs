@@ -1056,8 +1056,9 @@ namespace Aaris.MapReview
             {
                 Material source = slots[i];
                 if (source == null) continue;
-                bool headlamp = source.name == "AarisRoadGT_ClearLens";
-                bool rearLens = source.name == "AarisRoadGT_RedLens";
+                string label = source.name;
+                bool headlamp = label == "AarisRoadGT_ClearLens";
+                bool rearLens = label == "AarisRoadGT_RedLens";
                 if (!headlamp && !rearLens) continue;
                 // Preserve a future textured lens by keeping the generic path.
                 if ((source.HasProperty("_BaseMap") && source.GetTexture("_BaseMap") != null) ||
@@ -1255,15 +1256,12 @@ namespace Aaris.MapReview
             var lampSize = new Vector3(lampWidth, lampHeight, 1f);
             var rearSize = measuredAtlas ? new Vector3(width * rearWidth, height * rearHeight, 1f)
                 : VehicleId == "GT" ? new Vector3(width * .35f, height * .042f, 1f) : lampSize;
-            var bezelSize = new Vector3(lampWidth * 1.10f,
-                lampHeight * 1.14f, 1f);
             Transform lampChassis =
                 visualBodyPivot != null ? visualBodyPivot : transform;
             // A single parent controls distance culling and owns the same groups.
             lampDetailRoot = new GameObject("Mobile Vehicle Lamp Detail");
             lampDetailRoot.transform.SetParent(lampChassis, false);
             var owner = lampDetailRoot.AddComponent<AarisOwnedMeshCleanup>();
-            var bezel = new CombineInstance[4];
             var front = new CombineInstance[2];
             var rear = new CombineInstance[2];
             var reverse = new CombineInstance[2];
@@ -1303,12 +1301,6 @@ namespace Aaris.MapReview
             {
                 float x = centreX + (side == 0 ? -halfTrack : halfTrack);
                 float rearX = centreX + (side == 0 ? -backTrack : backTrack);
-                bezel[side] = LampPart(sharedLensMesh,
-                    new Vector3(x, frontY, frontZ - .007f),
-                    bezelSize, Quaternion.identity);
-                bezel[side + 2] = LampPart(sharedLensMesh,
-                    new Vector3(rearX, backY, backZ + .007f),
-                    bezelSize, backward);
                 front[side] = LampPart(sharedLensMesh,
                     new Vector3(x, frontY, frontZ), lampSize,
                     Quaternion.identity);
@@ -1321,7 +1313,23 @@ namespace Aaris.MapReview
             // Authored cars already have recessed lens housings. Keep those
             // visible while parked instead of drawing a second opaque sticker.
             if (!authoredLampGeometry)
+            {
+                var bezel = new CombineInstance[4];
+                var bezelSize = new Vector3(lampWidth * 1.10f,
+                    lampHeight * 1.14f, 1f);
+                for (int side = 0; side < 2; side++)
+                {
+                    float x = centreX + (side == 0 ? -halfTrack : halfTrack);
+                    float rearX = centreX + (side == 0 ? -backTrack : backTrack);
+                    bezel[side] = LampPart(sharedLensMesh,
+                        new Vector3(x, frontY, frontZ - .007f),
+                        bezelSize, Quaternion.identity);
+                    bezel[side + 2] = LampPart(sharedLensMesh,
+                        new Vector3(rearX, backY, backZ + .007f),
+                        bezelSize, backward);
+                }
                 CreateLampGroup(owner, "Headlight and Taillight Bezels", darkBezel, bezel);
+            }
             frontLamps = CreateLampGroup(owner, "Beveled Headlamps", headlampGlass, front);
             rearLamps = CreateLampGroup(owner, "Beveled Brake Lamps", taillampGlass, rear);
             reversingLamps = CreateLampGroup(owner, "Recessed Reverse Lamps", reverseWhite, reverse);
@@ -1356,19 +1364,22 @@ namespace Aaris.MapReview
             SyncVisibleWheels();
         }
 
-        private void SyncBrakeCaliper(int index, Vector3 wheelCentre)
+        private static readonly Quaternion CaliperTilt = Quaternion.Euler(-35f, 0f, 0f);
+
+        private void SyncBrakeCaliper(int index, Vector3 wheelCentre, Quaternion chassisRotation, bool gt)
         {
             WheelCollider wheel = wheels[index];
-            bool gt = VehicleId == "GT";
             float axial = gt && index >= 2 ? .040f : .013f;
             float radius = wheel.radius * (gt ? .58f : .48f);
             Vector3 mount = new Vector3((index & 1) == 0 ? -axial : axial,
                 radius * .82f, -radius * .57f);
             // The carrier steers and follows suspension travel. Only the
             // rotor and rim take the spin returned by GetWorldPose.
-            Quaternion carrier = transform.rotation * Quaternion.Euler(0f, wheel.steerAngle, 0f);
+            float steer = wheel.steerAngle;
+            Quaternion carrier = steer == 0f ? chassisRotation :
+                chassisRotation * Quaternion.Euler(0f, steer, 0f);
             brakeCalipers[index].SetPositionAndRotation(wheelCentre + carrier * mount,
-                carrier * Quaternion.Euler(-35f, 0f, 0f));
+                carrier * CaliperTilt);
         }
 
         public void ConfigureMeshLod(Transform viewer)
@@ -1397,7 +1408,12 @@ namespace Aaris.MapReview
             }
 #endif
             // Reuse this existing 0.4 s sample; mesh LOD never changes physics.
+            bool wasDistant = vehicleMeshLod != null && vehicleMeshLod.TargetLevel != 0;
             vehicleMeshLod?.Sample(distanceSq, driver != null);
+            // Suspension and steering may have settled while the calipers
+            // were hidden. Refresh once before the parked early return.
+            if (wasDistant && vehicleMeshLod.TargetLevel == 0)
+                sleepingWheelPoseCurrent = false;
             if (lampDetailRoot == null) return;
             bool hide = driver == null && distanceSq >
                 (lampDetailHidden ? LampDetailNearDistanceSq :
@@ -1891,6 +1907,9 @@ namespace Aaris.MapReview
 
         private void SyncVisibleWheels()
         {
+            bool showCalipers = BrakeCaliperRoot != null && BrakeCaliperRoot.activeSelf;
+            Quaternion chassisRotation = showCalipers ? transform.rotation : default;
+            bool gt = showCalipers && VehicleId == "GT";
             for (int i = 0; i < wheels.Length; i++)
             {
                 if (wheels[i] == null || visualWheels[i] == null) continue;
@@ -1905,8 +1924,7 @@ namespace Aaris.MapReview
                     visualRotation * visualWheelCenterOffsets[i];
                 visualWheels[i].SetPositionAndRotation(
                     worldPosition - visualCentreOffsetWorld, visualRotation);
-                if (BrakeCaliperRoot != null && BrakeCaliperRoot.activeSelf)
-                    SyncBrakeCaliper(i, worldPosition);
+                if (showCalipers) SyncBrakeCaliper(i, worldPosition, chassisRotation, gt);
             }
         }
 

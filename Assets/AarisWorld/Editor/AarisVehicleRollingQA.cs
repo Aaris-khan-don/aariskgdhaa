@@ -252,6 +252,58 @@ namespace Aaris.MapReview.Editor
             }
             subject.physicalConfigurationPreserved=unchanged;Need(unchanged,"The smoke changed the production physical configuration");
         }
+        // Steering can change with the calipers hidden. A sleeping car then
+        // needs one fresh pose when the player walks back into close range.
+        static void CheckParkedCalipers(Rig rig)
+        {
+            var motor = rig.motor;
+            var calipers = (Transform[])Read(motor, "brakeCalipers");
+            var tick = (Action)typeof(AarisVehicleMotor).GetMethod("LateUpdate", All)
+                .CreateDelegate(typeof(Action), motor);
+            var viewer = new GameObject("Rolling QA observer");
+            try
+            {
+                motor.ConfigureMeshLod(viewer.transform);
+                void Sample(float distance)
+                {
+                    viewer.transform.position = motor.transform.position + Vector3.right * distance;
+                    Write(motor, "nextLampDetailSampleAt", 0f);
+                    tick();
+                }
+                rig.wheels[0].steerAngle = 19f;
+                rig.wheels[1].steerAngle = 14f;
+                rig.body.Sleep();
+                Sample(5f);
+                Need(calipers.Length == 4 && calipers[0].gameObject.activeInHierarchy,
+                    "Missing near brake calipers");
+                Quaternion initial = calipers[0].rotation;
+                for (int i = 0; i < 4; i++)
+                {
+                    Quaternion carrier = motor.transform.rotation * Quaternion.Euler(0f, rig.wheels[i].steerAngle, 0f);
+                    Need(Quaternion.Angle(calipers[i].rotation, carrier * Quaternion.Euler(-35f, 0f, 0f)) < .1f,
+                        "Brake carrier did not follow its own steering angle");
+                }
+                rig.wheels[0].steerAngle = rig.wheels[1].steerAngle = 0f;
+                rig.body.Sleep();
+                Write(motor, "sleepingWheelPoseCurrent", false);
+                Sample(65f);
+                Need(!calipers[0].gameObject.activeInHierarchy &&
+                    Quaternion.Angle(initial, calipers[0].rotation) < .1f,
+                    "Distant brake caliper updated while hidden");
+                Need(rig.body.IsSleeping() && (bool)Read(motor, "sleepingWheelPoseCurrent"),
+                    "Distant sleep precondition failed");
+                Sample(25f);
+                Need(!calipers[0].gameObject.activeInHierarchy, "Lost distance hysteresis");
+                Sample(5f);
+                Quaternion aligned = motor.transform.rotation * Quaternion.Euler(-35f, 0f, 0f);
+                foreach (Transform part in calipers)
+                    Need(part.gameObject.activeInHierarchy && Quaternion.Angle(part.rotation, aligned) < .1f,
+                        "Stale brake pose on return to sleeping vehicle");
+                Need(rig.body.IsSleeping(), "Showing the brakes woke the parked car");
+            }
+            finally { Object.DestroyImmediate(viewer); }
+        }
+
         static void ClearSubject()
         {
             if (root!=null) FixtureCall("DestroySubject",root);root=null;
@@ -284,7 +336,7 @@ namespace Aaris.MapReview.Editor
                 for (int index=0;index<Ids.Length;index++)
                 {
                     var subject=new Subject { id=Ids[index] };report.subjects.Add(subject);Save();
-                    try { Rig rig=Build(index,subject);Roll(rig,subject,false);Roll(rig,subject,true);ValidateEnd(rig,subject);subject.result="PASS";report.completedSubjects++; }
+                    try { Rig rig=Build(index,subject);Roll(rig,subject,false);Roll(rig,subject,true);ValidateEnd(rig,subject);CheckParkedCalipers(rig);subject.result="PASS";report.completedSubjects++; }
                     catch (Exception e) { subject.result="FAIL";subject.error=e.GetBaseException().ToString();report.errors.Add(subject.id+": "+subject.error); }
                     finally { Attempt(ClearSubject,"Subject cleanup");Save(); }
                 }
