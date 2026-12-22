@@ -1261,30 +1261,11 @@ namespace Aaris.MapReview
             Vector3 receiver = chest + aim * new Vector3(.10f, -.09f - .035f * movingLower, .14f);
             rivalHeldWeapon.SetPositionAndRotation(receiver, aim);
             float supportZ = carriedGun.category == "Pistol" ? -.025f : Mathf.Clamp(carriedGun.presentationLengthMetres * .38f, .20f, .43f);
-            rivalSupportGrip.localPosition = new Vector3(-.04f, -.035f, supportZ);
-            // Only the weapon moves during the fit. Sample each animated arm
-            // once per pose, but read the grips again after moving the weapon.
             Vector3 rightShoulder = rivalRightArm.position, leftShoulder = rivalLeftArm.position;
             float rightReach = GripReach(rightShoulder, rivalRightForearm.position, rivalRightHand.position);
             float leftReach = GripReach(leftShoulder, rivalLeftForearm.position, rivalLeftHand.position);
-            Vector3 toTrigger = rivalTriggerGrip.position - rightShoulder;
-            float triggerDistance = toTrigger.magnitude;
-            if (triggerDistance > rightReach)
-                rivalHeldWeapon.position -= toTrigger.normalized * Mathf.Min(.18f, triggerDistance - rightReach);
-            for (int i = 0; i < 3 && supportZ > .10f; i++)
-            {
-                if (Vector3.Distance(leftShoulder, rivalSupportGrip.position) <= leftReach) break;
-                supportZ -= .055f; rivalSupportGrip.localPosition = new Vector3(-.04f, -.035f, supportZ);
-            }
-            // Both palms must lie inside their measured arm reach. Resolve
-            // the two constraints together; a foregrip retraction alone can
-            // leave the support hand floating beside a short imported arm.
-            for (int fit = 0; fit < 3; fit++)
-            {
-                bool moved = FitRivalGripReach(rightShoulder, rightReach, rivalTriggerGrip.position);
-                moved |= FitRivalGripReach(leftShoulder, leftReach, rivalSupportGrip.position);
-                if (!moved) break;
-            }
+            FitRivalGrips(rivalHeldWeapon, rivalTriggerGrip, rivalSupportGrip, supportZ,
+                rightShoulder, rightReach, leftShoulder, leftReach);
             Vector3 trigger = rivalTriggerGrip.position, support = rivalSupportGrip.position;
             Vector3 right = transform.right;
             Vector3 rightHint = right * .35f - Vector3.up, leftHint = -right * .3f - Vector3.up;
@@ -1316,12 +1297,48 @@ namespace Aaris.MapReview
         private static float GripReach(Vector3 shoulder, Vector3 elbow, Vector3 hand) =>
             Vector3.Distance(shoulder, elbow) + Vector3.Distance(elbow, hand) - .025f;
 
-        private bool FitRivalGripReach(Vector3 shoulder, float reach, Vector3 grip)
+        private static void FitRivalGrips(Transform weapon, Transform triggerGrip, Transform supportGrip,
+            float supportZ, Vector3 rightShoulder, float rightReach, Vector3 leftShoulder, float leftReach)
         {
-            Vector3 delta = grip - shoulder;
+            Vector3 trigger = triggerGrip.position;
+            Vector3 toTrigger = trigger - rightShoulder;
+            float triggerDistance = toTrigger.magnitude;
+            if (triggerDistance > rightReach)
+            {
+                weapon.position -= toTrigger.normalized * Mathf.Min(.18f, triggerDistance - rightReach);
+                trigger = triggerGrip.position;
+            }
+
+            // Both markers are direct children. Test the sliding grip in weapon
+            // space without publishing each rejected candidate to the hierarchy.
+            Vector3 local = new Vector3(-.04f, -.035f, supportZ);
+            Vector3 support = weapon.TransformPoint(local);
+            for (int i = 0; i < 3 && local.z > .10f; i++)
+            {
+                if (Vector3.Distance(leftShoulder, support) <= leftReach) break;
+                local.z -= .055f;
+                support = weapon.TransformPoint(local);
+            }
+            if (!supportGrip.localPosition.Equals(local)) supportGrip.localPosition = local;
+
+            // The remaining corrections are pure translations. The left arm
+            // must see this iteration's right-arm correction before it moves.
+            Vector3 shift = Vector3.zero;
+            for (int fit = 0; fit < 3; fit++)
+            {
+                bool moved = FitRivalGripReach(rightShoulder, rightReach, trigger, ref shift);
+                moved |= FitRivalGripReach(leftShoulder, leftReach, support, ref shift);
+                if (!moved) break;
+            }
+            if (!shift.Equals(Vector3.zero)) weapon.position += shift;
+        }
+
+        private static bool FitRivalGripReach(Vector3 shoulder, float reach, Vector3 grip, ref Vector3 shift)
+        {
+            Vector3 delta = (grip + shift) - shoulder;
             float distance = delta.magnitude;
             if (!(distance > reach && distance > .001f)) return false;
-            rivalHeldWeapon.position -= delta * ((distance - reach) / distance);
+            shift -= delta * ((distance - reach) / distance);
             return true;
         }
 

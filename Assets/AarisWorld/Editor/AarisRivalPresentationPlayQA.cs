@@ -1576,6 +1576,37 @@ namespace Aaris.MapReview.Editor
             });
         }
 
+        private static void VerifyGripFit()
+        {
+            var fit = Bot.GetMethod("FitRivalGrips", BindingFlags.Static | BindingFlags.NonPublic);
+            Require(fit != null, "GRIP_FIT_MISSING");
+            var weapon = new GameObject("Grip fit fixture").transform;
+            weapon.SetParent(root.transform, false);
+            var trigger = new GameObject("Trigger").transform;
+            var support = new GameObject("Support").transform;
+            trigger.SetParent(weapon, false);
+            support.SetParent(weapon, false);
+            trigger.localPosition = new Vector3(.015f, -.045f, -.045f);
+            support.localPosition = new Vector3(-.04f, -.035f, .265f);
+
+            // The long foregrip must retract three times to reach this palm.
+            // Its final local position is already correct. Publishing any
+            // intermediate trial would dirty the marker on every stable frame.
+            Vector3 left = new Vector3(-.04f, -.035f, -.2f);
+            support.hasChanged = false;
+            fit.Invoke(null, new object[] { weapon, trigger, support, .43f,
+                trigger.position, .4f, left, .48f });
+            Require(!support.hasChanged && (support.position - left).magnitude <= .48f,
+                "STABLE_FOREGRIP_REWRITTEN");
+
+            // A short reach needs actual receiver translation after retraction.
+            fit.Invoke(null, new object[] { weapon, trigger, support, .43f,
+                trigger.position, .4f, left, .32f });
+            Require(Mathf.Abs(weapon.position.z + .145f) < .0001f &&
+                Mathf.Abs(support.position.z - .12f) < .0001f &&
+                Mathf.Abs(trigger.position.z + .19f) < .0001f, "GRIP_TRANSLATION_LOST");
+        }
+
         private static void Begin()
         {
             Require(SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null, "NATIVE_GRAPHICS_REQUIRED");
@@ -1592,6 +1623,7 @@ namespace Aaris.MapReview.Editor
             Time.timeScale = 1f; QualitySettings.vSyncCount = 0; Application.targetFrameRate = report.simulationHz;
             root = new GameObject("Temporary actual rival portrait fixture");
             root.AddComponent<AarisRivalPoseFrameObserver>().Completed = SampleCompletedFrame;
+            VerifyGripFit();
             PrepareDestroyedQueryCandidates();
             var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
             ground.name = "Neutral native support"; ground.transform.SetParent(root.transform, false);
