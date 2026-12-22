@@ -256,6 +256,43 @@ namespace Aaris.MapReview.Editor
             Check(allocated == 0 && preserved == currentFoot && Counter("GroundQuerySaturations") == 1,
                 "Saturated floor query preserves grounded position without allocating an All result");
             report.AppendLine("MEASUREMENT_SCOPE=managed event dispatch, not canvas rebuild or whole Android frame");
+            VerifyArrival(spawn, gun, drops, observer);
+        }
+
+        // All deaths happen outside the 115 m floor admission band. Drive at
+        // 25 m/s, sample every 250 ms, then stop beside the newest crate.
+        private static void VerifyArrival(Spawn spawn, AarisWeaponSpec gun, IList drops, Transform observer)
+        {
+            foreach (object item in drops) Call(crates, "RecycleDrop", item);
+            drops.Clear();
+            observer.position = Vector3.back * 150f;
+            for (int i = 0; i < 48; ++i)
+                spawn(new Vector3(50f + (i % 8) * 2f, 0f, -20f + (i / 8) * 2f),
+                    gun, 3, 17, 0, (uint)i);
+            spawn(new Vector3(0f, .15f, 1f), gun, 3, 17, 0, 900u);
+            object target = drops[48];
+            int pending = drops.Count;
+            var poll = typeof(AarisDeathCrateWorld).GetField("nextPoll", Hidden);
+            int wait = -1;
+            for (int tick = -20; tick <= 25; ++tick)
+            {
+                observer.position = Vector3.forward * (Mathf.Min(tick, 0) * 6.25f);
+                poll.SetValue(crates, 0f);
+                Call(crates, "Update");
+                int remaining = 0;
+                foreach (object item in drops)
+                    if ((bool)Read(item, "pendingGroundSnap")) ++remaining;
+                if (pending - remaining > 2) throw new InvalidOperationException("Exceeded two floor probes");
+                pending = remaining;
+                if (tick < 0 || wait >= 0) continue;
+                if (ReferenceEquals(Call(crates, "Nearest", observer.position, 2.55f, true, 0, false), target))
+                    wait = tick;
+            }
+            report.AppendLine("ARRIVAL_WAIT_POLLS=" + wait);
+            Check(wait == 0 && pending == 0 && Read(target, "visual") != null &&
+                Mathf.Abs(((Vector3)Read(target, "position")).y) < .001f,
+                "Nearest loot is grounded and reachable on arrival without starving older drops");
+            VerifyVisualOwners(drops, 16);
         }
 
         private static void Finish(int exit)
