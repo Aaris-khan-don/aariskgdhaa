@@ -309,6 +309,12 @@ namespace Aaris.MapReview.Editor
 
         private static void CheckGearBatch(Transform root)
         {
+            Type directorType = typeof(AarisOfflineBRDirector);
+            Type presenter = directorType.Assembly.GetType("Aaris.MapReview.AarisRivalCorpsePresentation", true);
+            int order = presenter.GetCustomAttribute<DefaultExecutionOrder>().order;
+            Check(typeof(AarisThirdPersonPlayer).GetCustomAttribute<DefaultExecutionOrder>().order < order &&
+                order < directorType.GetCustomAttribute<DefaultExecutionOrder>().order,
+                "Falling gear reaches the batch after camera fire and before director submission");
             if (!SystemInfo.supportsInstancing)
             {
                 report.AppendLine("GEAR_BATCH=UNSUPPORTED");

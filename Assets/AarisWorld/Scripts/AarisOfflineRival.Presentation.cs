@@ -85,9 +85,8 @@ namespace Aaris.MapReview
             internal readonly RivalInstances poses = new RivalInstances();
         }
 
-        // Collect final poses, never Transforms. The director runs after the
-        // live rigs and before the corpse presenter. Late submissions and
-        // layers that differ from the batch use the original individual draw.
+        // Collect final poses from live and falling rigs before the director
+        // submits them. Late or mismatched layers still draw individually.
         internal sealed class RivalInstances
         {
             internal readonly Matrix4x4[] roots = new Matrix4x4[RivalCount];
@@ -1773,7 +1772,9 @@ namespace Aaris.MapReview
     // Created with the detailed rig, never on damage or death. The AI remains
     // disabled immediately after elimination while this tiny existing component
     // finishes the visible fall. No ragdoll bodies or collider creation spikes.
-    [DefaultExecutionOrder(360)]
+    // Run after camera fire and live rigs, just before the director (280).
+    // Once it submits, every visible corpse would redraw its gear separately.
+    [DefaultExecutionOrder(279)]
     internal sealed class AarisRivalCorpsePresentation : MonoBehaviour
     {
         private AarisOfflineRival rival;
