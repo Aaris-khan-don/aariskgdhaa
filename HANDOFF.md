@@ -1,3 +1,13 @@
+## 2026-12-22 — Parachute ocean recovery
+
+[PR #522](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/522) merged as f8a746a1e6fd7d63fd128576f5532b2971aab96e. Tested 6c332fbea145f0a16b654ec9cffaee83ea448d94 on 408907d6f1296084c0bd7757e438fa3561d55742. Both files matched main. Two branch, three PR and five post-merge workflows passed.
+
+AarisOfflineDrop.TryFindNearbyShore now reuses the last tile eligibility inside the synchronous call only. The unchanged water height, slope and capsule predicates still run per eligible point. Mono differential with C# methods, test doubles and bilinear interpolation of four exported 7.8125 m height grids. Counted seam samples per tile. Across six configurations including negative eligibility, obstructions and reactivation, all 33,834 decisions and positions matched. With active tiles and no blockers, 5,639 samples needed 194,377 → 5,908 collider lookups. No phone timing inferred. Isolated method compiled with Unity 6000.3.26f1 Core, Terrain, TerrainPhysics and Physics references. Shore regression rejected baseline and four mutations. Hydrated asset CI passed after local pointer-only FBX failure. No APK.
+
+The selected checkout was fast-forwarded by an existing sync. Verified clean status, both file hashes, matching origin/main, HEAD and tree f933389eaadd9c35dfcd246d5387a4c5b4c42cb1. Existing sync verified all 2,020 LFS hashes (4,503,726,352 bytes). Reran 5 shore and 48 offline drop tests plus jump contact on hydrated checkout successfully. No duplicate sync or scene job.
+
+Separate isolated #521 combat soak exited 0. Prewarm frame 7 interval 43.504 ms, main thread 42.8265 ms, controller 0.3367 ms, total GC allocations 123,199 B, work mask 0. Frame 189 interval 35.2956 ms. Loaded 901 intervals p50/95/99/max 16.6675/16.7379/16.7865/21.0391 ms. This forced Land bypasses shore recovery. Check existing follow-up captures before running more. Next resolve early native/observer initialization and waits with matched CPU and wall markers. Native ocean landing, streaming transitions, Android recording and sustained frame pacing remain unverified.
+
 ## 2026-12-22 — Forest ambience lookup and landing investigation
 
 [PR #521](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/521) merged as 408907d6f1296084c0bd7757e438fa3561d55742, tested head a942465396e6cf59ee917e49494655f4bb4ba528 on 776d18040412ef7f07905d1f1682df64489d7ca8. Verified identical tree 1b36efdbce2ff8798ab45c4fd7403f214c408342, two PR, one branch and four main workflows passed. #520 already handled local combat mixing.
