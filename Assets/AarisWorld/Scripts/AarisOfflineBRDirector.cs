@@ -5418,6 +5418,9 @@ namespace Aaris.MapReview
                 if (lastReceiverBuildFrame != Time.frameCount)
                 {
                     lastReceiverBuildFrame = Time.frameCount;
+                    // This gameplay collider cannot wait for an optional slot.
+                    // Fence later terrain growth, including a claim from early Update.
+                    AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
                     long startedAt = AarisMobileStreamingFrameGate.Timestamp();
                     EnsurePhysicalReceiver();
                     AarisMobileStreamingFrameGate.RecordMeasuredWork(
