@@ -28,17 +28,30 @@ def fixture_source():
     if not match:
         raise ValueError("missing bounded probe budget")
     body = braced(code, "internal bool HasPotentialInactiveObstacle(")
-    architecture = braced(ARCHITECTURE.read_text(encoding="utf-8"),
+    movement = ARCHITECTURE.read_text(encoding="utf-8")
+    architecture = braced(movement,
                           "private bool ArchitecturalBoundsBlocked(int index, Bounds probe)")
     director = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text(encoding="utf-8")
     sweep = braced(director, "internal bool WouldCrossInactiveCover(")
+    methods = []
+    for anchor in ("internal bool ProbeArchitecturalGeometryAlong(",
+                   "private int CollectArchitecturalMovementCandidates(",
+                   "private void AddArchitecturalMovementCandidate("):
+        signature = movement[movement.index(anchor):].split("{", 1)[0]
+        methods.append(signature + "{" + braced(movement, anchor) + "}")
+    # Stop where the visible / architectural substep path begins.
+    hidden = braced(director, "private bool ResolveVirtualSupportedMove(")
+    hidden = hidden[:hidden.index("int steps =")]
     finite = braced(code, "private static bool Finite(Vector3 value)")
     for marker in ("/* PROBE_BODY */", "/* FINITE_BODY */", "/* PROBE_CAP */",
-                   "/* SWEEP_BODY */", "/* ARCHITECTURAL_BOUNDS_BODY */"):
+                   "/* SWEEP_BODY */", "/* ARCHITECTURAL_BOUNDS_BODY */",
+                   "/* MOVEMENT_METHODS */", "/* HIDDEN_BODY */"):
         if tests.count(marker) != 1:
             raise ValueError(f"fixture marker mismatch: {marker}")
     return (tests.replace("/* PROBE_BODY */", body)
                  .replace("/* SWEEP_BODY */", sweep)
+                 .replace("/* MOVEMENT_METHODS */", "\n".join(methods))
+                 .replace("/* HIDDEN_BODY */", hidden)
                  .replace("/* ARCHITECTURAL_BOUNDS_BODY */", architecture)
                  .replace("/* FINITE_BODY */", finite)
                  .replace("/* PROBE_CAP */", match.group(1)))

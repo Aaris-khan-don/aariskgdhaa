@@ -157,12 +157,21 @@ namespace Aaris.MapReview
 
         internal bool HasArchitecturalGeometryAlong(Vector3 feet, Vector3 travel)
         {
+            return ProbeArchitecturalGeometryAlong(feet, travel, out _);
+        }
+
+        internal bool ProbeArchitecturalGeometryAlong(Vector3 feet, Vector3 travel, out bool empty)
+        {
+            empty = false;
             if (architecturalMovementCandidates == null) return false;
             Bounds probe = new Bounds(feet + travel * .5f + Vector3.up * .75f,
                 new Vector3(.9f + Mathf.Abs(travel.x), 2.8f + Mathf.Abs(travel.y),
                     .9f + Mathf.Abs(travel.z)));
             int count = CollectArchitecturalMovementCandidates(probe);
             if (count < 0) return true;
+            // The collector includes generic walls as well as houses, with
+            // the same active/streamed filters as a virtual cover sweep.
+            empty = count == 0;
             for (int p = 0; p < count; p++)
                 if (architecturalCover[architecturalMovementCandidates[p]] != null) return true;
             return false;
