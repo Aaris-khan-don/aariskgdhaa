@@ -207,6 +207,17 @@ namespace Aaris.MapReview
     [DefaultExecutionOrder(-70), DisallowMultipleComponent]
     public sealed class AarisVehicleWorld : MonoBehaviour
     {
+#if UNITY_EDITOR && ENABLE_MONO
+        internal static readonly string[] FirstBuildMethods =
+        {
+            nameof(Build), nameof(TryFitVehicle), nameof(FinishVehicle), nameof(PaintVerifiedBodySlots),
+            nameof(FitAuthoredGlazing), nameof(BindVehicle), nameof(TryReuseParkedVehicle),
+            nameof(AlignEmbeddedTyresToRoad), nameof(TryGetAuthoredLampBodyBounds),
+            nameof(EnsureBrakeCaliperResources), nameof(TryGetVisualBoundsLocal),
+            nameof(ResolveEmbeddedWheels), nameof(FaceEmbeddedVehicleForward)
+        };
+#endif
+
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly ProfilerMarker k_VehicleBuild =
             new ProfilerMarker("Aaris.Streaming.VehicleBuild");

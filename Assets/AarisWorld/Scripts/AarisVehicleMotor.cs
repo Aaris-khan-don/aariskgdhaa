@@ -13,6 +13,19 @@ namespace Aaris.MapReview
     [DefaultExecutionOrder(-40)]
     public sealed class AarisVehicleMotor : MonoBehaviour, IAarisDamageableWithHealth
     {
+#if UNITY_EDITOR && ENABLE_MONO
+        internal static readonly string[] FirstBuildMethods =
+        {
+            nameof(ConfigureChassis), nameof(ConfigureHandling), nameof(CreateWheel),
+            nameof(FitShellAndWheelbase), nameof(AttachEmbeddedWheelModels),
+            nameof(AreAuthoredWheelAxlesPlausible), nameof(ConfigureExteriorLights),
+            nameof(BuildLampDetail), nameof(CreateLampGroup), nameof(BindAuthoredHeadlampSurface),
+            nameof(ConfigureBodyDynamics), nameof(ConfigureBodyWear), nameof(RefreshBodyWear),
+            nameof(ConfigureBrakeCalipers), nameof(SyncBrakeCaliper), nameof(SyncVisibleWheels),
+            nameof(LateUpdate)
+        };
+#endif
+
         private const float WheelRadius = 0.39f;
         private const float BaseForwardGripStiffness = 1.15f;
         private const float BaseSideGripStiffness = 1.35f;
