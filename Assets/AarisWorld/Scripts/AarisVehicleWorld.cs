@@ -210,6 +210,14 @@ namespace Aaris.MapReview
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly ProfilerMarker k_VehicleBuild =
             new ProfilerMarker("Aaris.Streaming.VehicleBuild");
+        // Android can fit the hidden body a frame or more before Build.
+        // Placement also runs for rejected sites and parked-car reuse.
+        private static readonly ProfilerMarker k_VehiclePlacement =
+            new ProfilerMarker("Aaris.Streaming.VehiclePlacement");
+        private static readonly ProfilerMarker k_VehicleFit =
+            new ProfilerMarker("Aaris.Streaming.VehicleFit");
+        private static readonly ProfilerMarker k_VehicleFinish =
+            new ProfilerMarker("Aaris.Streaming.VehicleFinish");
         private static readonly ProfilerMarker k_VehicleReuse =
             new ProfilerMarker("Aaris.Streaming.VehicleReuse");
 #endif
@@ -2419,6 +2427,9 @@ namespace Aaris.MapReview
         // Previously driven cars NEVER shift from their saved parking place.
         private bool TryResolvePlanned(AarisVehicleRecord record, out Vector3 spot)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            using var profilerScope = k_VehiclePlacement.Auto();
+#endif
             // Prefer the surveyed shoulder over the shared marker, which
             // can be several metres up a slope. One primary and at most one
             // fallback probe per attempt. A parked car uses only its saved pose.
@@ -2919,6 +2930,9 @@ namespace Aaris.MapReview
         private bool TryFitVehicle(AarisVehicleRecord record, Vector3 pos, int typeIndex,
             out VehicleFit fit)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            using var profilerScope = k_VehicleFit.Auto();
+#endif
             fit = default;
             GameObject source = prefabs[typeIndex];
             GameObject wheelSource = wheelPrefabs[typeIndex];
@@ -3119,6 +3133,9 @@ namespace Aaris.MapReview
 
         private bool FinishVehicle(int typeIndex, in VehicleFit fitted)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            using var profilerScope = k_VehicleFinish.Auto();
+#endif
             AarisVehicleRecord record = fitted.record;
             GameObject root = fitted.root, mesh = fitted.mesh;
             GameObject source = fitted.source, wheelSource = fitted.wheelSource;
