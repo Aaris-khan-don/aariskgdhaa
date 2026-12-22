@@ -45,7 +45,16 @@ namespace UnityEngine
         public Vector3 ClosestPoint(Vector3 input) { return cached; }
     }
     public class Transform { public Vector3 position; }
-    public class Collider { public bool enabled = true; }
+    public class Collider
+    {
+        private bool state = true;
+        public static int enabledReads;
+        public bool enabled
+        {
+            get { enabledReads++; return state; }
+            set { state = value; }
+        }
+    }
     public static class Mathf
     {
         public static float Max(float a,float b) { return Math.Max(a,b); }
@@ -137,6 +146,37 @@ namespace Aaris.MapReview
             Assert(fixture.DisabledCount()==0 &&
                    AarisMobileStreamingFrameGate.claims==0,
                    "no-op batch should not reserve");
+        }
+        private static void CheckReacquiredReads()
+        {
+            // Count production calls only. DisabledCount also reads enabled.
+            foreach (int departures in new int[] { 0, 2, 12 })
+            {
+                var fixture = new ReleaseFixture(12, departures);
+                var work = fixture.ReleaseDistantAcrossFrames();
+                Collider.enabledReads = 0;
+                Assert(work.MoveNext() && work.MoveNext() && !work.MoveNext(),
+                    "changed the twelve-entry budget");
+                Console.WriteLine("departures={0} enabledReads={1}", departures, Collider.enabledReads);
+                Assert(Collider.enabledReads == departures,
+                    "expected " + departures + " enabled reads, observed " + Collider.enabledReads);
+                Assert(fixture.DisabledCount() == departures, "wrong retirement count");
+            }
+            var pending = new ReleaseFixture(96, 96);
+            var release = pending.ReleaseDistantAcrossFrames();
+            Assert(release.MoveNext() && release.MoveNext(), "missing first batch");
+            // Simulate rivals reclaiming half the queue while the worker sleeps.
+            for (int slot = 0; slot < 100; slot++)
+                pending.RetainForNextRefresh(12 + slot % 48);
+            Collider.enabledReads = 0;
+            while (release.MoveNext()) { }
+            Assert(Collider.enabledReads == 36, "read pinned walls after resuming");
+            Assert(pending.DisabledCount() == 48 && pending.active.Count == 48,
+                "support or retirement lost across queue compaction");
+            for (int i = 0; i < 96; i++)
+                Assert(!pending.colliderReleaseQueued[i] &&
+                    pending.obstacles[i].enabled == (i >= 12 && i < 60),
+                    "stale release left incorrect queue or collider state");
         }
         private static void CheckRealTwoFrames()
         {
@@ -320,6 +360,7 @@ namespace Aaris.MapReview
         }
         public static void Main()
         {
+            CheckReacquiredReads();
             CheckContendedRelease();
             CheckRepeatedSupportPins();
             CheckContinuousQueue();
