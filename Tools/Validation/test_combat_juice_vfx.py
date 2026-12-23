@@ -141,6 +141,21 @@ class CombatJuiceVfxContract(unittest.TestCase):
         self.assertIn("ClassifyComponents", resolve)
         self.assertNotIn("Dictionary<", self.surface)
 
+    def test_surface_prewarm_reuses_only_shared_parent_work_in_one_scan(self):
+        prewarm = body(self.surface, "internal static void Prewarm(")
+        parent = body(self.surface, "private static ParentSurface ReadParent(")
+        load = body(self.surface, "private static AarisCombatSurface ClassifyDuringLoading(")
+        hit = parent.index("ReferenceEquals(parents[slot].parent, parent)")
+        self.assertLess(hit, parent.index("ActorAt(node)"))
+        self.assertLess(hit, parent.index("TryLabel(node.name"))
+        self.assertIn("parents[slot] = result", parent)
+        self.assertIn("Array.Clear(parents,", prewarm.split("finally", 1)[1])
+        self.assertIn("ReadParent(node.parent)", load)
+        self.assertNotIn("ReadParent(", body(self.surface, "private static AarisCombatSurface ClassifyComponents("))
+        self.assertLess(load.index("inherited.actor"), load.index("material.name"))
+        self.assertLess(load.index("material.name"), load.index("node.name"))
+        self.assertLess(load.index("node.name"), load.index("inherited.label"))
+
     def test_android_shader_qa_compiles_native_programs_without_a_player_build(self):
         native = (ROOT / "Assets/AarisWorld/Editor/AarisCombatShaderQA.cs").read_text()
         self.assertIn("ShaderCompilerPlatform.GLES3x", native)

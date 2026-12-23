@@ -85,6 +85,45 @@ namespace Aaris.MapReview.Editor
             return item.AddComponent<BoxCollider>();
         }
 
+        private static void CheckSharedSurfaces(GameObject root, Action<bool> prewarm, ResolveSurface resolve)
+        {
+            var assembly = new GameObject("Timber frame");
+            assembly.transform.SetParent(root.transform, false);
+            var group = new GameObject("Panels");
+            group.transform.SetParent(assembly.transform, false);
+            var plain = Surface(group, "Left");
+            var named = Surface(group, "Steel latch");
+            var painted = Surface(group, "Metal plate");
+            var victim = Surface(group, "Stone", true);
+            var coating = new PhysicsMaterial("Dry Dirt");
+            try
+            {
+                painted.sharedMaterial = coating;
+                group.SetActive(false);
+                prewarm(true);
+                Check(resolve(plain) == AarisCombatSurface.Wood &&
+                    resolve(named) == AarisCombatSurface.Metal &&
+                    resolve(painted) == AarisCombatSurface.Dirt &&
+                    resolve(victim) == AarisCombatSurface.Flesh,
+                    "Inactive siblings keep separate labels, materials and receivers");
+                group.name = "Grass panels";
+                prewarm(true);
+                Check(resolve(plain) == AarisCombatSurface.Grass &&
+                    resolve(named) == AarisCombatSurface.Metal,
+                    "Refreshing re-reads the nearest inherited label");
+                assembly.AddComponent<AarisOfflineHealth>();
+                prewarm(true);
+                Check(resolve(plain) == AarisCombatSurface.Flesh &&
+                    resolve(painted) == AarisCombatSurface.Flesh,
+                    "A newly attached ancestor receiver takes priority over labels and material");
+            }
+            finally
+            {
+                painted.sharedMaterial = null;
+                Object.Destroy(coating);
+            }
+        }
+
         private static void Test()
         {
             report = new StringBuilder("Unity " + Application.unityVersion + "\nPLAY_MODE=true\n");
@@ -104,9 +143,11 @@ namespace Aaris.MapReview.Editor
                 };
                 Type resolverType = typeof(AarisEquippedGun).Assembly.GetType(
                     "Aaris.MapReview.AarisCombatSurfaceResolver", true);
-                resolverType.GetMethod("Prewarm", Static).Invoke(null, new object[] { true });
+                var prewarm = (Action<bool>)Delegate.CreateDelegate(typeof(Action<bool>),
+                    resolverType.GetMethod("Prewarm", Static));
                 var resolve = (ResolveSurface)Delegate.CreateDelegate(typeof(ResolveSurface),
                     resolverType.GetMethod("Resolve", Static));
+                CheckSharedSurfaces(root, prewarm, resolve);
                 for (int i = 0; i < surfaces.Length; i++)
                     Check(resolve(surfaces[i]) == (AarisCombatSurface)i,
                         "Authored physical surface " + ((AarisCombatSurface)i));

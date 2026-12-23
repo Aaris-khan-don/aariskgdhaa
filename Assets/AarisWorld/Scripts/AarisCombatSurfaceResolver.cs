@@ -24,6 +24,17 @@ namespace Aaris.MapReview
         private static readonly AarisCombatSurface[] surfaces = new AarisCombatSurface[Capacity];
         private static int warmedScene = int.MinValue;
 
+        // Sibling colliders share the same ancestry, but can have different
+        // materials, names and fallback surfaces. Keep only the inherited facts.
+        private struct ParentSurface
+        {
+            internal Transform parent;
+            internal AarisCombatSurface? actor, label;
+        }
+
+        private const int ParentIndexBits = 7;
+        private static readonly ParentSurface[] parents = new ParentSurface[1 << ParentIndexBits];
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset()
         {
@@ -41,11 +52,20 @@ namespace Aaris.MapReview
             warmedScene = scene;
             Collider[] existing = UnityEngine.Object.FindObjectsByType<Collider>(
                 FindObjectsInactive.Include, FindObjectsSortMode.None);
-            for (int i = 0; i < existing.Length; i++)
+            try
             {
-                Collider collider = existing[i];
-                if (collider == null) continue;
-                Store(collider, ClassifyDuringLoading(collider));
+                for (int i = 0; i < existing.Length; i++)
+                {
+                    Collider collider = existing[i];
+                    if (collider == null) continue;
+                    Store(collider, ClassifyDuringLoading(collider));
+                }
+            }
+            finally
+            {
+                // An explicit refresh in the same scene can follow a rename,
+                // a reparent or a newly installed health component.
+                Array.Clear(parents, 0, parents.Length);
             }
         }
 
@@ -87,29 +107,59 @@ namespace Aaris.MapReview
             // component type; cache pressure never allocates or evicts live data.
         }
 
+        private static AarisCombatSurface? ActorAt(Transform node)
+        {
+            if (node.TryGetComponent<AarisOfflineHealth>(out _)) return AarisCombatSurface.Flesh;
+            if (node.TryGetComponent<AarisVehicleMotor>(out _)) return AarisCombatSurface.Metal;
+            return null;
+        }
+
+        private static AarisCombatSurface Fallback(Collider collider) =>
+            collider is TerrainCollider ? AarisCombatSurface.Grass : AarisCombatSurface.Concrete;
+
         private static AarisCombatSurface ClassifyComponents(Collider collider)
         {
             for (Transform node = collider.transform; node != null; node = node.parent)
             {
-                if (node.TryGetComponent<AarisOfflineHealth>(out _))
-                    return AarisCombatSurface.Flesh;
-                if (node.TryGetComponent<AarisVehicleMotor>(out _))
-                    return AarisCombatSurface.Metal;
+                var actor = ActorAt(node);
+                if (actor.HasValue) return actor.Value;
             }
-            return collider is TerrainCollider ? AarisCombatSurface.Grass : AarisCombatSurface.Concrete;
+            return Fallback(collider);
+        }
+
+        private static ParentSurface ReadParent(Transform parent)
+        {
+            if (parent == null) return default;
+            // A collision only costs another walk. Never trust a hash alone.
+            uint hash = unchecked((uint)parent.GetInstanceID() * 2654435761u);
+            int slot = (int)(hash >> (32 - ParentIndexBits));
+            if (ReferenceEquals(parents[slot].parent, parent)) return parents[slot];
+
+            var result = new ParentSurface { parent = parent };
+            for (Transform node = parent; node != null; node = node.parent)
+            {
+                result.actor = ActorAt(node);
+                if (result.actor.HasValue) break;
+                // A more distant actor still outranks the nearest label.
+                if (!result.label.HasValue && TryLabel(node.name, out var label))
+                    result.label = label;
+            }
+            parents[slot] = result;
+            return result;
         }
 
         private static AarisCombatSurface ClassifyDuringLoading(Collider collider)
         {
-            AarisCombatSurface component = ClassifyComponents(collider);
-            if (component == AarisCombatSurface.Flesh || component == AarisCombatSurface.Metal)
-                return component;
+            Transform node = collider.transform;
+            var actor = ActorAt(node);
+            if (actor.HasValue) return actor.Value;
+            var inherited = ReadParent(node.parent);
+            if (inherited.actor.HasValue) return inherited.actor.Value;
             var material = collider.sharedMaterial;
             if (material != null && TryLabel(material.name, out AarisCombatSurface authored))
                 return authored;
-            for (Transform node = collider.transform; node != null; node = node.parent)
-                if (TryLabel(node.name, out authored)) return authored;
-            return component;
+            if (TryLabel(node.name, out authored)) return authored;
+            return inherited.label ?? Fallback(collider);
         }
 
         private static bool Has(string value, string part) =>
