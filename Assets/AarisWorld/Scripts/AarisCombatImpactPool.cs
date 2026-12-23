@@ -22,6 +22,8 @@ namespace Aaris.MapReview
         {
             internal ParticleSystem particles;
             internal ParticleSystemRenderer renderer;
+            // Zero means prewarmed or already cleared. An elapsed, nonzero
+            // deadline still owns particles until Update or a ring overwrite.
             internal float until;
         }
 
@@ -278,7 +280,8 @@ namespace Aaris.MapReview
                 if (index < 0) { DroppedWorldImpacts++; return; }
             }
             Slot slot = slots[index];
-            slot.particles.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            if (slot.until != 0f)
+                slot.particles.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
             bool metal = surface == AarisCombatSurface.Metal;
             slot.renderer.sharedMaterial = metal ? sparkMaterial : dustMaterial;
             slot.renderer.renderMode = metal ? ParticleSystemRenderMode.Stretch : ParticleSystemRenderMode.Billboard;
@@ -336,6 +339,13 @@ namespace Aaris.MapReview
             }
         }
 
+        private static void Retire(Slot slot)
+        {
+            slot.renderer.enabled = false;
+            slot.particles.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            slot.until = 0f;
+        }
+
         private void Update()
         {
             if (!ready) { enabled = false; return; }
@@ -344,12 +354,8 @@ namespace Aaris.MapReview
             for (int i = 0; i < slots.Length; i++)
             {
                 Slot slot = slots[i];
-                if (!slot.renderer.enabled) continue;
-                if (now >= slot.until)
-                {
-                    slot.renderer.enabled = false;
-                    slot.particles.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
-                }
+                if (slot.until == 0f) continue;
+                if (now >= slot.until) Retire(slot);
                 else alive = true;
             }
             if (!alive) enabled = false;
@@ -357,13 +363,12 @@ namespace Aaris.MapReview
 
         private void OnDisable()
         {
+            // Going idle also invokes OnDisable. Only an external disable can
+            // leave live effects here. Android may still be creating slots.
             for (int i = 0; i < slots.Length; i++)
             {
                 Slot slot = slots[i];
-                if (slot == null) continue;
-                slot.renderer.enabled = false;
-                slot.particles.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
-                slot.until = 0f;
+                if (slot != null && slot.until != 0f) Retire(slot);
             }
         }
 
