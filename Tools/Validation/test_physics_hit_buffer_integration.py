@@ -65,11 +65,23 @@ class PhysicsScratchIntegration(unittest.TestCase):
         for token in ['Task.Run', 'Thread', 'GC.Collect', 'Array.Sort', 'Object.Find',
                       'Time.timeScale', 'QualitySettings', 'GetComponent', 'new GameObject']:
             self.assertNotIn(token, helper)
-        self.assertEqual(helper.count('if (count >= retained.Length)'), 3)
-        self.assertEqual(helper.count('count = hits.Length;'), 3)
+        self.assertEqual(helper.count('if (count >= retained.Length)'), 4)
+        self.assertEqual(helper.count('count = hits.Length;'), 4)
         self.assertIn('Physics.RaycastAll(ray, distance,', helper)
         self.assertIn('Physics.SphereCastAll(ray, radius, distance,', helper)
         self.assertIn('Physics.OverlapSphere(position, radius, mask,', helper)
+        self.assertIn('Physics.OverlapBox(center, halfExtents, rotation,', helper)
+
+    def test_vehicle_bumper_keeps_complete_contacts_and_releases_scratch_references(self):
+        motor = (SCRIPTS / 'AarisVehicleMotor.cs').read_text()
+        contacts = motor.split('private void CheckRivalContacts()', 1)[1].split(
+            'internal void ApplyControllerImpact(', 1)[0]
+        self.assertIn('AarisPhysicsHitBuffer.OverlapBox(center, half + Vector3.one * .20f,', contacts)
+        self.assertIn('rotation, Physics.AllLayers, ref impactCandidates, 256, out Collider[] hits', contacts)
+        self.assertIn('Array.Clear(impactCandidates, 0, impactCandidates.Length);', contacts)
+        self.assertIn('Collider candidate = hits[i];', contacts)
+        self.assertIn('hits[i] = null;', contacts)
+        self.assertNotIn('Physics.OverlapBoxNonAlloc(', contacts)
 
     def test_tactical_grenade_clearance_reuses_complete_physics_results(self):
         tactical = (SCRIPTS / 'AarisOfflineTacticalHUD.cs').read_text()

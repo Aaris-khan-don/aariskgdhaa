@@ -65,6 +65,29 @@ namespace Aaris.MapReview
             return count;
         }
 
+        internal static int OverlapBox(Vector3 center, Vector3 halfExtents,
+            Quaternion rotation, int mask, ref Collider[] retained, int retainedLimit,
+            out Collider[] hits)
+        {
+            int count = Physics.OverlapBoxNonAlloc(center, halfExtents, retained,
+                rotation, mask, QueryTriggerInteraction.Ignore);
+            if (count >= retained.Length && retained.Length < retainedLimit)
+            {
+                retained = new Collider[retainedLimit];
+                count = Physics.OverlapBoxNonAlloc(center, halfExtents, retained,
+                    rotation, mask, QueryTriggerInteraction.Ignore);
+            }
+            hits = retained;
+            if (count >= retained.Length)
+            {
+                // A full unordered result may have omitted a valid contact.
+                hits = Physics.OverlapBox(center, halfExtents, rotation,
+                    mask, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
+            return count;
+        }
+
         internal static int SphereCast(Ray ray, float radius, float distance,
             int mask, ref RaycastHit[] retained, int retainedLimit,
             out RaycastHit[] hits)

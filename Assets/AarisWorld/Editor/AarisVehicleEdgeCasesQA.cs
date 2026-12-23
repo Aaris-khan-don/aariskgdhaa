@@ -100,7 +100,9 @@ namespace Aaris.MapReview.Editor
                     "receiver-controller-contact", "receiver-controller-stationary",
                     "receiver-controller-grazing", "receiver-controller-approaching",
                     "receiver-controller-restored", "bot-front", "bot-reverse", "bot-graze",
-                    "bot-away", "bot-lethal", "bot-parked", "bot-miss", "swipe-density", "vehicle-weapon-health", "vehicle-wreck-blast",
+                    "bot-away", "bot-lethal", "bot-parked", "bot-miss", "bot-crowded",
+                    "bot-crowded-deep", "bot-crowded-overflow", "swipe-density",
+                    "vehicle-weapon-health", "vehicle-wreck-blast",
                     "bot-drive", "bot-fast", "bot-backup", "bot-dodge", "bot-blind",
                     "bot-overlap-front", "bot-overlap-reverse", "bot-overlap-stale", "bot-overlap-warp",
                     "bot-ledge", "bot-occluded", "bot-opposite-side", "bot-low-rail", "bot-head-beam", "bot-gap" };
@@ -258,6 +260,18 @@ namespace Aaris.MapReview.Editor
                 driver.transform.SetParent(vehicle.transform);
                 var session = driver.AddComponent<AarisVehicleSession>();
                 Set(motor, "driver", session);
+                int crowdCount = kind == "bot-crowded" ? 72 : kind == "bot-crowded-deep" ? 160 :
+                    kind == "bot-crowded-overflow" ? 320 : 0;
+                // Solid sub-colliders in the bumper query, away from the rival.
+                // No simulation step moves the car through this test geometry.
+                for (int i = 0; i < crowdCount; i++)
+                {
+                    var fragment = new GameObject("Bumper query scenery").AddComponent<BoxCollider>();
+                    fragment.transform.SetParent(root.transform);
+                    fragment.transform.position = Origin + new Vector3(
+                        (i % 10 - 5) * .09f, .72f + (i / 10 % 4) * .08f, i / 40 * .08f);
+                    fragment.size = Vector3.one * .06f;
+                }
                 var health = Victim(root.transform, "Offline rival");
                 bool moving = kind == "bot-drive" || kind == "bot-fast" || kind == "bot-backup";
                 bool changeSide = kind == "bot-opposite-side" || kind == "bot-low-rail" || kind == "bot-head-beam";
@@ -348,8 +362,17 @@ namespace Aaris.MapReview.Editor
                 }
                 Call(motor, "FixedUpdate");
                 Call(motor, "FixedUpdate");
-                bool strike = moving || kind == "bot-lethal" || kind == "bot-front" || kind == "bot-reverse";
+                bool strike = crowdCount > 0 || moving || kind == "bot-lethal" ||
+                    kind == "bot-front" || kind == "bot-reverse";
                 Require(events == (strike ? 1 : 0), "STRIKE_COUNT_" + events);
+                if (crowdCount > 0)
+                {
+                    var buffer = (Collider[])typeof(AarisVehicleMotor)
+                        .GetField("impactCandidates", Private).GetValue(motor);
+                    Require(buffer.Length == 256, "STRIKE_RETAINED_BUFFER_CAPACITY");
+                    foreach (Collider hit in buffer)
+                        Require(ReferenceEquals(hit, null), "STRIKE_BUFFER_RETAINED_COLLIDER");
+                }
                 Require(health.IsDead == (kind == "bot-lethal" || kind == "bot-fast"), "STRIKE_FATALITY");
                 if (health.IsDead) Require(health.KillingAttacker == driver, "STRIKE_KILL_CREDIT");
                 if (strike && !health.IsDead)
