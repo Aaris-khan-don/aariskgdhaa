@@ -40,6 +40,11 @@ namespace Aaris.MapReview
             cordCombineUnavailable = false;
         }
 
+        private const string PropellerShaderResource = "AarisAircraftPropeller";
+        private const string WingtipShaderResource = "AarisWingtipCondensation";
+        private static Shader preparedPropellerShader, preparedWingtipShader;
+        private static bool aircraftEffectShadersResolved;
+
 #if UNITY_ANDROID && !UNITY_EDITOR || (UNITY_EDITOR && AARIS_ASYNC_FLIGHT_QA)
         private static GameObject prewarmedCanopyPrefab;
         private static bool canopyVisualsPrewarmed;
@@ -65,6 +70,8 @@ namespace Aaris.MapReview
             cachedCanopyCordMesh = null;
             aircraftFinishCache.Clear();
             aircraftFinishesPrewarmed = false;
+            preparedPropellerShader = preparedWingtipShader = null;
+            aircraftEffectShadersResolved = false;
         }
 
         internal static IEnumerator PrewarmAircraftFinishes()
@@ -82,6 +89,18 @@ namespace Aaris.MapReview
                 aircraftFinishCache[name] = request.asset as Material;
                 yield return null;
             }
+            // Keep both effect imports off the plane's synchronous build
+            // frame, including the native integration of a cold shader asset.
+            ResourceRequest propeller = Resources.LoadAsync<Shader>(PropellerShaderResource);
+            propeller.priority = -1;
+            yield return propeller;
+            preparedPropellerShader = propeller.asset as Shader;
+            yield return null;
+            ResourceRequest wingtip = Resources.LoadAsync<Shader>(WingtipShaderResource);
+            wingtip.priority = -1;
+            yield return wingtip;
+            preparedWingtipShader = wingtip.asset as Shader;
+            aircraftEffectShadersResolved = true;
             aircraftFinishesPrewarmed = true;
         }
 
@@ -423,14 +442,20 @@ namespace Aaris.MapReview
             return mesh;
         }
 
-        private static Material AircraftEffect(ref Material cached, string resource, string label)
+        private static Material AircraftEffect(ref Material cached, Shader prepared,
+            string resource, string label)
         {
             if (cached != null) return cached;
             // Resources retention is essential: Shader.Find alone can succeed
             // in the Editor while the Android build strips an unreferenced shader.
-            Shader shader = Resources.Load<Shader>(resource);
+            Shader shader = aircraftEffectShadersResolved ? prepared : Resources.Load<Shader>(resource);
             if (shader == null || !shader.isSupported)
-                throw new InvalidOperationException("AARIS_AIRCRAFT_EFFECT_SHADER_UNAVAILABLE " + resource);
+            {
+                // Boarding and ejection still require a functioning aircraft
+                // if a build or graphics backend cannot load a cosmetic shader.
+                Debug.LogWarning("AARIS_AIRCRAFT_EFFECT_SHADER_UNAVAILABLE " + resource);
+                return null;
+            }
             cached = new Material(shader) { name = label, enableInstancing = true };
             return cached;
         }
@@ -495,8 +520,10 @@ namespace Aaris.MapReview
             wake.transform.SetParent(root, false);
             wake.GetComponent<MeshFilter>().sharedMesh = BuildWingtipCondensationMesh(twin);
             var renderer = wake.GetComponent<MeshRenderer>();
-            renderer.sharedMaterial = AircraftEffect(ref wingtipCondensation,
-                "AarisWingtipCondensation", "Aaris shared wingtip condensation");
+            Material material = AircraftEffect(ref wingtipCondensation, preparedWingtipShader,
+                WingtipShaderResource, "Aaris shared wingtip condensation");
+            renderer.sharedMaterial = material;
+            renderer.enabled = material != null;
             ConfigureAircraftEffectRenderer(renderer);
         }
 
@@ -675,8 +702,10 @@ namespace Aaris.MapReview
             rotors.GetComponent<MeshFilter>().sharedMesh = BuildPropellerMesh(
                 highDetailTwin, offsets, rotorY, rotorZ, rotorScale);
             var rotorRenderer = rotors.GetComponent<MeshRenderer>();
-            rotorRenderer.sharedMaterial = AircraftEffect(ref propellerBlur,
-                "AarisAircraftPropeller", "Aaris shared GPU propeller exposure");
+            Material rotorMaterial = AircraftEffect(ref propellerBlur, preparedPropellerShader,
+                PropellerShaderResource, "Aaris shared GPU propeller exposure");
+            rotorRenderer.sharedMaterial = rotorMaterial;
+            rotorRenderer.enabled = rotorMaterial != null;
             ConfigureAircraftEffectRenderer(rotorRenderer);
             // Retain the creation API for drop startup. This is one static
             // combined renderer transform, never a CPU rotor-animation list.

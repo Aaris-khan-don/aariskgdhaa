@@ -45,7 +45,27 @@ class AircraftFinishPrewarm(unittest.TestCase):
             "internal static IEnumerator PrewarmAircraftFinishes()", 1)[0]
         self.assertIn("aircraftFinishCache.Clear();", reset)
         self.assertIn("aircraftFinishesPrewarmed = false;", reset)
+        self.assertIn("preparedPropellerShader = preparedWingtipShader = null;", reset)
+        self.assertIn("aircraftEffectShadersResolved = false;", reset)
         self.assertIn("RuntimeInitializeLoadType.SubsystemRegistration", VIS)
+
+    def test_effect_shader_imports_are_sequential_and_kept_out_of_plane_build(self):
+        prewarm = VIS.split("internal static IEnumerator PrewarmAircraftFinishes()", 1)[1].split(
+            "internal static IEnumerator PrewarmCanopyPrefab()", 1)[0]
+        sequence = ("Resources.LoadAsync<Shader>(PropellerShaderResource)", "propeller.priority = -1;",
+                    "yield return propeller;", "preparedPropellerShader = propeller.asset as Shader;",
+                    "yield return null;", "Resources.LoadAsync<Shader>(WingtipShaderResource)",
+                    "wingtip.priority = -1;", "yield return wingtip;",
+                    "preparedWingtipShader = wingtip.asset as Shader;", "aircraftEffectShadersResolved = true;")
+        end = 0
+        for step in sequence:
+            end = prewarm.index(step, end) + len(step)
+        effect = VIS.split("private static Material AircraftEffect(", 1)[1].split(
+            "private static void ConfigureAircraftEffectRenderer(", 1)[0]
+        self.assertIn("aircraftEffectShadersResolved ? prepared : Resources.Load<Shader>(resource)", effect)
+        self.assertIn("if (shader == null || !shader.isSupported)", effect)
+        self.assertIn("return null;", effect)
+        self.assertNotIn("throw ", effect)
     def test_visuals_and_editor_path_remain(self):
         self.assertIn('CreatePlane(pathStart,\n                planeHeadingRotation, out propellers);', DROP)
         self.assertIn('Resources.Load<GameObject>("AarisDrop/CargoPlaneRealistic")', VIS)

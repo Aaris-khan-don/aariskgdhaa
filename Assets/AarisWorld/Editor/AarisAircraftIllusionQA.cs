@@ -67,6 +67,43 @@ namespace Aaris.MapReview.Editor
         private static void Set(object target, string field, object value) =>
             target.GetType().GetField(field, Instance).SetValue(target, value);
         private static MethodInfo Method(string name) => typeof(AarisOfflineDrop).GetMethod(name, Instance);
+
+        private static void CheckUnavailableEffects(GameObject prefab)
+        {
+            Type visuals = typeof(AarisOfflineDrop).Assembly.GetType("Aaris.MapReview.AarisOfflineDropVisuals", true);
+            var fields = new[]
+            {
+                visuals.GetField("aircraftEffectShadersResolved", Static),
+                visuals.GetField("preparedPropellerShader", Static),
+                visuals.GetField("preparedWingtipShader", Static),
+                visuals.GetField("propellerBlur", Static),
+                visuals.GetField("wingtipCondensation", Static)
+            };
+            var original = new object[fields.Length];
+            for (int i = 0; i < fields.Length; i++) original[i] = fields[i].GetValue(null);
+            GameObject plane = null;
+            try
+            {
+                fields[0].SetValue(null, true);
+                for (int i = 1; i < fields.Length; i++) fields[i].SetValue(null, null);
+                plane = CreateAircraft(Vector3.zero, prefab, true, true);
+                var rotor = plane.transform.Find("GpuPropellerDiscs").GetComponent<Renderer>();
+                var wake = plane.transform.Find("WingtipCondensation").GetComponent<Renderer>();
+                Check(!rotor.enabled && !wake.enabled &&
+                    rotor.sharedMaterial == null && wake.sharedMaterial == null,
+                    "unavailable shader assets suppress only their effect renderers");
+                Check(plane.activeInHierarchy &&
+                    plane.GetComponentsInChildren<Renderer>().Length > 2 &&
+                    plane.GetComponentsInChildren<Collider>().Length == 0,
+                    "real aircraft remains available when neither cosmetic shader resolves");
+            }
+            finally
+            {
+                if (plane != null) UnityEngine.Object.DestroyImmediate(plane);
+                for (int i = 0; i < fields.Length; i++) fields[i].SetValue(null, original[i]);
+            }
+        }
+
         private static long TriangleCount(GameObject root)
         {
             long count = 0;
@@ -235,6 +272,7 @@ namespace Aaris.MapReview.Editor
                     "future prefab physics is removed before visual flight");
                 Check(guarded.transform.Find("GpuPropellerDiscs").GetComponent<MeshFilter>().sharedMesh.triangles.Length / 3 == 96,
                     "four-engine fallback uses one bounded 96-triangle rotor mesh");
+                CheckUnavailableEffects(prefab);
             }
             catch (Exception exception) { Check(false, exception.ToString()); }
             finally
