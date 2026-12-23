@@ -85,6 +85,76 @@ namespace Aaris.MapReview.Editor
             return item.AddComponent<BoxCollider>();
         }
 
+        private static void CheckSharedSurfaces(GameObject root, Action<bool> prewarm, ResolveSurface resolve)
+        {
+            var assembly = new GameObject("Timber frame");
+            assembly.transform.SetParent(root.transform, false);
+            var group = new GameObject("Panels");
+            group.transform.SetParent(assembly.transform, false);
+            var plain = Surface(group, "Left");
+            var named = Surface(group, "Steel latch");
+            var painted = Surface(group, "Metal plate");
+            var victim = Surface(group, "Stone", true);
+            var coating = new PhysicsMaterial("Dry Dirt");
+            try
+            {
+                painted.sharedMaterial = coating;
+                group.SetActive(false);
+                prewarm(true);
+                Check(resolve(plain) == AarisCombatSurface.Wood &&
+                    resolve(named) == AarisCombatSurface.Metal &&
+                    resolve(painted) == AarisCombatSurface.Dirt &&
+                    resolve(victim) == AarisCombatSurface.Flesh,
+                    "Inactive siblings keep separate labels, materials and receivers");
+                group.name = "Grass panels";
+                prewarm(true);
+                Check(resolve(plain) == AarisCombatSurface.Grass &&
+                    resolve(named) == AarisCombatSurface.Metal,
+                    "Refreshing re-reads the nearest inherited label");
+                assembly.AddComponent<AarisOfflineHealth>();
+                prewarm(true);
+                Check(resolve(plain) == AarisCombatSurface.Flesh &&
+                    resolve(painted) == AarisCombatSurface.Flesh,
+                    "A newly attached ancestor receiver takes priority over labels and material");
+            }
+            finally
+            {
+                painted.sharedMaterial = null;
+                Object.Destroy(coating);
+            }
+        }
+
+        private static void CheckImpactRetirement(AarisCombatImpactPool pool, Array slots, EmitImpact emit)
+        {
+            // Start with both rings saturated. Set elapsed deadlines without
+            // waiting a frame so one local impact outlives the entire world ring.
+            var deadline = slots.GetValue(0).GetType().GetField("until", Hidden);
+            var tick = (Action)Delegate.CreateDelegate(typeof(Action), pool,
+                typeof(AarisCombatImpactPool).GetMethod("Update", Hidden));
+            for (int i = 1; i < slots.Length; i++) deadline.SetValue(slots.GetValue(i), -1f);
+            tick();
+            bool isolated = pool.enabled;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                object slot = slots.GetValue(i);
+                isolated &= ((ParticleSystemRenderer)Read(slot, "renderer")).enabled == (i == 0);
+                isolated &= ((float)deadline.GetValue(slot) != 0f) == (i == 0);
+            }
+            Check(isolated, "Expired impacts release only their own slots");
+            deadline.SetValue(slots.GetValue(0), -1f);
+            tick();
+            Check(!pool.enabled, "Last impact puts the pool to sleep");
+            emit(Vector3.forward, Vector3.up, AarisCombatSurface.Metal, false);
+            Check(pool.enabled, "A new world hit wakes the idle pool");
+            pool.enabled = false;
+            bool cleared = true;
+            foreach (object slot in slots)
+                cleared &= (float)deadline.GetValue(slot) == 0f &&
+                    !((ParticleSystemRenderer)Read(slot, "renderer")).enabled &&
+                    ((ParticleSystem)Read(slot, "particles")).particleCount == 0;
+            Check(cleared, "External disable clears all remaining impact particles");
+        }
+
         private static void Test()
         {
             report = new StringBuilder("Unity " + Application.unityVersion + "\nPLAY_MODE=true\n");
@@ -104,9 +174,11 @@ namespace Aaris.MapReview.Editor
                 };
                 Type resolverType = typeof(AarisEquippedGun).Assembly.GetType(
                     "Aaris.MapReview.AarisCombatSurfaceResolver", true);
-                resolverType.GetMethod("Prewarm", Static).Invoke(null, new object[] { true });
+                var prewarm = (Action<bool>)Delegate.CreateDelegate(typeof(Action<bool>),
+                    resolverType.GetMethod("Prewarm", Static));
                 var resolve = (ResolveSurface)Delegate.CreateDelegate(typeof(ResolveSurface),
                     resolverType.GetMethod("Resolve", Static));
+                CheckSharedSurfaces(root, prewarm, resolve);
                 for (int i = 0; i < surfaces.Length; i++)
                     Check(resolve(surfaces[i]) == (AarisCombatSurface)i,
                         "Authored physical surface " + ((AarisCombatSurface)i));
@@ -199,6 +271,7 @@ namespace Aaris.MapReview.Editor
                 emit(new Vector3(float.NaN, 0f, 0f), Vector3.up, AarisCombatSurface.Metal, false);
                 Check((int)typeof(AarisCombatImpactPool).GetProperty("DroppedWorldImpacts", Hidden).GetValue(pool) == dropped,
                     "Pause and nonfinite inputs cannot submit new effects");
+                CheckImpactRetirement(pool, slots, emit);
 
                 var botNode = new GameObject("Prewarmed bot effects QA");
                 botNode.transform.SetParent(root.transform, false);
