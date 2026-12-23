@@ -9,6 +9,7 @@ namespace UnityEngine
     public struct Ray { public int token; }
     public struct RaycastHit { public int id; public float distance; }
     public struct Vector3 { public int token; }
+    public struct Quaternion { public int token; }
     public class Collider { public int id; }
     public sealed class TerrainCollider : Collider { }
     public enum QueryTriggerInteraction { UseGlobal, Ignore, Collide }
@@ -55,6 +56,29 @@ namespace UnityEngine
             if (position.token != 456 || radius != .15f || mask != -1 ||
                 trigger != QueryTriggerInteraction.Ignore)
                 throw new Exception("Overlap fallback geometry changed");
+            OverlapAllCalls++;
+            return (Collider[])OverlapSource.Clone();
+        }
+        private static void ValidateBox(Vector3 center, Vector3 halfExtents, Quaternion rotation,
+            int mask, QueryTriggerInteraction trigger)
+        {
+            if (center.token != 777 || halfExtents.token != 654 || rotation.token != 498 ||
+                mask != -1 || trigger != QueryTriggerInteraction.Ignore)
+                throw new Exception("Bumper overlap geometry changed");
+        }
+        public static int OverlapBoxNonAlloc(Vector3 center, Vector3 halfExtents, Collider[] output,
+            Quaternion rotation, int mask, QueryTriggerInteraction trigger)
+        {
+            ValidateBox(center, halfExtents, rotation, mask, trigger);
+            OverlapNonAllocCalls++;
+            int count = Math.Min(OverlapSource.Length, output.Length);
+            Array.Copy(OverlapSource, output, count);
+            return count;
+        }
+        public static Collider[] OverlapBox(Vector3 center, Vector3 halfExtents, Quaternion rotation,
+            int mask, QueryTriggerInteraction trigger)
+        {
+            ValidateBox(center, halfExtents, rotation, mask, trigger);
             OverlapAllCalls++;
             return (Collider[])OverlapSource.Clone();
         }
@@ -163,16 +187,27 @@ internal static class PhysicsHitBufferTests
     private static void OverlapCompleteness(UnityEngine.Collider[] actual, int count)
     {
         if (count != UnityEngine.Physics.OverlapSource.Length)
-            throw new Exception("Incomplete grenade overlap result");
+            throw new Exception("Incomplete overlap result");
         var ids = new HashSet<int>();
         foreach (var hit in UnityEngine.Physics.OverlapSource) ids.Add(hit.id);
         for (int i = 0; i < count; i++)
             if (actual[i] == null || !ids.Remove(actual[i].id))
-                throw new Exception("Lost or repeated grenade overlap");
-        if (ids.Count > 0) throw new Exception("Missing grenade overlap");
+                throw new Exception("Lost or repeated overlap");
+        if (ids.Count > 0) throw new Exception("Missing overlap");
         checks++;
     }
-    private static void OverlapBoundariesAndReuse(int initial, int limit)
+    private static int Overlap(bool box, ref UnityEngine.Collider[] retained, int limit,
+        out UnityEngine.Collider[] hits)
+    {
+        if (box)
+            return AarisPhysicsHitBuffer.OverlapBox(
+                new UnityEngine.Vector3 { token = 777 }, new UnityEngine.Vector3 { token = 654 },
+                new UnityEngine.Quaternion { token = 498 }, -1, ref retained, limit, out hits);
+        return AarisPhysicsHitBuffer.OverlapSphere(
+            new UnityEngine.Vector3 { token = 456 }, .15f, -1, ref retained, limit, out hits);
+    }
+
+    private static void OverlapBoundariesAndReuse(bool box, int initial, int limit)
     {
         foreach (int count in new[] { 0, 1, initial - 1, initial,
                                       initial + 1, limit - 1, limit, limit + 1, 1024 })
@@ -185,24 +220,20 @@ internal static class PhysicsHitBufferTests
             var initialReference = retained;
             UnityEngine.Collider[] results;
             UnityEngine.Physics.OverlapNonAllocCalls = UnityEngine.Physics.OverlapAllCalls = 0;
-            int used = AarisPhysicsHitBuffer.OverlapSphere(
-                new UnityEngine.Vector3 { token = 456 }, .15f, -1,
-                ref retained, limit, out results);
+            int used = Overlap(box, ref retained, limit, out results);
             OverlapCompleteness(results, used);
             if (count < initial && !ReferenceEquals(initialReference, retained))
-                throw new Exception("Sparse grenade overlap promoted");
+                throw new Exception("Sparse overlap promoted");
             if (retained.Length > limit ||
                 UnityEngine.Physics.OverlapAllCalls != (count >= limit ? 1 : 0))
-                throw new Exception("Exactly-full grenade overlap policy changed");
+                throw new Exception("Exactly-full overlap policy changed");
             var warm = retained;
             UnityEngine.Physics.OverlapNonAllocCalls = UnityEngine.Physics.OverlapAllCalls = 0;
-            used = AarisPhysicsHitBuffer.OverlapSphere(
-                new UnityEngine.Vector3 { token = 456 }, .15f, -1,
-                ref retained, limit, out results);
+            used = Overlap(box, ref retained, limit, out results);
             OverlapCompleteness(results, used);
             if (!ReferenceEquals(warm, retained) ||
                 UnityEngine.Physics.OverlapNonAllocCalls != 1)
-                throw new Exception("Warm grenade overlap did not reuse buffer");
+                throw new Exception("Warm overlap did not reuse buffer");
         }
 
         // Reuse once promoted: > initial but below limit, no managed result arrays.
@@ -212,23 +243,19 @@ internal static class PhysicsHitBufferTests
         UnityEngine.Physics.OverlapSource = dense;
         var buffer = new UnityEngine.Collider[initial];
         UnityEngine.Collider[] hits;
-        AarisPhysicsHitBuffer.OverlapSphere(
-            new UnityEngine.Vector3 { token = 456 }, .15f, -1,
-            ref buffer, limit, out hits);
+        Overlap(box, ref buffer, limit, out hits);
         var warmed = buffer;
         UnityEngine.Physics.OverlapNonAllocCalls = UnityEngine.Physics.OverlapAllCalls = 0;
         for (int i = 0; i < 1200; i++)
         {
-            int n = AarisPhysicsHitBuffer.OverlapSphere(
-                new UnityEngine.Vector3 { token = 456 }, .15f, -1,
-                ref buffer, limit, out hits);
+            int n = Overlap(box, ref buffer, limit, out hits);
             OverlapCompleteness(hits, n);
             if (!ReferenceEquals(buffer, warmed) || !ReferenceEquals(hits, warmed))
-                throw new Exception("Grenade overlap hot path allocated");
+                throw new Exception("Overlap hot path allocated");
         }
         if (UnityEngine.Physics.OverlapNonAllocCalls != 1200 ||
             UnityEngine.Physics.OverlapAllCalls != 0)
-            throw new Exception("Warm grenade overlap created arrays");
+            throw new Exception("Warm overlap created arrays");
     }
     public static void Main()
     {
@@ -238,13 +265,14 @@ internal static class PhysicsHitBufferTests
         if (AarisPhysicsHitBuffer.ContainsNonTerrain(placement, 2) ||
             !AarisPhysicsHitBuffer.ContainsNonTerrain(placement, 3))
             throw new Exception("Placement considered stale slots or ignored a solid blocker");
-        OverlapBoundariesAndReuse(16, 128);
+        OverlapBoundariesAndReuse(false, 16, 128); // Grenade endpoint.
+        OverlapBoundariesAndReuse(true, 32, 128);  // Vehicle bumper.
         BoundariesAndReuse(false, 12, 128); // Two feet share one owner buffer.
         BoundariesAndReuse(false, 48, 256); // Gun camera + muzzle + pellets.
         BoundariesAndReuse(false, 72, 256); // Aerial support.
         BoundariesAndReuse(true, 64, 256);  // Aerial camera.
         Console.WriteLine("PHYSICS_HIT_BUFFER_UNIT_PASS checks=" + checks);
-        Console.WriteLine("WARM_QUERIES=6000 ALL_RESULT_ALLOCATIONS=0 after one promotion per caller");
+        Console.WriteLine("WARM_QUERIES=7200 ALL_RESULT_ALLOCATIONS=0 after one promotion per caller");
         Console.WriteLine("Controlled backend only; native PhysX and device FPS remain untested.");
     }
 }

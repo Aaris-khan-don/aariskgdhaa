@@ -494,13 +494,15 @@ namespace Aaris.MapReview
             previousBumperRotation = rotation;
             // PhysX can shrink a 32 cm query radius to roughly 26 cm.
             // Widen only discovery, then require the actual motor silhouette.
-            int count = Physics.OverlapBoxNonAlloc(center, half + Vector3.one * .20f,
-                impactCandidates, rotation, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+            int count = AarisPhysicsHitBuffer.OverlapBox(center, half + Vector3.one * .20f,
+                rotation, Physics.AllLayers, ref impactCandidates, 128, out Collider[] hits);
+            if (!ReferenceEquals(hits, impactCandidates))
+                Array.Clear(impactCandidates, 0, impactCandidates.Length);
             Quaternion inverse = Quaternion.Inverse(rotation);
             for (int i = 0; i < count; i++)
             {
-                Collider candidate = impactCandidates[i];
-                impactCandidates[i] = null;
+                Collider candidate = hits[i];
+                hits[i] = null;
                 CharacterController actor = candidate as CharacterController;
                 if (actor == null && (!(candidate is CapsuleCollider) ||
                     !AarisRivalHitReceiver.TryGetCanonicalSource(candidate, out actor))) continue;
