@@ -77,7 +77,7 @@ class PhysicsScratchIntegration(unittest.TestCase):
         contacts = motor.split('private void CheckRivalContacts()', 1)[1].split(
             'internal void ApplyControllerImpact(', 1)[0]
         self.assertIn('AarisPhysicsHitBuffer.OverlapBox(center, half + Vector3.one * .20f,', contacts)
-        self.assertIn('rotation, Physics.AllLayers, ref impactCandidates, 128, out Collider[] hits', contacts)
+        self.assertIn('rotation, Physics.AllLayers, ref impactCandidates, 256, out Collider[] hits', contacts)
         self.assertIn('Array.Clear(impactCandidates, 0, impactCandidates.Length);', contacts)
         self.assertIn('Collider candidate = hits[i];', contacts)
         self.assertIn('hits[i] = null;', contacts)

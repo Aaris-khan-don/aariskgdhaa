@@ -266,7 +266,7 @@ internal static class PhysicsHitBufferTests
             !AarisPhysicsHitBuffer.ContainsNonTerrain(placement, 3))
             throw new Exception("Placement considered stale slots or ignored a solid blocker");
         OverlapBoundariesAndReuse(false, 16, 128); // Grenade endpoint.
-        OverlapBoundariesAndReuse(true, 32, 128);  // Vehicle bumper.
+        OverlapBoundariesAndReuse(true, 32, 256);  // Vehicle bumper.
         BoundariesAndReuse(false, 12, 128); // Two feet share one owner buffer.
         BoundariesAndReuse(false, 48, 256); // Gun camera + muzzle + pellets.
         BoundariesAndReuse(false, 72, 256); // Aerial support.

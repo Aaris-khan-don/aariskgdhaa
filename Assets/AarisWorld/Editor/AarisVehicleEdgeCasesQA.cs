@@ -101,7 +101,8 @@ namespace Aaris.MapReview.Editor
                     "receiver-controller-grazing", "receiver-controller-approaching",
                     "receiver-controller-restored", "bot-front", "bot-reverse", "bot-graze",
                     "bot-away", "bot-lethal", "bot-parked", "bot-miss", "bot-crowded",
-                    "bot-crowded-overflow", "swipe-density", "vehicle-weapon-health", "vehicle-wreck-blast",
+                    "bot-crowded-deep", "bot-crowded-overflow", "swipe-density",
+                    "vehicle-weapon-health", "vehicle-wreck-blast",
                     "bot-drive", "bot-fast", "bot-backup", "bot-dodge", "bot-blind",
                     "bot-overlap-front", "bot-overlap-reverse", "bot-overlap-stale", "bot-overlap-warp",
                     "bot-ledge", "bot-occluded", "bot-opposite-side", "bot-low-rail", "bot-head-beam", "bot-gap" };
@@ -259,8 +260,8 @@ namespace Aaris.MapReview.Editor
                 driver.transform.SetParent(vehicle.transform);
                 var session = driver.AddComponent<AarisVehicleSession>();
                 Set(motor, "driver", session);
-                int crowdCount = kind == "bot-crowded" ? 72 :
-                    kind == "bot-crowded-overflow" ? 160 : 0;
+                int crowdCount = kind == "bot-crowded" ? 72 : kind == "bot-crowded-deep" ? 160 :
+                    kind == "bot-crowded-overflow" ? 320 : 0;
                 // Solid sub-colliders in the bumper query, away from the rival.
                 // No simulation step moves the car through this test geometry.
                 for (int i = 0; i < crowdCount; i++)
@@ -368,7 +369,7 @@ namespace Aaris.MapReview.Editor
                 {
                     var buffer = (Collider[])typeof(AarisVehicleMotor)
                         .GetField("impactCandidates", Private).GetValue(motor);
-                    Require(buffer.Length == 128, "STRIKE_RETAINED_BUFFER_CAPACITY");
+                    Require(buffer.Length == 256, "STRIKE_RETAINED_BUFFER_CAPACITY");
                     foreach (Collider hit in buffer)
                         Require(ReferenceEquals(hit, null), "STRIKE_BUFFER_RETAINED_COLLIDER");
                 }
