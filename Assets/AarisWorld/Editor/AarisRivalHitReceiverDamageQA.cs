@@ -72,7 +72,8 @@ namespace Aaris.MapReview.Editor
                 "clearance-gloo-ray-current", "clearance-gloo-ray-wall",
                 "clearance-gloo-cover-stale", "clearance-gloo-cover-current",
                 "clearance-gloo-cover-wall", "clearance-gloo-aim-stale",
-                "clearance-gloo-aim-current", "clearance-gloo-aim-wall"
+                "clearance-gloo-aim-current", "clearance-gloo-aim-wall",
+                "dense-gloo-clearance", "saturated-gloo-clearance"
             } : new[] { "body-region", "head-region", "ordinary-child-body",
                 "frag-current-distance-once", "frag-current-distance-once-with-head", "frag-stale-only-outside-radius",
                 "frag-current-only-inside-radius", "receiver-disable-restores-source" };
@@ -105,6 +106,11 @@ namespace Aaris.MapReview.Editor
 
         private static void Check(string name, StringBuilder report)
         {
+            if (name == "dense-gloo-clearance" || name == "saturated-gloo-clearance")
+            {
+                CheckDenseGlooClearance(name == "saturated-gloo-clearance" ? 320 : 160, report);
+                return;
+            }
             if (name.StartsWith("clearance-", StringComparison.Ordinal))
             { CheckActionClearance(name, report); return; }
             var root = new GameObject("Temporary registered hit-body damage fixture");
@@ -334,6 +340,71 @@ namespace Aaris.MapReview.Editor
             {
                 root.SetActive(false); Object.Destroy(root);
             }
+        }
+
+        private static void CheckDenseGlooClearance(int shapes, StringBuilder report)
+        {
+            var root = new GameObject("Dense gloo clearance fixture");
+            try
+            {
+                var actor = new GameObject("Preview owner");
+                actor.transform.SetParent(root.transform, false);
+                actor.transform.position = Origin;
+                var gloo = actor.AddComponent<AarisOfflineGlooWall>();
+                typeof(AarisOfflineGlooWall).GetField("proposedPoint", Methods)
+                    .SetValue(gloo, Origin + Vector3.forward * 3f);
+                typeof(AarisOfflineGlooWall).GetField("proposedRotation", Methods)
+                    .SetValue(gloo, Quaternion.identity);
+                var probe = (Func<float, bool>)Delegate.CreateDelegate(typeof(Func<float, bool>),
+                    gloo, typeof(AarisOfflineGlooWall).GetMethod("HasCoverClearance", Methods));
+
+                Vector3 center = Origin + new Vector3(0f, 1.2075f, 2.87f);
+                for (int i = 0; i < shapes; i++)
+                {
+                    var node = new GameObject("Ignored owner shape");
+                    node.transform.SetParent(actor.transform, false);
+                    node.transform.position = center + new Vector3(
+                        (i % 10) * .08f, (i / 10 % 4) * .08f, (i / 40) * .05f);
+                    node.AddComponent<BoxCollider>().size = Vector3.one * .04f;
+                }
+                Physics.SyncTransforms();
+                int admitted = Physics.OverlapBox(center, new Vector3(1.93f, 1.1325f, .46f),
+                    Quaternion.identity, ~0, QueryTriggerInteraction.Ignore).Length;
+                Require(admitted == shapes, "DENSE_GLOO_CONTROL_COUNT_" + admitted);
+                for (int i = 0; i < 20; i++) Require(probe(Origin.y), "DENSE_GLOO_OWN_SHAPES_BLOCKED");
+
+                using var allocation = new AarisCombatSoakAllocationScope();
+                bool clear = true;
+                long events = 0;
+                var measures = new double[9];
+                const int QueriesPerSample = 256;
+                for (int sample = 0; sample < measures.Length; sample++)
+                {
+                    allocation.Start();
+                    long before = System.Diagnostics.Stopwatch.GetTimestamp();
+                    for (int i = 0; i < QueriesPerSample; i++) clear &= probe(Origin.y);
+                    long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - before;
+                    events += allocation.Stop().events;
+                    measures[sample] = ticks * 1000000d /
+                        (System.Diagnostics.Stopwatch.Frequency * (double)QueriesPerSample);
+                }
+                Array.Sort(measures);
+                report.AppendLine(FormattableString.Invariant(
+                    $"DENSE_GLOO shapes={shapes} n={measures.Length * QueriesPerSample} median_us={measures[4]:F3} alloc_events={events}"));
+                Require(clear, "DENSE_GLOO_CLEARANCE_CHANGED");
+                if (shapes < 256) Require(events == 0, "DENSE_GLOO_WARM_QUERY_ALLOCATED");
+
+                var blocker = new GameObject("Foreign solid corner").AddComponent<BoxCollider>();
+                blocker.transform.SetParent(root.transform, false);
+                blocker.transform.position = center + Vector3.right * 1.75f;
+                blocker.size = Vector3.one * .13f;
+                Physics.SyncTransforms();
+                Require(!probe(Origin.y), "DENSE_GLOO_MISSED_SOLID");
+                var retained = (Collider[])typeof(AarisOfflineGlooWall).GetField("overlaps", Methods).GetValue(gloo);
+                foreach (Collider hit in retained)
+                    Require(ReferenceEquals(hit, null), "DENSE_GLOO_RETAINED_COLLIDER");
+            }
+            finally { root.SetActive(false); Object.Destroy(root); }
         }
 
         private static void SetField(object target, string name, object value) =>
