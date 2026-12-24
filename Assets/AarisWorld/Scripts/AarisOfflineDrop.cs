@@ -1287,13 +1287,19 @@ namespace Aaris.MapReview
             {
                 if (!surface.Contains(point.x, point.z)) continue;
                 Terrain tile = surface.terrain;
-                if (tile == null || tile.terrainData == null) continue;
+                TerrainData data = tile != null ? tile.terrainData : null;
+                if (data == null) continue;
                 Vector3 origin = surface.origin;
+                float minimumY = origin.y + tile.SampleHeight(point) + 0.8f;
+                if (minimumY <= point.y) continue;
+                // A height sample exists even inside a terrain opening.
+                // Only ask about holes when that sample would lift the camera.
+                float u = Mathf.Clamp01((point.x - origin.x) / surface.size.x);
+                float v = Mathf.Clamp01((point.z - origin.z) / surface.size.z);
                 // Overlapping terrain tiles can differ at their edges.
                 // Clamp to the highest actual surface rather than trusting
                 // whichever tile happens to be enumerated first.
-                point.y = Mathf.Max(point.y,
-                    origin.y + tile.SampleHeight(point) + 0.8f);
+                if (!IsTerrainHole(data, u, v)) point.y = minimumY;
             }
             return point;
         }

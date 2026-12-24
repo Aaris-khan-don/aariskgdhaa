@@ -24,10 +24,12 @@ internal sealed class TerrainLandingFixture
     {
         public readonly int holesResolution = 32;
         public bool hole;
+        public int holeReads;
         public bool IsHole(int x, int z)
         {
             if (x < 0 || z < 0 || x >= holesResolution || z >= holesResolution)
                 throw new InvalidOperationException("Hole cell is outside the height field");
+            holeReads++;
             return hole;
         }
         public Vector3 GetInterpolatedNormal(float u, float v) => new Vector3(0f, 1f, 0f);
@@ -72,6 +74,13 @@ internal sealed class TerrainLandingFixture
             throw new InvalidOperationException("Terrain incorrectly shortened the native support ray");
     }
 
+    private void CheckCamera(float y, float expectedY)
+    {
+        Vector3 moved = ClampCameraAboveTerrain(new Vector3(32f, y, 32f));
+        if (moved.x != 32f || moved.z != 32f || Math.Abs(moved.y - expectedY) > .0001f)
+            throw new InvalidOperationException("Aerial camera used the wrong terrain surface");
+    }
+
     internal static void Verify()
     {
         var fixture = new TerrainLandingFixture();
@@ -79,9 +88,15 @@ internal sealed class TerrainLandingFixture
         var tile = new FlightTile { terrain = terrain, size = new Vector3(64f, 16f, 64f) };
         fixture.flightTerrains = new[] { tile };
         Vector3 before = new Vector3(32f, .25f, 32f);
+        fixture.CheckCamera(-2f, .8f);
+        int reads = terrain.terrainData.holeReads;
+        fixture.CheckCamera(10f, 10f);
+        if (terrain.terrainData.holeReads != reads)
+            throw new InvalidOperationException("High camera queried terrain holes unnecessarily");
         fixture.CheckSupport(.10f, 0f, .90f);
         fixture.CheckSupport(-.25f, 0f, 0f);
         terrain.terrainData.hole = true;
+        fixture.CheckCamera(-2f, -2f);
         fixture.CheckSupport(-.25f, SeaSurfaceHeight, 5f);
         fixture.Reject(before, "Heightfield hole ended the drop");
         terrain.terrainData.hole = false;
@@ -102,12 +117,14 @@ internal sealed class TerrainLandingFixture
         fixture.transform.position = new Vector3(64f, .10f, 64f);
         terrain.terrainData.hole = true;
         fixture.flightTerrains = new[] { tile, new FlightTile { terrain = new Terrain(), size = tile.size } };
+        fixture.CheckCamera(-2f, .8f);
         fixture.CheckSupport(.10f, 0f, .90f);
         if (!fixture.TryNativeTerrainTouchdown(before) || fixture.landings != 1 ||
             !fixture.capsule.enabled || fixture.transform.position.y != .08f)
             throw new InvalidOperationException("Solid overlapping edge failed to land");
         Console.WriteLine("TERRAIN_TOUCHDOWN_POLICY=5");
         Console.WriteLine("TERRAIN_SUPPORT_RAY_POLICY=7");
+        Console.WriteLine("AERIAL_CAMERA_TERRAIN_POLICY=4");
     }
 }
 

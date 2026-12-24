@@ -152,7 +152,8 @@ def fixture_source():
                               'private bool TryNativeTerrainTouchdown(Vector3 beforeMove)',
                               'private static bool IsTerrainHole(TerrainData data, float u, float v)',
                               'private static bool HasSolidTerrainCell(Terrain tile, TerrainData data, float u, float v)',
-                              'private float TerrainSupportElevation(Vector3 position)', probe)),
+                              'private float TerrainSupportElevation(Vector3 position)',
+                              'private Vector3 ClampCameraAboveTerrain(Vector3 point)', probe)),
         '/* TAKE_SWIPE */': take,
     }.items():
         assert template.count(marker) == 1, marker

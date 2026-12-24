@@ -276,6 +276,15 @@ namespace Aaris.MapReview.Editor
             Physics.SyncTransforms();
             check(data.IsHole(holeX, holeZ) && !tile.Raycast(ray, out _, 3f),
                 "heightfield-hole-has-no-native-floor");
+            var clamp = typeof(AarisOfflineDrop).GetMethod("ClampCameraAboveTerrain", Hidden);
+            Vector3 camera = point - Vector3.up * 2f;
+            check((Vector3)clamp.Invoke(fixture.Drop, new object[] { camera }) == camera,
+                "aerial-camera-does-not-snap-up-through-terrain-hole");
+            Vector3 adjacent = camera + Vector3.right * 3f;
+            var clamped = (Vector3)clamp.Invoke(fixture.Drop, new object[] { adjacent });
+            check(Mathf.Abs(clamped.y - .8f) < .001f &&
+                clamped.x == adjacent.x && clamped.z == adjacent.z,
+                "aerial-camera-still-clears-adjacent-solid-terrain");
             var floor = new GameObject("Native floor under terrain opening");
             SceneManager.MoveGameObjectToScene(floor, fixture.Root.scene);
             floor.transform.SetParent(fixture.Root.transform, false);
