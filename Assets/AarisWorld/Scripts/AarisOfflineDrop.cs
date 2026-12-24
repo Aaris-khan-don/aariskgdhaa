@@ -875,7 +875,8 @@ namespace Aaris.MapReview
                 ref FlightTile surface = ref flightTerrains[i];
                 if (!surface.Contains(now.x, now.z)) continue;
                 Terrain tile = surface.terrain;
-                if (tile == null || tile.terrainData == null) continue;
+                TerrainData data = tile != null ? tile.terrainData : null;
+                if (data == null) continue;
                 Vector3 origin = surface.origin, size = surface.size;
                 float groundY = origin.y + tile.SampleHeight(now);
                 // Only a nearby, walkable, above-water surface qualifies.
@@ -887,7 +888,11 @@ namespace Aaris.MapReview
                     beforeMove.y < groundY - 1.0f) continue;
                 float u = Mathf.Clamp01((now.x - origin.x) / size.x);
                 float v = Mathf.Clamp01((now.z - origin.z) / size.z);
-                if (tile.terrainData.GetInterpolatedNormal(u, v).y <
+                if (IsTerrainHole(data, u, v) ||
+                    !tile.TryGetComponent(out TerrainCollider solid) || !solid.enabled ||
+                    !tile.gameObject.activeInHierarchy)
+                    continue;
+                if (data.GetInterpolatedNormal(u, v).y <
                     Mathf.Cos(capsule.slopeLimit * Mathf.Deg2Rad)) continue;
                 capsule.enabled = false;
                 transform.position = new Vector3(now.x,
@@ -897,6 +902,14 @@ namespace Aaris.MapReview
                 return true;
             }
             return false;
+        }
+
+        private static bool IsTerrainHole(TerrainData data, float u, float v)
+        {
+            // Height samples still exist underneath a native terrain hole.
+            int cells = data.holesResolution;
+            return cells <= 0 || data.IsHole(Mathf.Min((int)(u * cells), cells - 1),
+                Mathf.Min((int)(v * cells), cells - 1));
         }
 
         private void RecoverFromOceanFall()
@@ -997,7 +1010,8 @@ namespace Aaris.MapReview
 
                         float u = Mathf.Clamp01((x - origin.x) / size.x);
                         float v = Mathf.Clamp01((z - origin.z) / size.z);
-                        if (tile.terrainData.GetInterpolatedNormal(u, v).y < minNormalY)
+                        TerrainData data = tile.terrainData;
+                        if (IsTerrainHole(data, u, v) || data.GetInterpolatedNormal(u, v).y < minNormalY)
                             continue;
 
                         Vector3 candidate = new Vector3(x, ground + clearance, z);
