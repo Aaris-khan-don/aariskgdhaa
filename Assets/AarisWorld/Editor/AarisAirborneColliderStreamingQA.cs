@@ -241,8 +241,9 @@ namespace Aaris.MapReview.Editor
                 fixture.Roof.enabled = false;
                 Physics.SyncTransforms();
                 Set(fixture.Drop, "footMotor", motor);
-                check(fixture.Index.HasPotentialInactiveObstacle(nearest + Vector3.up,
-                    new Vector3(.3f, .9f, .3f), Quaternion.identity),
+                var inactive = typeof(AarisNearbyColliders).GetMethod("HasPotentialInactiveObstacle", Hidden);
+                check((bool)inactive.Invoke(fixture.Index, new object[] { nearest + Vector3.up,
+                    new Vector3(.3f, .9f, .3f), Quaternion.identity, false }),
                     "shore-wall-is-in-the-inactive-streaming-index");
                 check((bool)find.Invoke(fixture.Drop, args) &&
                     Vector3.Distance((Vector3)args[1], clearSite) < .01f,
