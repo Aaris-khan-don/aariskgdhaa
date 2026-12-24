@@ -172,7 +172,12 @@ namespace Aaris.MapReview.Editor
                     Check(Get<float>(fixture.Index, "highestStreamedObstacleY") >= 600f && collider.enabled,
                         "runtime-architecture-raises-safety-ceiling-before-next-descent-frame");
                 }
-                CheckShoreRecovery(Check);
+                if (Application.isBatchMode)
+                {
+                    EditorSceneManager.ClosePreviewScene(scene);
+                    scene = default;
+                    CheckShoreRecovery(Check);
+                }
                 passed = true;
             }
             catch (Exception error)
@@ -193,9 +198,9 @@ namespace Aaris.MapReview.Editor
 
         private static void CheckShoreRecovery(Action<bool, string> check)
         {
-            // The production recovery uses the default PhysX scene. Put the
-            // controls in a disposable additive scene that shares it.
-            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            // Production recovery uses default PhysX. The dedicated test batch
+            // can replace its startup scene with an unsaved empty scene.
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var data = new TerrainData { heightmapResolution = 33, size = new Vector3(64f, 16f, 64f) };
             try
             {
@@ -252,7 +257,6 @@ namespace Aaris.MapReview.Editor
             }
             finally
             {
-                EditorSceneManager.CloseScene(scene, true);
                 Object.DestroyImmediate(data);
             }
         }
