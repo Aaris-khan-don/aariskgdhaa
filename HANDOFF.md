@@ -1,3 +1,13 @@
+## 2026-12-24 IST — reuse terrain bounds during vehicle parking checks
+
+[PR #554](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/554), base 01928fa4f0e4f3c356ccde403cfd55d14e8e8658, final head 1c6a6205b2983f6f02073452c29a46454a581974, squash f677035eba46d77a0ccf241d7d787bf6191ab321, tested tree 96fee8a9f60345e14f5c30fd3aac9e3797489a3f. The selected checkout matches canonical main with a clean status and all 2,020 Git LFS SHA-256 hashes verified before and after the guarded fast-forward.
+
+One synchronous parking probe now reads the live centre tile once and reuses its bounds for wheels on that tile. Every corner outside its bounds still looks up a live tile, including the existing late-load refresh. Road support height and slope, the native casts, and live/inactive obstacle checks retain their original behavior. Discard unusable numeric hits before the native collider getter. No vehicle population, rendering or frame-rate setting change.
+
+Native Unity 6000.3.26f1, one warmed isolated project, original/changed/changed/original sequence. 3,456 timed calls per fixture per run. Four-tile flat case medians 10.384 and 10.681 µs original, 5.517 and 5.553 µs changed. Dense raised deck with twelve native ray hits medians 19.565 and 19.954 µs original, 12.885 and 12.951 µs changed. Measured zero managed allocation events in all groups. All 45 Play Mode cases passed each time, including the neighbouring tile missing/restored, a real blocker and parked height above terrain. 34 independent vehicle residency checks passed. 41 Python source checks, both vehicle validators, both mobile source guards and all eight final PR workflows passed.
+
+These are CPU timings for the isolated placement check, not device frame times. No attached handset or new field trace. No APK build. Independently verify Android cold match entry versus Play Again and dense traversal timings, particularly vehicle integration, when device evidence is available. The previous Editor-only ShaderGUI import lock remains a separate finding.
+
 ## 2026-12-24 IST — keep ocean recovery clear of streamed walls
 
 [PR #553](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/553), base 7eefdadd94184c7c5a6f771a4f33914928dfa32c, reviewed head 6d259bbf0e4097822f692a5f963d8407d3e07277, squash 01928fa4f0e4f3c356ccde403cfd55d14e8e8658, exact tree 53f4f0cbe5895e6afaa27169a8f9d397a6dae1d9. Both files reviewed. The existing selected Codespace and GitHub main matched the tested tree. The guarded fast-forward verified a clean checkout and SHA-256 for all 2,020 Git LFS files before and after.
