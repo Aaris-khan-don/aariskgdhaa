@@ -56,6 +56,13 @@ internal sealed class TerrainLandingFixture
     private void Land() { landings++; }
     /* TERRAIN_TOUCHDOWN */
 
+    private void Reject(Vector3 before, string reason)
+    {
+        if (TryNativeTerrainTouchdown(before) || landings != 0 ||
+            !capsule.enabled || transform.position.y != .10f)
+            throw new InvalidOperationException(reason);
+    }
+
     internal static void Verify()
     {
         var fixture = new TerrainLandingFixture();
@@ -63,23 +70,17 @@ internal sealed class TerrainLandingFixture
         var tile = new FlightTile { terrain = terrain, size = new Vector3(64f, 16f, 64f) };
         fixture.flightTerrains = new[] { tile };
         Vector3 before = new Vector3(32f, .25f, 32f);
-        void Reject(string reason)
-        {
-            if (fixture.TryNativeTerrainTouchdown(before) || fixture.landings != 0 ||
-                !fixture.capsule.enabled || fixture.transform.position.y != .10f)
-                throw new InvalidOperationException(reason);
-        }
         terrain.terrainData.hole = true;
-        Reject("Heightfield hole ended the drop");
+        fixture.Reject(before, "Heightfield hole ended the drop");
         terrain.terrainData.hole = false;
         terrain.solid.enabled = false;
-        Reject("Disabled collider ended the drop");
+        fixture.Reject(before, "Disabled collider ended the drop");
         terrain.solid.enabled = true;
         terrain.gameObject.activeInHierarchy = false;
-        Reject("Inactive tile ended the drop");
+        fixture.Reject(before, "Inactive tile ended the drop");
         terrain.gameObject.activeInHierarchy = true;
         terrain.solid = null;
-        Reject("Missing collider ended the drop");
+        fixture.Reject(before, "Missing collider ended the drop");
 
         // Outermost coordinate maps to the last hole cell. An overlapping
         // second tile remains eligible after the first is rejected.
