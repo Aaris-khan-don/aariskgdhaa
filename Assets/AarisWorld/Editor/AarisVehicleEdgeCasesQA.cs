@@ -102,7 +102,7 @@ namespace Aaris.MapReview.Editor
                     "receiver-controller-restored", "bot-front", "bot-reverse", "bot-graze",
                     "bot-away", "bot-lethal", "bot-parked", "bot-miss", "bot-crowded",
                     "bot-crowded-deep", "bot-crowded-overflow", "swipe-density",
-                    "vehicle-weapon-health", "vehicle-wreck-blast",
+                    "vehicle-weapon-health", "vehicle-wreck-blast", "vehicle-parking-support",
                     "bot-drive", "bot-fast", "bot-backup", "bot-dodge", "bot-blind",
                     "bot-overlap-front", "bot-overlap-reverse", "bot-overlap-stale", "bot-overlap-warp",
                     "bot-ledge", "bot-occluded", "bot-opposite-side", "bot-low-rail", "bot-head-beam", "bot-gap" };
@@ -115,6 +115,7 @@ namespace Aaris.MapReview.Editor
                         else if (kind == "swipe-density") CheckSwipe();
                         else if (kind == "vehicle-weapon-health") CheckVehicleWeaponHealth();
                         else if (kind == "vehicle-wreck-blast") CheckVehicleWreckBlast();
+                        else if (kind == "vehicle-parking-support") CheckParkingSupport();
                         else if (kind.StartsWith("controller-", StringComparison.Ordinal) ||
                             kind.StartsWith("receiver-", StringComparison.Ordinal) || kind == "rigidbody-contact")
                             CheckPlayContact(kind);
@@ -167,6 +168,123 @@ namespace Aaris.MapReview.Editor
                 Require(car.IsWrecked && car.CurrentHealth == 0f, "VEHICLE_WRECK_STREAM_PERSISTENCE");
             }
             finally { Object.DestroyImmediate(root); }
+        }
+
+        private delegate bool ResolveParking<T>(T record, out Vector3 spot, float offsetX, float offsetZ);
+
+        private static void CheckParkingSupport()
+        {
+            var resolve = typeof(AarisVehicleWorld).GetMethod("TryResolve", Private);
+            var verify = typeof(AarisVehicleEdgeCasesQA).GetMethod("VerifyParkingSupport",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            verify.MakeGenericMethod(resolve.GetParameters()[0].ParameterType).Invoke(null, new object[] { resolve });
+        }
+
+        private static void VerifyParkingSupport<T>(MethodInfo resolveMethod)
+        {
+            const float ground = -8f;
+            var root = new GameObject("Parking support QA");
+            var data = new TerrainData { heightmapResolution = 33, size = new Vector3(40f, 20f, 40f) };
+            try
+            {
+                Terrain Tile(float x)
+                {
+                    var obj = Terrain.CreateTerrainGameObject(data);
+                    obj.transform.SetParent(root.transform, false);
+                    obj.transform.position = new Vector3(x, ground, 160f);
+                    return obj.GetComponent<Terrain>();
+                }
+                Terrain adjacent = Tile(200f);
+                Terrain[] tiles = { Tile(0f), Tile(40f), Tile(80f), Tile(160f), adjacent };
+
+                var worldObject = new GameObject("Isolated vehicle queries");
+                worldObject.transform.SetParent(root.transform, false);
+                worldObject.SetActive(false);
+                var world = worldObject.AddComponent<AarisVehicleWorld>();
+                Set(world, "terrainCache", tiles);
+                var resolve = (ResolveParking<T>)resolveMethod.CreateDelegate(typeof(ResolveParking<T>), world);
+                var record = Activator.CreateInstance<T>();
+                var recordType = typeof(T);
+                var pointField = recordType.GetField("point");
+                var point = Activator.CreateInstance(pointField.FieldType);
+                var pointType = pointField.FieldType;
+                pointType.GetField("x").SetValue(point, 180f);
+                pointType.GetField("y").SetValue(point, ground);
+                pointType.GetField("z").SetValue(point, 180f);
+                pointField.SetValue(record, point);
+                var vehicle = recordType.GetField("type");
+                vehicle.SetValue(record, Activator.CreateInstance(vehicle.FieldType));
+                recordType.GetField("rotation").SetValue(record, Quaternion.identity);
+
+                Physics.SyncTransforms();
+                Require(resolve(record, out Vector3 flat, 0f, 0f) &&
+                    Mathf.Abs(flat.y - (ground + .71f)) < .002f, "flat-parking-shifted");
+                MeasureParking("flat-fourth-tile", resolve, record, flat);
+
+                // Supply real, continuous road physics in both cases. An
+                // unloaded neighbour must still reject tyres outside the tile.
+                Box(root.transform, "Road across tile seam", new Vector3(200f, ground - .15f, 180f),
+                    new Vector3(10f, .3f, 10f));
+                pointType.GetField("x").SetValue(point, 199.8f);
+                Physics.SyncTransforms();
+                Require(resolve(record, out _, 0f, 0f), "adjacent-terrain-rejected");
+                adjacent.gameObject.SetActive(false);
+                Physics.SyncTransforms();
+                Require(!resolve(record, out _, 0f, 0f), "missing-tile-accepted-over-native-road");
+                adjacent.gameObject.SetActive(true);
+                Set(world, "nextTerrainRefresh", 0f);
+                Physics.SyncTransforms();
+                Require(resolve(record, out _, 0f, 0f), "restored-neighbour-stayed-missing");
+
+                var deck = new Vector3(180f, ground + 6f, 180f);
+                for (int i = 0; i < 12; i++)
+                    Box(root.transform, "Deck support layer", deck + Vector3.down * (.05f + i * .16f),
+                        new Vector3(8f, .1f, 8f));
+                recordType.GetField("previouslySpawned").SetValue(record, true);
+                recordType.GetField("position").SetValue(record, deck + Vector3.up * .71f);
+                Physics.SyncTransforms();
+                Require(Physics.RaycastAll(deck + Vector3.up * 3f, Vector3.down, 5f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore).Length == 12,
+                    "dense-deck-query-control");
+                Require(resolve(record, out Vector3 parked, 0f, 0f) &&
+                    Mathf.Abs(parked.y - (deck.y + .71f)) < .002f, "raised-deck-parking-shifted");
+                MeasureParking("stacked-deck", resolve, record, parked);
+
+                Box(root.transform, "Parked wall", deck + Vector3.up * .8f, Vector3.one);
+                Physics.SyncTransforms();
+                Require(!resolve(record, out _, 0f, 0f), "vehicle-parking-missed-live-wall");
+            }
+            finally
+            {
+                root.SetActive(false);
+                Object.Destroy(root);
+                Object.Destroy(data);
+            }
+        }
+
+        private static void MeasureParking<T>(string label, ResolveParking<T> resolve, T record, Vector3 expected)
+        {
+            for (int i = 0; i < 20; i++) resolve(record, out _, 0f, 0f);
+            using var scope = new AarisCombatSoakAllocationScope();
+            var times = new double[9];
+            const int calls = 384;
+            long events = 0;
+            bool stable = true;
+            for (int sample = 0; sample < times.Length; sample++)
+            {
+                scope.Start();
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int i = 0; i < calls; i++)
+                    stable &= resolve(record, out Vector3 spot, 0f, 0f) &&
+                        (spot - expected).sqrMagnitude < .000001f;
+                long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - started;
+                events += scope.Stop().events;
+                times[sample] = ticks * 1000000d / (calls * (double)System.Diagnostics.Stopwatch.Frequency);
+            }
+            Require(stable, "unstable-parking-probe-results");
+            Array.Sort(times);
+            PlayNote(FormattableString.Invariant(
+                $"PARK_SUPPORT {label} n={calls * times.Length} median_us={times[4]:F3} alloc_events={events}"));
         }
 
         private static void CheckVehicleWreckBlast()

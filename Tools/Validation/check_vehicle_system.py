@@ -323,7 +323,8 @@ def test():
     # The authored terrain tiles are offset at world Y=-120. Native Unity
     # Physics.Raycast missed the ground by exactly 120 metres when this
     # offset was omitted, rejecting all garage and roadside vehicles.
-    assert "float ground = terrain.transform.position.y +" in world
+    assert "var p = terrain.transform.position;" in world and "origin = p;" in world
+    assert "float ground = tileOrigin.y +" in world
     assert "terrain.SampleHeight(new Vector3(x, 0f, z));" in world
     assert "Terrain.SampleHeight already returns a WORLD-SPACE Y." not in world
     assert "record.previouslySpawned" in world and "record.rotation" in world

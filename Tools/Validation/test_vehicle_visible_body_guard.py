@@ -31,12 +31,18 @@ class VehicleVisibleBodyGuard(unittest.TestCase):
         self.assertEqual(W.count("Terrain.activeTerrains"), 2)
         lookup = W.split("private Terrain TerrainAt(", 1)[1].split(
             "private bool HasSupport(", 1)[0]
-        for requirement in ("FindTerrain(terrainCache, x, z)",
+        for requirement in ("FindTerrain(terrainCache, x, z, out origin, out size)",
                             "Time.unscaledTime < nextTerrainRefresh",
                             "nextTerrainRefresh = Time.unscaledTime + 5f;",
                             "terrainCache = Terrain.activeTerrains;"):
             self.assertIn(requirement, lookup)
         self.assertIn("!terrain.isActiveAndEnabled", W)
+        resolve = W.split("private bool TryResolve(AarisVehicleRecord", 1)[1].split(
+            "private bool TryResolvePlanned(", 1)[0]
+        self.assertLess(resolve.index("ContainsParkingPoint(tileOrigin, tileSize, check.x, check.z)"),
+                        resolve.index("TerrainAt(check.x, check.z, out _, out _)"))
+        self.assertLess(resolve.index("TerrainAt(check.x, check.z, out _, out _)"),
+                        resolve.index("HasSupport(check, y, out float localY)"))
 
     def test_wheel_geometry_guard_reuses_renderable_mesh_validation(self):
         helper = W.split("internal static bool HasRenderableWheelGeometry(", 1)[1].split(

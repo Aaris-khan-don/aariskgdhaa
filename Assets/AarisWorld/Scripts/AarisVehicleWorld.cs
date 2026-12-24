@@ -2300,38 +2300,44 @@ namespace Aaris.MapReview
             return true;
         }
 
-        private static Terrain FindTerrain(Terrain[] terrains, float x, float z)
+        private static bool ContainsParkingPoint(Vector3 origin, Vector3 size, float x, float z) =>
+            x >= origin.x && x <= origin.x + size.x && z >= origin.z && z <= origin.z + size.z;
+
+        private static Terrain FindTerrain(Terrain[] terrains, float x, float z,
+            out Vector3 origin, out Vector3 size)
         {
+            origin = size = default;
             if (terrains == null) return null;
             foreach (var terrain in terrains)
             {
-                if (terrain == null || !terrain.isActiveAndEnabled ||
-                    terrain.terrainData == null) continue;
+                if (terrain == null || !terrain.isActiveAndEnabled) continue;
+                TerrainData data = terrain.terrainData;
+                if (data == null) continue;
                 var p = terrain.transform.position;
-                var size = terrain.terrainData.size;
-                if (x >= p.x && x <= p.x + size.x &&
-                    z >= p.z && z <= p.z + size.z) return terrain;
+                var dimensions = data.size;
+                if (!ContainsParkingPoint(p, dimensions, x, z)) continue;
+                origin = p;
+                size = dimensions;
+                return terrain;
             }
             return null;
         }
 
-        private Terrain TerrainAt(float x, float z)
+        private Terrain TerrainAt(float x, float z, out Vector3 origin, out Vector3 size)
         {
             if (terrainCache == null) terrainCache = Terrain.activeTerrains;
-            var terrain = FindTerrain(terrainCache, x, z);
+            var terrain = FindTerrain(terrainCache, x, z, out origin, out size);
             if (terrain != null || Time.unscaledTime < nextTerrainRefresh)
                 return terrain;
             // Detect late-loaded terrain only on a cache miss, never per ray.
             nextTerrainRefresh = Time.unscaledTime + 5f;
             terrainCache = Terrain.activeTerrains;
-            return FindTerrain(terrainCache, x, z);
+            return FindTerrain(terrainCache, x, z, out origin, out size);
         }
 
         private bool HasSupport(Vector3 center, float expected, out float y)
         {
             y = 0f;
-            var terrain = TerrainAt(center.x, center.z);
-            if (terrain == null) return false;
             Vector3 rayOrigin = new Vector3(center.x, expected + 3f, center.z);
             Ray supportRay = new Ray(rayOrigin, Vector3.down);
             int hits = AarisPhysicsHitBuffer.Raycast(supportRay, 5f,
@@ -2341,10 +2347,11 @@ namespace Aaris.MapReview
             for (int i = 0; i < hits; i++)
             {
                 var h = supportHits[i];
-                if (h.collider == null || h.normal.y < .9781f) continue; // <=12 deg
-                if (player != null && h.collider.transform.IsChildOf(player)) continue;
+                if (h.normal.y < .9781f || h.point.y < SeaLevel + 1.0f) continue; // <=12 deg
                 float error = Mathf.Abs(expected - h.point.y);
-                if (error >= bestError || h.point.y < SeaLevel + 1.0f) continue;
+                if (error >= bestError) continue;
+                Collider floor = h.collider;
+                if (floor == null || (player != null && floor.transform.IsChildOf(player))) continue;
                 bestError = error;
                 found = true;
                 y = h.point.y;
@@ -2361,13 +2368,13 @@ namespace Aaris.MapReview
             // marker. Never teleport it back when its physics mesh streams in.
             float x = (record.previouslySpawned ? record.position.x : p.x) + offsetX;
             float z = (record.previouslySpawned ? record.position.z : p.z) + offsetZ;
-            var terrain = TerrainAt(x, z);
+            var terrain = TerrainAt(x, z, out Vector3 tileOrigin, out Vector3 tileSize);
             if (terrain == null) return false;
             // Terrain.SampleHeight returns a height relative to the Terrain
             // transform, not an absolute Y. Our four native tiles start
             // at -120m: without this correction all authored vehicles fail
             // their +/-2.5m road-height validation before reaching physics.
-            float ground = terrain.transform.position.y +
+            float ground = tileOrigin.y +
                 terrain.SampleHeight(new Vector3(x, 0f, z));
             float authoredY = record.previouslySpawned ? record.position.y - .71f : p.y;
             // Any fallback stays near the original authored road elevation.
@@ -2401,6 +2408,10 @@ namespace Aaris.MapReview
                 Vector3 delta = (corner < 2 ? forward : -forward) +
                     ((corner & 1) == 0 ? right : -right);
                 var check = new Vector3(x + delta.x, 0f, z + delta.z);
+                // This synchronous probe already found a live tile for its
+                // centre. Only corners beyond its bounds need another scan.
+                if (!ContainsParkingPoint(tileOrigin, tileSize, check.x, check.z) &&
+                    TerrainAt(check.x, check.z, out _, out _) == null) return false;
                 if (!HasSupport(check, y, out float localY) ||
                     Mathf.Abs(localY - y) > .37f) return false;
             }
