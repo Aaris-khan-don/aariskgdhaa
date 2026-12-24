@@ -232,6 +232,7 @@ namespace Aaris.MapReview.Editor
                 Physics.SyncTransforms();
                 Require(!resolve(record, out _, 0f, 0f), "missing-tile-accepted-over-native-road");
                 adjacent.gameObject.SetActive(true);
+                Set(world, "nextTerrainRefresh", 0f);
                 Physics.SyncTransforms();
                 Require(resolve(record, out _, 0f, 0f), "restored-neighbour-stayed-missing");
 
