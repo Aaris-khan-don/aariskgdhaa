@@ -254,11 +254,44 @@ namespace Aaris.MapReview.Editor
                     Vector3.Distance((Vector3)args[1], clearSite) < .01f,
                     "streamed-shore-wall-diverts-to-the-same-clear-site");
                 check(!fixture.Roof.enabled, "shore-probe-does-not-activate-streamed-wall");
+                CheckTerrainLanding(check, fixture, shore, data, nearest, find, args);
             }
             finally
             {
                 Object.DestroyImmediate(data);
             }
+        }
+
+        private static void CheckTerrainLanding(Action<bool, string> check, Fixture fixture,
+            GameObject shore, TerrainData data, Vector3 point, MethodInfo find, object[] args)
+        {
+            Set(fixture.Drop, "footMotor", null);
+            var correction = typeof(AarisOfflineDrop).GetMethod("TryNativeTerrainTouchdown", Hidden);
+            fixture.Player.position = point + Vector3.up * .10f;
+            Vector3 before = point + Vector3.up * .25f;
+            var tile = shore.GetComponent<TerrainCollider>();
+            var ray = new Ray(point + Vector3.up * 2f, Vector3.down);
+            const int holeX = 1, holeZ = 15; // (633, 650) is on the Z seam.
+            data.SetHoles(holeX, holeZ, new bool[,] { { false }, { false } });
+            Physics.SyncTransforms();
+            check(data.IsHole(holeX, holeZ) && !tile.Raycast(ray, out _, 3f),
+                "heightfield-hole-has-no-native-floor");
+            check(!(bool)correction.Invoke(fixture.Drop, new object[] { before }) &&
+                !fixture.Drop.HasLanded && fixture.Player.position.y == .10f,
+                "touchdown-does-not-snap-to-heightfield-hole");
+            check((bool)find.Invoke(fixture.Drop, args) && Vector3.Distance((Vector3)args[1], point) > 1f,
+                "ocean-recovery-skips-heightfield-hole");
+
+            data.SetHoles(holeX, holeZ, new bool[,] { { true }, { true } });
+            tile.enabled = false;
+            Physics.SyncTransforms();
+            check(!(bool)correction.Invoke(fixture.Drop, new object[] { before }) && !fixture.Drop.HasLanded,
+                "touchdown-rejects-disabled-terrain-collider");
+            tile.enabled = true;
+            Physics.SyncTransforms();
+            check(tile.Raycast(ray, out _, 3f) &&
+                (bool)correction.Invoke(fixture.Drop, new object[] { before }) && fixture.Drop.HasLanded,
+                "touchdown-correction-still-landed-on-solid-terrain");
         }
 
         private sealed class Fixture : IDisposable
