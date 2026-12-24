@@ -391,32 +391,41 @@ namespace Aaris.MapReview
             // must still occlude the blast even when it is not damageable.
             Ray ray = new Ray(origin, delta / length);
             int hits = Physics.RaycastNonAlloc(ray, rays, length, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            RaycastHit[] candidates = rays;
-            // Do not treat a full (unsorted) buffer as proof of cover. Retrieve
-            // every hit before applying the same solid-cover exclusion rules.
+            float blockingDistance = length - 0.02f;
+            // One real blocker settles even an unordered, partial result.
+            // Only an apparently clear saturated buffer needs all hits.
+            if (HasBlockingBlastHit(rays, hits, blockingDistance, target, sourceRoot)) return false;
             if (hits >= rays.Length)
             {
-                candidates = Physics.RaycastAll(ray, length,
+                RaycastHit[] candidates = Physics.RaycastAll(ray, length,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                hits = candidates.Length;
-            }
-            for (int i = 0; i < hits; i++)
-            {
-                RaycastHit hit = candidates[i];
-                Collider c = hit.collider;
-                if (c == null || (sourceRoot != null && c.transform.IsChildOf(sourceRoot)) ||
-                    c.transform.IsChildOf(target) || target.IsChildOf(c.transform))
-                    continue;
-                // Any solid obstruction before the victim blocks this explosion ray.
-                if (hit.distance < length - 0.02f) return false;
+                if (HasBlockingBlastHit(candidates, candidates.Length, blockingDistance, target, sourceRoot))
+                    return false;
             }
             // Physics residency is a performance detail, not permission to
             // damage through a wall. Also check pending nearby activation:
             // a grenade can explode during the collider streamer's handoff.
             if (blastCover != null && blastCover.TryGetInactiveCoverHit(
-                ray, length - 0.02f, checkPendingActivation: true, out _))
+                ray, blockingDistance, checkPendingActivation: true, out _))
                 return false;
             return true;
+        }
+
+        private static bool HasBlockingBlastHit(RaycastHit[] candidates, int count, float blockingDistance,
+            Transform target, Transform sourceRoot)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = candidates[i];
+                if (!(hit.distance < blockingDistance)) continue;
+                Collider collider = hit.collider;
+                if (collider == null) continue;
+                Transform obstacle = collider.transform;
+                if (obstacle.IsChildOf(target) || target.IsChildOf(obstacle) ||
+                    (sourceRoot != null && obstacle.IsChildOf(sourceRoot))) continue;
+                return true;
+            }
+            return false;
         }
 
         private IAarisDamageable FindDamageable(Collider collider)
