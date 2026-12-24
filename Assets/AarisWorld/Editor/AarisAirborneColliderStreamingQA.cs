@@ -225,7 +225,7 @@ namespace Aaris.MapReview.Editor
                 var capsule = fixture.Player.GetComponent<CharacterController>();
                 capsule.enabled = false;
                 Set(fixture.Drop, "capsule", capsule);
-                var motor = fixture.Player.gameObject.AddComponent<AarisThirdPersonPlayer>();
+                var motor = fixture.Player.GetComponent<AarisThirdPersonPlayer>();
                 Set(motor, "nearbyColliders", fixture.Index);
                 var find = typeof(AarisOfflineDrop).GetMethod("TryFindNearbyShore", Hidden);
                 object[] args = { water, Vector3.zero };
