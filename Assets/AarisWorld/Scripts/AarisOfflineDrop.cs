@@ -888,10 +888,7 @@ namespace Aaris.MapReview
                     beforeMove.y < groundY - 1.0f) continue;
                 float u = Mathf.Clamp01((now.x - origin.x) / size.x);
                 float v = Mathf.Clamp01((now.z - origin.z) / size.z);
-                if (IsTerrainHole(data, u, v) ||
-                    !tile.TryGetComponent(out TerrainCollider solid) || !solid.enabled ||
-                    !tile.gameObject.activeInHierarchy)
-                    continue;
+                if (!HasSolidTerrainCell(tile, data, u, v)) continue;
                 if (data.GetInterpolatedNormal(u, v).y <
                     Mathf.Cos(capsule.slopeLimit * Mathf.Deg2Rad)) continue;
                 capsule.enabled = false;
@@ -910,6 +907,12 @@ namespace Aaris.MapReview
             int cells = data.holesResolution;
             return cells <= 0 || data.IsHole(Mathf.Min((int)(u * cells), cells - 1),
                 Mathf.Min((int)(v * cells), cells - 1));
+        }
+
+        private static bool HasSolidTerrainCell(Terrain tile, TerrainData data, float u, float v)
+        {
+            return !IsTerrainHole(data, u, v) && tile.gameObject.activeInHierarchy &&
+                tile.TryGetComponent(out TerrainCollider solid) && solid.enabled;
         }
 
         private void RecoverFromOceanFall()
@@ -1045,9 +1048,8 @@ namespace Aaris.MapReview
             return Mathf.Min(rayLength, SupportRayLift + (playerY - support) + .05f);
         }
 
-        private bool TryGetDistanceToSupport(out float height, float rayLength)
+        private float TerrainSupportElevation(Vector3 position)
         {
-            Vector3 position = transform.position;
             float support = SeaSurfaceHeight;
             var terrains = flightTerrains;
             if (terrains != null)
@@ -1055,11 +1057,24 @@ namespace Aaris.MapReview
                 {
                     if (!surface.Contains(position.x, position.z)) continue;
                     Terrain t = surface.terrain;
-                    if (t == null || t.terrainData == null) continue;
+                    TerrainData data = t != null ? t.terrainData : null;
+                    if (data == null) continue;
                     Vector3 p = surface.origin;
-                    support = Mathf.Max(support, p.y + t.SampleHeight(position));
+                    float elevation = p.y + t.SampleHeight(position);
+                    if (elevation <= support) continue;
+                    // The analytical floor must not shorten away roofs or
+                    // lower ground visible through an opening in the tile.
+                    float u = Mathf.Clamp01((position.x - p.x) / surface.size.x);
+                    float v = Mathf.Clamp01((position.z - p.z) / surface.size.z);
+                    if (HasSolidTerrainCell(t, data, u, v)) support = elevation;
                 }
+            return support;
+        }
 
+        private bool TryGetDistanceToSupport(out float height, float rayLength)
+        {
+            Vector3 position = transform.position;
+            float support = TerrainSupportElevation(position);
             rayLength = SupportProbeLength(position.y, support, rayLength);
             if (rayLength <= 0f)
             {

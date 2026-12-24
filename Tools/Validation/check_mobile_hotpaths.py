@@ -89,7 +89,9 @@ def audit():
     tactical = (SRC / "AarisOfflineTacticalHUD.cs").read_text(encoding="utf-8")
     assert "p.y + terrain.SampleHeight(new Vector3(x, 0f, z))" in drop
     assert "float groundY = origin.y + tile.SampleHeight(now);" in drop
-    assert "support = Mathf.Max(support, p.y + t.SampleHeight(position));" in drop
+    assert "float elevation = p.y + t.SampleHeight(position);" in drop
+    assert "if (elevation <= support) continue;" in drop
+    assert "if (HasSolidTerrainCell(t, data, u, v)) support = elevation;" in drop
     assert "origin.y + tile.SampleHeight(point) + 0.8f" in drop
     assert "ground = origin.y + tile.SampleHeight(p);" in tactical
 

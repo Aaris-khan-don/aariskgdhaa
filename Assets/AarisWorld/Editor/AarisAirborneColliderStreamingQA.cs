@@ -276,6 +276,19 @@ namespace Aaris.MapReview.Editor
             Physics.SyncTransforms();
             check(data.IsHole(holeX, holeZ) && !tile.Raycast(ray, out _, 3f),
                 "heightfield-hole-has-no-native-floor");
+            var floor = new GameObject("Native floor under terrain opening");
+            SceneManager.MoveGameObjectToScene(floor, fixture.Root.scene);
+            floor.transform.SetParent(fixture.Root.transform, false);
+            floor.transform.position = point - Vector3.up * 4.1f;
+            floor.AddComponent<BoxCollider>().size = new Vector3(1f, .2f, 1f);
+            fixture.Player.position = point - Vector3.up * .25f;
+            Physics.SyncTransforms();
+            var altitude = typeof(AarisOfflineDrop).GetMethod("TryGetDistanceToSupport", Hidden);
+            object[] support = { 0f, 5f };
+            check((bool)altitude.Invoke(fixture.Drop, support) &&
+                Mathf.Abs((float)support[0] - 3.75f) < .02f,
+                "altimeter-ray-reaches-real-floor-below-terrain-hole");
+            fixture.Player.position = point + Vector3.up * .10f;
             check(!(bool)correction.Invoke(fixture.Drop, new object[] { before }) &&
                 !fixture.Drop.HasLanded && fixture.Player.position.y == .10f,
                 "touchdown-does-not-snap-to-heightfield-hole");
