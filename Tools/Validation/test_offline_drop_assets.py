@@ -410,8 +410,10 @@ class OfflineCombatAssetChecks(unittest.TestCase):
             touchdown)
         camera = drop.split("private Vector3 ClampCameraAboveTerrain(", 1)[1].split(
             "private void LateUpdate()", 1)[0]
-        self.assertIn("origin.y + tile.SampleHeight(point) + 0.8f);",
-                      camera)
+        self.assertIn("float minimumY = origin.y + tile.SampleHeight(point) + 0.8f;", camera)
+        self.assertIn("if (!IsTerrainHole(data, u, v)) point.y = minimumY;", camera)
+        self.assertLess(camera.index("if (minimumY <= point.y) continue;"),
+                        camera.index("IsTerrainHole(data, u, v)"))
         self.assertNotIn("break;", camera)
 
     def test_original_3d_models_are_complete_and_local(self):
