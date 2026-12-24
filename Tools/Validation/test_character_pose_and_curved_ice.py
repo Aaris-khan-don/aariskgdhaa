@@ -372,7 +372,11 @@ assert gloo.count('CompleteRayHits(') == 4
 assert 'selectedHits = Physics.RaycastAll(origin, direction, distance,' in gloo
 assert 'if (count >= forwardHits.Length) return 0f;' not in gloo
 assert 'if (count >= groundHits.Length) return false;' not in gloo
-assert 'nearby = Physics.OverlapBox(center, halfSize, proposedRotation,' in gloo
+assert 'AarisPhysicsHitBuffer.OverlapBox(center, halfSize, proposedRotation,' in gloo
+overlap_helper = (ROOT / 'Assets/AarisWorld/Scripts/AarisPhysicsHitBuffer.cs').read_text()
+box_helper = overlap_helper.split('internal static int OverlapBox(', 1)[1].split(
+    'internal static int SphereCast(', 1)[0]
+assert 'hits = Physics.OverlapBox(center, halfExtents, rotation,' in box_helper
 assert 'if (count >= overlaps.Length) return false;' not in gloo
 models = ROOT / 'Assets/Resources/AarisCombat'
 geometry = (models / 'GlooWall.obj').read_text()

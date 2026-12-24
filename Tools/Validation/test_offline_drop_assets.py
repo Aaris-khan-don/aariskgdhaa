@@ -1042,7 +1042,7 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("IAarisDamageable", contents["AarisEquippedGun.cs"])
         self.assertIn("IAarisDamageable", contents["AarisOfflineHealth.cs"])
         self.assertIn("IAarisDamageable", contents["AarisOfflineGlooWall.cs"])
-        self.assertIn("Physics.OverlapBoxNonAlloc", contents["AarisOfflineGlooWall.cs"])
+        self.assertIn("AarisPhysicsHitBuffer.OverlapBox", contents["AarisOfflineGlooWall.cs"])
         self.assertIn("MaterialPropertyBlock", contents["AarisOfflineGlooWall.cs"])
         self.assertIn("Physics.OverlapSphereNonAlloc", contents["AarisOfflineFragGrenade.cs"])
         for name in ("CargoPlane", "ElongatedParachute", "GlooWall", "FragGrenade"):
