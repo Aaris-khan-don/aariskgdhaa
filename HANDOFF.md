@@ -1,3 +1,13 @@
+## 2026-12-24 IST — reuse blast visibility ray buffers
+
+[PR #555](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/555), base f677035eba46d77a0ccf241d7d787bf6191ab321, reviewed head dcd0aa4155d110f2414769c62a8b3dd025fcf6a0, squash 048c0ac79c429b766de22d4d73493bdfd48b9880 and exact tested tree 7fec990166fa8cb461a1c8439a4a6cc2fd68e5dc. The selected existing Codespace was available again through owner status/start and verified clean at canonical main. Its 2,020 hydrated Git LFS files matched their SHA-256 pointers. All three final PR and all seven main push workflows passed.
+
+For grenade and vehicle wreck visibility, a full 48-hit native query used to allocate an exhaustive ray even with clear evidence of blocking. Inspect up to eight native hits for a definitive blocker. If inconclusive, keep a one-time expanded 128-hit buffer and use a complete ray when even that fills. Existing streamed-cover, target-exclusion and damage rules still apply.
+
+Native Unity 6000.3.26f1 Play Mode, same warmed fixture, stock/candidate/candidate/stock order, 2,304 calls per layout per round. Blocked 72-collider median 17.195/17.199 to 8.950/8.224 µs, and allocation events 2,304 to 0. Ignored 72-collider layout also 2,304 to 0 allocations with variable median 27.107/27.319 to 29.526/18.312 µs. At 160 ignored colliders exhaustive results remained necessary, 2,304 events in both versions, median 88.943/89.536 to 97.425/91.824 µs. All 45 frag/cover, eight native damage and 45 vehicle tests passed. 24 targeted source, 48 offline asset and both mobile guards passed before merging. Reran 34 scoped gameplay source cases, 35 diagnostic tests and both guards on exact main after recovery.
+
+These are isolated Editor query results. No connected handset, Android frame or GPU result, or APK build. Keep the phone trace outstanding for cold match entry, flight/landing, dense traversal and combat. No need to repeat the authored blast microbench without new evidence or related changes.
+
 ## 2026-12-24 IST — reuse terrain bounds during vehicle parking checks
 
 [PR #554](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/554), base 01928fa4f0e4f3c356ccde403cfd55d14e8e8658, final head 1c6a6205b2983f6f02073452c29a46454a581974, squash f677035eba46d77a0ccf241d7d787bf6191ab321, tested tree 96fee8a9f60345e14f5c30fd3aac9e3797489a3f. The selected checkout matches canonical main with a clean status and all 2,020 Git LFS SHA-256 hashes verified before and after the guarded fast-forward.
