@@ -1,3 +1,13 @@
+## 2026-12-24 IST — keep ocean recovery clear of streamed walls
+
+[PR #553](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/553), base 7eefdadd94184c7c5a6f771a4f33914928dfa32c, reviewed head 6d259bbf0e4097822f692a5f963d8407d3e07277, squash 01928fa4f0e4f3c356ccde403cfd55d14e8e8658, exact tree 53f4f0cbe5895e6afaa27169a8f9d397a6dae1d9. Both files reviewed. The existing selected Codespace and GitHub main matched the tested tree. The guarded fast-forward verified a clean checkout and SHA-256 for all 2,020 Git LFS files before and after.
+
+Parachute ocean recovery searches up to 192 m from the player's current water location. Off-radius authored walls can be absent from PhysX until the streamer follows the teleport. Use the existing inactive-cover index to check the standing capsule's bounds before the real capsule overlap. Ring order, terrain/slope rules and stored safe-spawn fallback remain in use. This confirmed placement bug can trap the player after a recovery. No frame-delay attribution is implied.
+
+Unity 6000.3.26f1 native shore fixture, exact same QA on stock and candidate. The original passed 23 checks then chose the site obstructed by the streamed-out wall. The patched run passed all 25, including the same alternate site with a live or streamed wall and no forced activation. Separate full forest Play Mode from the real lobby passed at fixed 30/60 Hz with masked scene activation, rig ready, camera reversals, ejection, canopy, touchdown, camera drag and fire/release. Tree contacts 114/224, recorded camera jumps 0/0, max measured adjacent tree-contact steps 0.5113/0.2604 m. These are controlled Editor steps without handset frametime or GPU claims. No APK build.
+
+24 focused source tests, 48 hydrated offline asset checks, both mobile source guards and all three PR workflows passed. Future work should separate Android cold launch from Play Again, camera traversal/landing and surface-contact cadence. No connected Android handset or new handset trace was available.
+
 ## 2026-12-24 IST — reuse dense gloo placement queries
 
 [PR #552](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/552) started at e874658dc1e67de8cd9ef29cb31063206abc9cf5, reviewed head 7557645c6d5b86fdf4727143a69c5916f473f733, squash 7eefdadd94184c7c5a6f771a4f33914928dfa32c, exact verified tree 25ea4de36f3842015d04e3c6355dba585df45f4e. GitHub main and the existing Codespace main matched that tree with a clean checkout. The guarded fast-forward verified SHA-256 for all 2,020 Git LFS files before and after.
