@@ -172,6 +172,7 @@ namespace Aaris.MapReview.Editor
                     Check(Get<float>(fixture.Index, "highestStreamedObstacleY") >= 600f && collider.enabled,
                         "runtime-architecture-raises-safety-ceiling-before-next-descent-frame");
                 }
+                CheckShoreRecovery(Check);
                 passed = true;
             }
             catch (Exception error)
@@ -190,6 +191,71 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        private static void CheckShoreRecovery(Action<bool, string> check)
+        {
+            // The production recovery uses the default PhysX scene. Put the
+            // controls in a disposable additive scene that shares it.
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            var data = new TerrainData { heightmapResolution = 33, size = new Vector3(64f, 16f, 64f) };
+            try
+            {
+                var water = new Vector3(625f, -40f, 650f);
+                var nearest = new Vector3(633f, 0f, 650f);
+                using var fixture = new Fixture(scene, nearest);
+                GameObject shore = Terrain.CreateTerrainGameObject(data);
+                SceneManager.MoveGameObjectToScene(shore, scene);
+                shore.transform.SetParent(fixture.Root.transform, false);
+                shore.transform.position = new Vector3(630f, 0f, 618f);
+                var tiles = typeof(AarisOfflineDrop).GetField("flightTerrains", Hidden);
+                Type tileType = tiles.FieldType.GetElementType();
+                object tile = Activator.CreateInstance(tileType);
+                BindingFlags fields = Hidden | BindingFlags.Public;
+                tileType.GetField("terrain", fields).SetValue(tile, shore.GetComponent<Terrain>());
+                tileType.GetField("origin", fields).SetValue(tile, shore.transform.position);
+                tileType.GetField("size", fields).SetValue(tile, data.size);
+                Array terrainTiles = Array.CreateInstance(tileType, 1);
+                terrainTiles.SetValue(tile, 0);
+                tiles.SetValue(fixture.Drop, terrainTiles);
+
+                var capsule = fixture.Player.GetComponent<CharacterController>();
+                capsule.enabled = false;
+                Set(fixture.Drop, "capsule", capsule);
+                var motor = fixture.Player.gameObject.AddComponent<AarisThirdPersonPlayer>();
+                Set(motor, "nearbyColliders", fixture.Index);
+                var find = typeof(AarisOfflineDrop).GetMethod("TryFindNearbyShore", Hidden);
+                object[] args = { water, Vector3.zero };
+
+                Physics.SyncTransforms();
+                check((bool)find.Invoke(fixture.Drop, args) &&
+                    Mathf.Abs(((Vector3)args[1]).x - nearest.x) < .01f &&
+                    Mathf.Abs(((Vector3)args[1]).z - nearest.z) < .01f,
+                    "unobstructed-ocean-recovery-uses-nearest-shore");
+
+                fixture.Roof.enabled = true;
+                Physics.SyncTransforms();
+                check((bool)find.Invoke(fixture.Drop, args) &&
+                    Vector3.Distance((Vector3)args[1], nearest) > 2f,
+                    "live-shore-wall-diverts-recovery");
+                Vector3 clearSite = (Vector3)args[1];
+
+                fixture.Roof.enabled = false;
+                Physics.SyncTransforms();
+                Set(fixture.Drop, "footMotor", motor);
+                check(fixture.Index.HasPotentialInactiveObstacle(nearest + Vector3.up,
+                    new Vector3(.3f, .9f, .3f), Quaternion.identity),
+                    "shore-wall-is-in-the-inactive-streaming-index");
+                check((bool)find.Invoke(fixture.Drop, args) &&
+                    Vector3.Distance((Vector3)args[1], clearSite) < .01f,
+                    "streamed-shore-wall-diverts-to-the-same-clear-site");
+                check(!fixture.Roof.enabled, "shore-probe-does-not-activate-streamed-wall");
+            }
+            finally
+            {
+                EditorSceneManager.CloseScene(scene, true);
+                Object.DestroyImmediate(data);
+            }
+        }
+
         private sealed class Fixture : IDisposable
         {
             internal readonly GameObject Root;
@@ -200,7 +266,7 @@ namespace Aaris.MapReview.Editor
             private readonly CharacterController capsule;
             internal int Queries => Get<int>(Index, "query");
 
-            internal Fixture(Scene scene)
+            internal Fixture(Scene scene, Vector3? shoreWall = null)
             {
                 Root = new GameObject("Temporary airborne collider QA");
                 SceneManager.MoveGameObjectToScene(Root, scene);
@@ -217,6 +283,11 @@ namespace Aaris.MapReview.Editor
                 Set(Drop, "sampledGroundClearance", 500f);
                 Ground = Floor("Ground", 0f, 0f, true);
                 Roof = Floor("Raised roof", 400f, 250f, true);
+                if (shoreWall.HasValue)
+                {
+                    Roof.transform.position = shoreWall.Value + Vector3.up * 1.5f;
+                    Roof.size = new Vector3(2f, 3f, 2f);
+                }
                 AuthoredOff = Floor("Authored off", 800f, 700f, false);
                 var colliders = new Collider[] { Ground, Roof, AuthoredOff };
                 Index = Create("Collider index").AddComponent<AarisNearbyColliders>();

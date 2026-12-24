@@ -952,6 +952,8 @@ namespace Aaris.MapReview
             float radius = Mathf.Max(0.05f, capsule.radius);
             float halfSegment = Mathf.Max(0f, capsule.height * 0.5f - radius);
             float clearance = Mathf.Max(0.18f, capsule.skinWidth + 0.12f);
+            AarisNearbyColliders cover = footMotor != null ? footMotor.CombatCover : null;
+            Vector3 halfExtents = new Vector3(radius, halfSegment + radius, radius);
 
             // Up to 113 points can hit the same tile in this synchronous search.
             // Recheck on tile changes and every new recovery, including after streaming.
@@ -1000,6 +1002,12 @@ namespace Aaris.MapReview
 
                         Vector3 candidate = new Vector3(x, ground + clearance, z);
                         Vector3 center = candidate + capsule.center;
+                        // Recovery rings extend beyond the player's active
+                        // collider radius. The wall must not reappear around
+                        // the capsule after the streamer follows the teleport.
+                        if (cover != null &&
+                            cover.HasPotentialInactiveObstacle(center, halfExtents, Quaternion.identity))
+                            continue;
                         // Check capsule volume before moving the actual player;
                         // this also rejects indoor walls or other blockers.
                         if (Physics.CheckCapsule(center - Vector3.up * halfSegment,
