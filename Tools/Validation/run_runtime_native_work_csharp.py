@@ -146,6 +146,11 @@ def fixture_source():
         '/* APPLY_FLIGHT_DRAG */': braced(drop, 'private void ApplyLookDrag(Vector2 pixels)'),
         '/* LANDING_TRANSFER */': transfer,
         '/* FLIGHT_CAMERA_STEP */': flight_step,
+        '/* TERRAIN_TOUCHDOWN */': '\n'.join(
+            signature + '\n{' + braced(drop, signature) + '\n}'
+            for signature in ('private struct FlightTile',
+                              'private bool TryNativeTerrainTouchdown(Vector3 beforeMove)',
+                              'private static bool IsTerrainHole(TerrainData data, float u, float v)')),
         '/* TAKE_SWIPE */': take,
     }.items():
         assert template.count(marker) == 1, marker

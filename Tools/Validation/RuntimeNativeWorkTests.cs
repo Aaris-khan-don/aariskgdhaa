@@ -18,6 +18,81 @@ internal static class AarisMobileStreamingFrameGate
     internal static void ReservePhysicsStreamingFrame() { Claimed++; }
 }
 
+internal sealed class TerrainLandingFixture
+{
+    private sealed class TerrainData
+    {
+        public readonly int holesResolution = 32;
+        public bool hole;
+        public bool IsHole(int x, int z)
+        {
+            if (x < 0 || z < 0 || x >= holesResolution || z >= holesResolution)
+                throw new InvalidOperationException("Hole cell is outside the height field");
+            return hole;
+        }
+        public Vector3 GetInterpolatedNormal(float u, float v) => new Vector3(0f, 1f, 0f);
+    }
+    private sealed class TerrainCollider { public bool enabled = true; }
+    private sealed class GameObject { public bool activeInHierarchy = true; }
+    private sealed class Terrain
+    {
+        public readonly TerrainData terrainData = new TerrainData();
+        public readonly GameObject gameObject = new GameObject();
+        public TerrainCollider solid = new TerrainCollider();
+        public float SampleHeight(Vector3 position) => 0f;
+        public bool TryGetComponent(out TerrainCollider result) { result = solid; return result != null; }
+    }
+    private sealed class Capsule
+    {
+        public bool enabled = true;
+        public readonly float slopeLimit = 45f, skinWidth = .08f;
+    }
+    private sealed class Transform { public Vector3 position = new Vector3(32f, .10f, 32f); }
+    private const float SeaSurfaceHeight = -38.07552f;
+    private readonly Capsule capsule = new Capsule();
+    private readonly Transform transform = new Transform();
+    private FlightTile[] flightTerrains;
+    private int landings;
+    private void Land() { landings++; }
+    /* TERRAIN_TOUCHDOWN */
+
+    internal static void Verify()
+    {
+        var fixture = new TerrainLandingFixture();
+        var terrain = new Terrain();
+        var tile = new FlightTile { terrain = terrain, size = new Vector3(64f, 16f, 64f) };
+        fixture.flightTerrains = new[] { tile };
+        Vector3 before = new Vector3(32f, .25f, 32f);
+        void Reject(string reason)
+        {
+            if (fixture.TryNativeTerrainTouchdown(before) || fixture.landings != 0 ||
+                !fixture.capsule.enabled || fixture.transform.position.y != .10f)
+                throw new InvalidOperationException(reason);
+        }
+        terrain.terrainData.hole = true;
+        Reject("Heightfield hole ended the drop");
+        terrain.terrainData.hole = false;
+        terrain.solid.enabled = false;
+        Reject("Disabled collider ended the drop");
+        terrain.solid.enabled = true;
+        terrain.gameObject.activeInHierarchy = false;
+        Reject("Inactive tile ended the drop");
+        terrain.gameObject.activeInHierarchy = true;
+        terrain.solid = null;
+        Reject("Missing collider ended the drop");
+
+        // Outermost coordinate maps to the last hole cell. An overlapping
+        // second tile remains eligible after the first is rejected.
+        fixture.transform.position = new Vector3(64f, .10f, 64f);
+        terrain.terrainData.hole = true;
+        fixture.flightTerrains = new[] { tile, new FlightTile { terrain = new Terrain(), size = tile.size } };
+        if (!fixture.TryNativeTerrainTouchdown(before) || fixture.landings != 1 ||
+            !fixture.capsule.enabled || fixture.transform.position.y != .08f)
+            throw new InvalidOperationException("Solid overlapping edge failed to land");
+        Console.WriteLine("TERRAIN_TOUCHDOWN_POLICY=5");
+    }
+}
+
 internal static class AarisMobilePerfOverlay
 {
     internal enum Section { Colliders }
@@ -1217,6 +1292,7 @@ internal static class RuntimeNativeWorkTests
         DropSteps();
         UpwardCamera();
         GlideCamera();
+        TerrainLandingFixture.Verify();
         FlightLook();
         LandingSwipe();
         TouchControls();
