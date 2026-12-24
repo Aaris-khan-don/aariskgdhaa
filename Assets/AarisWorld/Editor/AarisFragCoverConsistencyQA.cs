@@ -265,6 +265,8 @@ namespace Aaris.MapReview.Editor
         }
 
         private delegate bool BlastExposure(Vector3 from, Vector3 to, Transform target,
+            Transform source, AarisNearbyColliders cover, ref RaycastHit[] hits);
+        private delegate bool LegacyBlastExposure(Vector3 from, Vector3 to, Transform target,
             Transform source, AarisNearbyColliders cover, RaycastHit[] hits);
 
         private static void CheckCrowdedBlastRays(Transform root)
@@ -273,21 +275,34 @@ namespace Aaris.MapReview.Editor
             Vector3 start = Origin + Vector3.forward * 100f;
             var group = Child(root, "Dense native blast hits", start);
             var target = Child(root, "Dense ray target", start + Vector3.right * 5f);
-            for (int i = 0; i < solids; i++)
-                Child(group.transform, "Ray plate", start + Vector3.right * (.25f + i * .06f))
+            void AddPlate(int i) =>
+                Child(group.transform, "Ray plate", start + Vector3.right * (.25f + i * .027f))
                     .AddComponent<BoxCollider>().size = new Vector3(.02f, .4f, .4f);
+            for (int i = 0; i < solids; i++) AddPlate(i);
             Physics.SyncTransforms();
             var ray = new Ray(start, Vector3.right);
             var method = typeof(AarisOfflineFragGrenade).GetMethod("IsBlastExposed",
                 BindingFlags.Static | BindingFlags.NonPublic);
-            var exposed = (BlastExposure)method.CreateDelegate(typeof(BlastExposure));
+            bool reusable = method.GetParameters()[5].ParameterType.IsByRef;
+            BlastExposure exposed;
+            if (reusable) exposed = (BlastExposure)method.CreateDelegate(typeof(BlastExposure));
+            else
+            {
+                var legacy = (LegacyBlastExposure)method.CreateDelegate(typeof(LegacyBlastExposure));
+                exposed = (Vector3 from, Vector3 to, Transform victim, Transform source,
+                    AarisNearbyColliders cover, ref RaycastHit[] hits) =>
+                    legacy(from, to, victim, source, cover, hits);
+            }
             Check(Physics.RaycastAll(ray, 5f, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore).Length == solids, "Dense ray contains all 72 plates");
             var buffer = new RaycastHit[48];
             Check(Physics.RaycastNonAlloc(ray, buffer, 5f, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore) == buffer.Length, "Dense ray fills the production-sized buffer");
-            MeasureDenseRay("blocked", exposed, start, target.transform, null, buffer, false);
-            MeasureDenseRay("own-shapes", exposed, start, target.transform, group.transform, buffer, true);
+            long blockedEvents = MeasureDenseRay("blocked", exposed, start, target.transform, null, ref buffer, false);
+            long ownEvents = MeasureDenseRay("own-shapes", exposed, start, target.transform,
+                group.transform, ref buffer, true);
+            Check(!reusable || (blockedEvents == 0 && ownEvents == 0 && buffer.Length == 128),
+                "Warmed blocked and below-capacity clear rays do not allocate");
 
             // The bounded query contains only a source object in this case.
             // Every plate outside that one-element result still blocks.
@@ -295,16 +310,23 @@ namespace Aaris.MapReview.Editor
             Check(Physics.RaycastNonAlloc(ray, partial, 5f, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore) == 1 && partial[0].collider != null,
                 "Single-slot result selects a real source collider");
-            Transform source = partial[0].collider.transform;
-            Check(!exposed(start, target.transform.position, target.transform, source, null, partial) &&
-                partial[0].collider.transform == source, "Full ray finds cover outside the bounded source hit");
+            RaycastHit[] singleSlot = partial;
+            Transform ignored = partial[0].collider.transform;
+            Check(!exposed(start, target.transform.position, target.transform, ignored, null, ref partial) &&
+                singleSlot[0].collider.transform == ignored, "Complete query finds cover outside the bounded source hit");
+
+            for (int i = solids; i < 160; i++) AddPlate(i);
+            Physics.SyncTransforms();
+            Check(Physics.RaycastAll(ray, 5f, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore).Length == 160, "Extreme ray exceeds the retained buffer");
+            MeasureDenseRay("saturated-own", exposed, start, target.transform, group.transform, ref buffer, true);
         }
 
-        private static void MeasureDenseRay(string label, BlastExposure exposed, Vector3 start,
-            Transform target, Transform source, RaycastHit[] buffer, bool expected)
+        private static long MeasureDenseRay(string label, BlastExposure exposed, Vector3 start,
+            Transform target, Transform source, ref RaycastHit[] buffer, bool expected)
         {
             Vector3 end = target.position;
-            for (int i = 0; i < 20; i++) exposed(start, end, target, source, null, buffer);
+            for (int i = 0; i < 20; i++) exposed(start, end, target, source, null, ref buffer);
             using var allocation = new AarisCombatSoakAllocationScope();
             const int calls = 256;
             var durations = new double[9];
@@ -315,7 +337,7 @@ namespace Aaris.MapReview.Editor
                 allocation.Start();
                 long begin = System.Diagnostics.Stopwatch.GetTimestamp();
                 for (int i = 0; i < calls; i++)
-                    correct &= exposed(start, end, target, source, null, buffer) == expected;
+                    correct &= exposed(start, end, target, source, null, ref buffer) == expected;
                 long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - begin;
                 events += allocation.Stop().events;
                 durations[sample] = ticks * 1000000d / (calls * (double)System.Diagnostics.Stopwatch.Frequency);
@@ -324,6 +346,7 @@ namespace Aaris.MapReview.Editor
             report.AppendLine(FormattableString.Invariant(
                 $"BLAST_RAY {label} calls={calls * durations.Length} median_us={durations[4]:F3} alloc_events={events}"));
             Check(correct, "Dense ray preserves " + label + " exposure");
+            return events;
         }
     }
 }

@@ -34,7 +34,7 @@ namespace Aaris.MapReview
         {
             internal bool busy;
             private readonly Collider[] overlaps = new Collider[96];
-            private readonly RaycastHit[] rays = new RaycastHit[48];
+            private RaycastHit[] rays = new RaycastHit[48];
             private readonly Dictionary<AarisOfflineHealth, float> targets =
                 new Dictionary<AarisOfflineHealth, float>(128);
 
@@ -68,7 +68,7 @@ namespace Aaris.MapReview
                         if (amount <= .05f ||
                             (targets.TryGetValue(health, out float previous) && previous >= amount)) continue;
                         if (AarisOfflineFragGrenade.IsBlastExposed(blast, near, health.transform,
-                            source.transform, cover, rays))
+                            source.transform, cover, ref rays))
                             targets[health] = amount;
                     }
 

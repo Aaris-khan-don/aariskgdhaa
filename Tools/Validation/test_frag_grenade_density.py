@@ -79,8 +79,10 @@ class FragDensityContracts(unittest.TestCase):
         body = TEXT[start:end]
         self.assertIn("Physics.RaycastNonAlloc(ray, rays, length,", body)
         self.assertIn("if (hits >= rays.Length)", body)
-        self.assertIn("HasBlockingBlastHit(candidates, candidates.Length, blockingDistance, target, sourceRoot)", body)
-        self.assertLess(body.index("if (HasBlockingBlastHit(rays, hits, blockingDistance, target, sourceRoot)) return false;"),
+        self.assertIn("HasBlockingBlastHit(candidates, hits, blockingDistance, target, sourceRoot)", body)
+        self.assertIn("candidates = rays = new RaycastHit[128];", body)
+        self.assertIn("hits = candidates.Length;", body)
+        self.assertLess(body.index("if (HasBlockingBlastHit(rays, Mathf.Min(hits, 8), blockingDistance, target, sourceRoot)) return false;"),
                         body.index("Physics.RaycastAll(ray, length,"))
         self.assertLess(body.index("Physics.RaycastAll(ray, length,"), body.index("TryGetInactiveCoverHit("))
         self.assertIn("RaycastHit hit = candidates[i];", body)

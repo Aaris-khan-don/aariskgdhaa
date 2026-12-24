@@ -99,7 +99,7 @@ namespace Aaris.MapReview
         }
 #endif
         private readonly Collider[] overlaps = new Collider[96];
-        private readonly RaycastHit[] rays = new RaycastHit[48];
+        private RaycastHit[] rays = new RaycastHit[48];
         private readonly Dictionary<IAarisDamageable, (float amount, Collider collider)> blastTargets =
             new Dictionary<IAarisDamageable, (float amount, Collider collider)>(96);
         private readonly List<MonoBehaviour> damageableScratch = new List<MonoBehaviour>(8);
@@ -377,12 +377,12 @@ namespace Aaris.MapReview
         }
 
         private bool HasBlastLineOfSight(Vector3 origin, Vector3 destination, Transform target) =>
-            IsBlastExposed(origin, destination, target, transform, blastCover, rays);
+            IsBlastExposed(origin, destination, target, transform, blastCover, ref rays);
 
         // Shared by projectile and vehicle explosions: streamed-out solid
         // cover has exactly the same authority as active PhysX geometry.
         internal static bool IsBlastExposed(Vector3 origin, Vector3 destination, Transform target,
-            Transform sourceRoot, AarisNearbyColliders blastCover, RaycastHit[] rays)
+            Transform sourceRoot, AarisNearbyColliders blastCover, ref RaycastHit[] rays)
         {
             Vector3 delta = destination - origin;
             if (delta.sqrMagnitude < 0.0001f) return true;
@@ -392,16 +392,27 @@ namespace Aaris.MapReview
             Ray ray = new Ray(origin, delta / length);
             int hits = Physics.RaycastNonAlloc(ray, rays, length, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             float blockingDistance = length - 0.02f;
-            // One real blocker settles even an unordered, partial result.
-            // Only an apparently clear saturated buffer needs all hits.
-            if (HasBlockingBlastHit(rays, hits, blockingDistance, target, sourceRoot)) return false;
+            RaycastHit[] candidates = rays;
             if (hits >= rays.Length)
             {
-                RaycastHit[] candidates = Physics.RaycastAll(ray, length,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                if (HasBlockingBlastHit(candidates, candidates.Length, blockingDistance, target, sourceRoot))
-                    return false;
+                // A few hits can prove cover without an exhaustive cast.
+                // Bound the repeated filtering when most shapes are ignored.
+                if (HasBlockingBlastHit(rays, Mathf.Min(hits, 8), blockingDistance, target, sourceRoot)) return false;
+                if (rays.Length < 128)
+                {
+                    // Keep the larger array for later victims and explosions.
+                    candidates = rays = new RaycastHit[128];
+                    hits = Physics.RaycastNonAlloc(ray, rays, length,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                }
+                if (hits >= rays.Length)
+                {
+                    candidates = Physics.RaycastAll(ray, length,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                    hits = candidates.Length;
+                }
             }
+            if (HasBlockingBlastHit(candidates, hits, blockingDistance, target, sourceRoot)) return false;
             // Physics residency is a performance detail, not permission to
             // damage through a wall. Also check pending nearby activation:
             // a grenade can explode during the collider streamer's handoff.
@@ -421,8 +432,8 @@ namespace Aaris.MapReview
                 Collider collider = hit.collider;
                 if (collider == null) continue;
                 Transform obstacle = collider.transform;
-                if (obstacle.IsChildOf(target) || target.IsChildOf(obstacle) ||
-                    (sourceRoot != null && obstacle.IsChildOf(sourceRoot))) continue;
+                if ((sourceRoot != null && obstacle.IsChildOf(sourceRoot)) ||
+                    obstacle.IsChildOf(target) || target.IsChildOf(obstacle)) continue;
                 return true;
             }
             return false;
