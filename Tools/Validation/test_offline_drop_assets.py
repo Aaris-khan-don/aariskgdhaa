@@ -863,7 +863,8 @@ class OfflineCombatAssetChecks(unittest.TestCase):
     def test_world_y_includes_native_terrain_origin_for_drop_altitude(self):
         source = (SCRIPTS / "AarisOfflineDrop.cs").read_text(encoding="utf-8")
         self.assertIn("p.y + terrain.SampleHeight(new Vector3(x, 0f, z))", source)
-        self.assertIn("support = Mathf.Max(support, p.y + t.SampleHeight(position));", source)
+        self.assertIn("float elevation = p.y + t.SampleHeight(position);", source)
+        self.assertIn("if (HasSolidTerrainCell(t, data, u, v)) support = elevation;", source)
         self.assertIn("float groundY = origin.y + tile.SampleHeight(now);", source)
         self.assertIn("origin.y + tile.SampleHeight(point) + 0.8f", source)
 

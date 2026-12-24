@@ -63,6 +63,15 @@ internal sealed class TerrainLandingFixture
             throw new InvalidOperationException(reason);
     }
 
+    private void CheckSupport(float y, float expectedElevation, float expectedRayLength)
+    {
+        var position = new Vector3(32f, y, 32f);
+        float support = TerrainSupportElevation(position);
+        if (support != expectedElevation ||
+            Math.Abs(SupportProbeLength(y, support, 5f) - expectedRayLength) > .0001f)
+            throw new InvalidOperationException("Terrain incorrectly shortened the native support ray");
+    }
+
     internal static void Verify()
     {
         var fixture = new TerrainLandingFixture();
@@ -70,16 +79,22 @@ internal sealed class TerrainLandingFixture
         var tile = new FlightTile { terrain = terrain, size = new Vector3(64f, 16f, 64f) };
         fixture.flightTerrains = new[] { tile };
         Vector3 before = new Vector3(32f, .25f, 32f);
+        fixture.CheckSupport(.10f, 0f, .90f);
+        fixture.CheckSupport(-.25f, 0f, 0f);
         terrain.terrainData.hole = true;
+        fixture.CheckSupport(-.25f, SeaSurfaceHeight, 5f);
         fixture.Reject(before, "Heightfield hole ended the drop");
         terrain.terrainData.hole = false;
         terrain.solid.enabled = false;
+        fixture.CheckSupport(-.25f, SeaSurfaceHeight, 5f);
         fixture.Reject(before, "Disabled collider ended the drop");
         terrain.solid.enabled = true;
         terrain.gameObject.activeInHierarchy = false;
+        fixture.CheckSupport(-.25f, SeaSurfaceHeight, 5f);
         fixture.Reject(before, "Inactive tile ended the drop");
         terrain.gameObject.activeInHierarchy = true;
         terrain.solid = null;
+        fixture.CheckSupport(-.25f, SeaSurfaceHeight, 5f);
         fixture.Reject(before, "Missing collider ended the drop");
 
         // Outermost coordinate maps to the last hole cell. An overlapping
@@ -87,10 +102,12 @@ internal sealed class TerrainLandingFixture
         fixture.transform.position = new Vector3(64f, .10f, 64f);
         terrain.terrainData.hole = true;
         fixture.flightTerrains = new[] { tile, new FlightTile { terrain = new Terrain(), size = tile.size } };
+        fixture.CheckSupport(.10f, 0f, .90f);
         if (!fixture.TryNativeTerrainTouchdown(before) || fixture.landings != 1 ||
             !fixture.capsule.enabled || fixture.transform.position.y != .08f)
             throw new InvalidOperationException("Solid overlapping edge failed to land");
         Console.WriteLine("TERRAIN_TOUCHDOWN_POLICY=5");
+        Console.WriteLine("TERRAIN_SUPPORT_RAY_POLICY=7");
     }
 }
 
