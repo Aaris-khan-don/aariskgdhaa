@@ -99,7 +99,7 @@ namespace Aaris.MapReview
         }
 #endif
         private readonly Collider[] overlaps = new Collider[96];
-        private readonly RaycastHit[] rays = new RaycastHit[48];
+        private RaycastHit[] rays = new RaycastHit[48];
         private readonly Dictionary<IAarisDamageable, (float amount, Collider collider)> blastTargets =
             new Dictionary<IAarisDamageable, (float amount, Collider collider)>(96);
         private readonly List<MonoBehaviour> damageableScratch = new List<MonoBehaviour>(8);
@@ -377,12 +377,12 @@ namespace Aaris.MapReview
         }
 
         private bool HasBlastLineOfSight(Vector3 origin, Vector3 destination, Transform target) =>
-            IsBlastExposed(origin, destination, target, transform, blastCover, rays);
+            IsBlastExposed(origin, destination, target, transform, blastCover, ref rays);
 
         // Shared by projectile and vehicle explosions: streamed-out solid
         // cover has exactly the same authority as active PhysX geometry.
         internal static bool IsBlastExposed(Vector3 origin, Vector3 destination, Transform target,
-            Transform sourceRoot, AarisNearbyColliders blastCover, RaycastHit[] rays)
+            Transform sourceRoot, AarisNearbyColliders blastCover, ref RaycastHit[] rays)
         {
             Vector3 delta = destination - origin;
             if (delta.sqrMagnitude < 0.0001f) return true;
@@ -391,32 +391,52 @@ namespace Aaris.MapReview
             // must still occlude the blast even when it is not damageable.
             Ray ray = new Ray(origin, delta / length);
             int hits = Physics.RaycastNonAlloc(ray, rays, length, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            float blockingDistance = length - 0.02f;
             RaycastHit[] candidates = rays;
-            // Do not treat a full (unsorted) buffer as proof of cover. Retrieve
-            // every hit before applying the same solid-cover exclusion rules.
             if (hits >= rays.Length)
             {
-                candidates = Physics.RaycastAll(ray, length,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                hits = candidates.Length;
+                // A few hits can prove cover without an exhaustive cast.
+                // Bound the repeated filtering when most shapes are ignored.
+                if (HasBlockingBlastHit(rays, Mathf.Min(hits, 8), blockingDistance, target, sourceRoot)) return false;
+                if (rays.Length < 128)
+                {
+                    // Keep the larger array for later victims and explosions.
+                    candidates = rays = new RaycastHit[128];
+                    hits = Physics.RaycastNonAlloc(ray, rays, length,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                }
+                if (hits >= rays.Length)
+                {
+                    candidates = Physics.RaycastAll(ray, length,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                    hits = candidates.Length;
+                }
             }
-            for (int i = 0; i < hits; i++)
-            {
-                RaycastHit hit = candidates[i];
-                Collider c = hit.collider;
-                if (c == null || (sourceRoot != null && c.transform.IsChildOf(sourceRoot)) ||
-                    c.transform.IsChildOf(target) || target.IsChildOf(c.transform))
-                    continue;
-                // Any solid obstruction before the victim blocks this explosion ray.
-                if (hit.distance < length - 0.02f) return false;
-            }
+            if (HasBlockingBlastHit(candidates, hits, blockingDistance, target, sourceRoot)) return false;
             // Physics residency is a performance detail, not permission to
             // damage through a wall. Also check pending nearby activation:
             // a grenade can explode during the collider streamer's handoff.
             if (blastCover != null && blastCover.TryGetInactiveCoverHit(
-                ray, length - 0.02f, checkPendingActivation: true, out _))
+                ray, blockingDistance, checkPendingActivation: true, out _))
                 return false;
             return true;
+        }
+
+        private static bool HasBlockingBlastHit(RaycastHit[] candidates, int count, float blockingDistance,
+            Transform target, Transform sourceRoot)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = candidates[i];
+                if (!(hit.distance < blockingDistance)) continue;
+                Collider collider = hit.collider;
+                if (collider == null) continue;
+                Transform obstacle = collider.transform;
+                if ((sourceRoot != null && obstacle.IsChildOf(sourceRoot)) ||
+                    obstacle.IsChildOf(target) || target.IsChildOf(obstacle)) continue;
+                return true;
+            }
+            return false;
         }
 
         private IAarisDamageable FindDamageable(Collider collider)

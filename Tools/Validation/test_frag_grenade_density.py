@@ -78,12 +78,16 @@ class FragDensityContracts(unittest.TestCase):
         end = TEXT.index("private IAarisDamageable FindDamageable", start)
         body = TEXT[start:end]
         self.assertIn("Physics.RaycastNonAlloc(ray, rays, length,", body)
-        self.assertIn("RaycastHit[] candidates = rays;", body)
         self.assertIn("if (hits >= rays.Length)", body)
-        self.assertIn("candidates = Physics.RaycastAll(ray, length,", body)
+        self.assertIn("HasBlockingBlastHit(candidates, hits, blockingDistance, target, sourceRoot)", body)
+        self.assertIn("candidates = rays = new RaycastHit[128];", body)
         self.assertIn("hits = candidates.Length;", body)
+        self.assertLess(body.index("if (HasBlockingBlastHit(rays, Mathf.Min(hits, 8), blockingDistance, target, sourceRoot)) return false;"),
+                        body.index("Physics.RaycastAll(ray, length,"))
+        self.assertLess(body.index("Physics.RaycastAll(ray, length,"), body.index("TryGetInactiveCoverHit("))
         self.assertIn("RaycastHit hit = candidates[i];", body)
-        self.assertIn("if (hit.distance < length - 0.02f) return false;", body)
+        self.assertIn("float blockingDistance = length - 0.02f;", body)
+        self.assertIn("if (!(hit.distance < blockingDistance)) continue;", body)
         self.assertNotIn("if (hits >= rays.Length) return false;", body)
 
     def test_damageable_lookup_reuses_component_storage(self):
