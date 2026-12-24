@@ -28,9 +28,9 @@ namespace Aaris.MapReview
         private readonly RaycastHit[] groundHits = new RaycastHit[32];
         // One shared dense buffer for sequential preview casts; avoid hot-path GC.
         private readonly RaycastHit[] crowdedRayHits = new RaycastHit[128];
-        // Shared by player and rival probes. Keep the same headroom as the
-        // dense ray query before the exhaustive overflow fallback.
-        private readonly Collider[] overlaps = new Collider[128];
+        // Shared by player and rival probes. Grow once if dense geometry
+        // fills the ordinary buffer, before the exhaustive overflow fallback.
+        private Collider[] overlaps = new Collider[128];
         private readonly Collider[] supportSurfaces = new Collider[5];
         private Vector3 supportNormal;
         private AarisThirdPersonPlayer motor;
@@ -381,22 +381,22 @@ namespace Aaris.MapReview
             int cameraHits = CompleteRayHits(cameraPosition,
                 look, maximumDistance + 8f, forwardHits, out cameraHitResults);
             for (int i = 0; i < cameraHits; i++)
-                {
-                    RaycastHit hit = cameraHitResults[i];
-                    if (hit.collider == null ||
-                        AarisRivalHitReceiver.IsActiveSourceCollider(hit.collider) ||
-                        hit.collider.transform.IsChildOf(transform) ||
-                        hit.normal.y < MinimumSupportNormal || hit.collider.attachedRigidbody != null ||
-                        (!(hit.collider is TerrainCollider) &&
-                            (hit.collider.TryGetComponent<AarisGlooWallHealth>(out _) ||
-                             CanShareFootprint(hit.collider)))) continue;
-                    Vector3 flat = hit.point - player;
-                    flat.y = 0f;
-                    if (hit.distance >= nearestGround) continue;
-                    nearestGround = hit.distance;
-                    float targetDistance = Vector3.Dot(flat, ahead) <= 0f ? 0f : flat.magnitude;
-                    desired = Mathf.Clamp(targetDistance, minimumDistance, reachLimit);
-                }
+            {
+                RaycastHit hit = cameraHitResults[i];
+                if (hit.distance >= nearestGround || hit.normal.y < MinimumSupportNormal) continue;
+                Collider surface = hit.collider;
+                if (surface == null ||
+                    AarisRivalHitReceiver.IsActiveSourceCollider(surface) ||
+                    surface.transform.IsChildOf(transform) || surface.attachedRigidbody != null ||
+                    (!(surface is TerrainCollider) &&
+                        (surface.TryGetComponent<AarisGlooWallHealth>(out _) ||
+                         CanShareFootprint(surface)))) continue;
+                Vector3 flat = hit.point - player;
+                flat.y = 0f;
+                nearestGround = hit.distance;
+                float targetDistance = Vector3.Dot(flat, ahead) <= 0f ? 0f : flat.magnitude;
+                desired = Mathf.Clamp(targetDistance, minimumDistance, reachLimit);
+            }
             // Center the wall on the projected sight line even when the
             // camera ray misses the floor. Limit side travel on camera cuts.
             Vector3 right = Vector3.Cross(Vector3.up, ahead);
@@ -560,11 +560,13 @@ namespace Aaris.MapReview
             for (int i = 0; i < count; i++)
             {
                 RaycastHit hit = blockerHits[i];
-                if (hit.collider == null || hit.collider.transform.IsChildOf(transform) ||
-                    AarisRivalHitReceiver.IsActiveSourceCollider(hit.collider) ||
-                    hit.collider is TerrainCollider || hit.normal.y >= MinimumSupportNormal ||
-                    CanShareFootprint(hit.collider)) continue;
-                nearest = Mathf.Min(nearest, hit.distance - 0.65f);
+                float stop = hit.distance - 0.65f;
+                if (stop >= nearest || hit.normal.y >= MinimumSupportNormal) continue;
+                Collider obstacle = hit.collider;
+                if (obstacle == null || obstacle is TerrainCollider || obstacle.transform.IsChildOf(transform) ||
+                    AarisRivalHitReceiver.IsActiveSourceCollider(obstacle) ||
+                    CanShareFootprint(obstacle)) continue;
+                nearest = stop;
             }
             return nearest;
         }
@@ -585,9 +587,10 @@ namespace Aaris.MapReview
             for (int i = 0; i < count; i++)
             {
                 RaycastHit hit = supportHits[i];
+                if (hit.point.y <= height || hit.normal.y < MinimumSupportNormal) continue;
                 Collider surface = hit.collider;
-                if (surface == null || hit.point.y <= height || hit.normal.y < MinimumSupportNormal ||
-                    surface.attachedRigidbody != null || surface.transform.IsChildOf(transform)) continue;
+                if (surface == null || surface.attachedRigidbody != null || surface.transform.IsChildOf(transform))
+                    continue;
                 if (!(surface is TerrainCollider) &&
                     ((hit.point.y > expectedY + MaximumSupportStep && hit.normal.y > .995f) ||
                     surface.TryGetComponent<AarisGlooWallHealth>(out _) || CanShareFootprint(surface) ||
@@ -628,29 +631,28 @@ namespace Aaris.MapReview
             AarisNearbyColliders streamed = motor != null ? motor.CombatCover : null;
             if (streamed != null && streamed.HasPotentialInactiveObstacle(center, halfSize, proposedRotation))
                 return false;
-            int count = Physics.OverlapBoxNonAlloc(center, halfSize, overlaps, proposedRotation,
-                groundAndCoverMask, QueryTriggerInteraction.Ignore);
-            Collider[] nearby = overlaps;
-            if (count >= overlaps.Length)
+            int count = AarisPhysicsHitBuffer.OverlapBox(center, halfSize, proposedRotation,
+                groundAndCoverMask, ref overlaps, 256, out Collider[] nearby);
+            try
             {
-                // A full overlap buffer cannot distinguish terrain from walls.
-                nearby = Physics.OverlapBox(center, halfSize, proposedRotation,
-                    groundAndCoverMask, QueryTriggerInteraction.Ignore);
-                count = nearby.Length;
+                for (int i = 0; i < count; i++)
+                {
+                    Collider other = nearby[i];
+                    if (other == null || other is TerrainCollider || other.transform.IsChildOf(transform) ||
+                        AarisRivalHitReceiver.IsActiveSourceCollider(other) || CanShareFootprint(other)) continue;
+                    // A shallow sampled step may occupy the buried seam. A
+                    // nearby unseen low object, player, wall or roof may not.
+                    bool support = false;
+                    for (int slot = 0; slot < supportSurfaces.Length; slot++)
+                        if (other == supportSurfaces[slot]) { support = true; break; }
+                    if (!support || other.bounds.max.y > supportTop + .035f) return false;
+                }
+                return true;
             }
-            for (int i = 0; i < count; i++)
+            finally
             {
-                Collider other = nearby[i];
-                if (other == null || other is TerrainCollider || other.transform.IsChildOf(transform) ||
-                    AarisRivalHitReceiver.IsActiveSourceCollider(other) || CanShareFootprint(other)) continue;
-                // A shallow sampled step may occupy the buried seam. A
-                // nearby unseen low object, player, wall or roof may not.
-                bool support = false;
-                for (int slot = 0; slot < supportSurfaces.Length; slot++)
-                    if (other == supportSurfaces[slot]) { support = true; break; }
-                if (!support || other.bounds.max.y > supportTop + .035f) return false;
+                System.Array.Clear(overlaps, 0, Mathf.Min(count, overlaps.Length));
             }
-            return true;
         }
 
         private void OnApplicationPause(bool paused) { if (paused) CancelAim(); }

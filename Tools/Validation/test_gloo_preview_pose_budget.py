@@ -78,9 +78,22 @@ class GlooPreviewPoseBudget(unittest.TestCase):
                       "ghost.transform.SetPositionAndRotation(proposedPoint, proposedRotation);",
                       "ghostTintValid != placementValid", "forwardHits, out cameraHitResults"):
             self.assertIn(token,body)
-        self.assertIn("readonly Collider[] overlaps = new Collider[128]", S)
-        self.assertIn("Physics.OverlapBoxNonAlloc(center, halfSize, overlaps, proposedRotation,", S)
-        self.assertIn("nearby = Physics.OverlapBox(center, halfSize, proposedRotation,", S)
+        self.assertIn("Collider[] overlaps = new Collider[128]", S)
+        clearance = part("private bool HasCoverClearance", "private void OnApplicationPause")
+        self.assertIn("AarisPhysicsHitBuffer.OverlapBox(center, halfSize, proposedRotation,", clearance)
+        self.assertIn("groundAndCoverMask, ref overlaps, 256, out Collider[] nearby", clearance)
+        self.assertIn("System.Array.Clear(overlaps, 0, Mathf.Min(count, overlaps.Length))", clearance)
+        self.assertIn("Collider other = nearby[i];", clearance)
+
+    def test_ray_prefilters_skip_unused_collider_queries(self):
+        for segment, early in (
+            (part("int cameraHits = CompleteRayHits", "Vector3 right = Vector3.Cross"), "hit.distance >= nearestGround"),
+            (part("private float FindOpenDistance", "private bool TryFindSupport"), "stop >= nearest"),
+            (part("private bool SampleSupport", "private bool HasCoverClearance"), "hit.point.y <= height"),
+        ):
+            self.assertLess(segment.index(early), segment.index("= hit.collider;"))
+            self.assertLess(segment.index("hit.normal.y"), segment.index("= hit.collider;"))
+            self.assertEqual(segment.count("hit.collider"), 1)
     def test_release_always_fresh_before_spending_wall(self):
         release=part("public void ReleaseAndDeploy()", "private int CompleteRayHits(")
         self.assertLess(release.index("previewPoseCached = false;"),release.index("UpdatePlacement();"))
