@@ -1,3 +1,9 @@
+## 2026-12-26 IST — Lethal contact regression restored
+
+[PR #575](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/575) from 11e4091b67786f403eb619edeb0c96ed7627cc30, tested head c760865e7711da4c677aac57516ba75a6253518d, squash 27bbbe19e9abc53320bef5a0d270518da63fc31d, tree 2c7a3a0b8e6cc404ecc81f2d708075b61dc189dd. Verified the GitHub integration against the tested head, merge and main, clean selected checkout fast-forward, 2,020 hydrated objects and all four touched source hashes including #573. PR and branch checks and four main workflows passed.
+
+The earlier BotSurvivalPlayQA failure reproduced twice on the old fixture. At 10 m/s one native controller contact killed the victim, disabled both bot and controller, cleared spatial and roster slots, and left the simulation clocks intact. AarisVehicleMotor.TryApplyCharacterImpact calls ReceiveVehicleStrike BEFORE ApplyImpactDamage, so nextAttack legitimately becomes max(previous, now + .42). The old check compared against pre-contact time. Now require that exact strike deadline and capture nextAttack at Died. Check attack, think, simulation and far deadlines on return and again on the next dead tick. Production behavior untouched. Standard Unity 6000.3.26f1 BotSurvivalPlayQA.Run passed, plus five current pose tests. No APK. No Android collision or frame-time claim. Continue scoped turn and firing coverage in the preceding #573 notes.
+
 ## 2026-12-26 IST — Smaller scoped vegetation bounds
 
 [PR #573](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/573) from e83144c70587b6fd9f371333780b5451b87f1513 head 9236aed247c2acfd27659b4dbb4a5a7f79655308. After #572 moved main, verified the combined tree 6c8736e1a507994688e48d670ae883f46310d543 on 9a8abf20b7d63297ba993f436f4684a9f3f7568d, mobile guards, foliage replay and idle audio checks. Squashed as 11e4091b67786f403eb619edeb0c96ed7627cc30, verified PR, three blobs, tree, clean selected checkout and 2,020 hydrated LFS objects. No APK.
