@@ -110,23 +110,23 @@ namespace Aaris.MapReview
             }
             if (!isHoldAction && heldPointers.Count > 0) return;
             heldPointers.Add(id, Time.frameCount);
-            bool firstPointer = heldPointers.Count == 1;
-            if (firstPointer && kind == AarisBattleHUD.Action.Fire)
-            {
-                aimPointerId = eventData.pointerId;
-                lastAimPosition = eventData.position;
-                aimPositionKnown = true;
-            }
             if (kind == AarisBattleHUD.Action.Fire)
             {
-                // Every Fire contact has independent trigger authority. A raw
-                // hold may only be a Gloo confirmation and must stay captured
-                // without keeping another button's shot alive.
+                // Resolve WALL confirmation before assigning aim. Its finger
+                // stays captured but cannot block the next trigger's swipe.
                 owner.Down(kind, id);
+                if (!owner.IsFireTriggerPointer(id)) return;
+                if (aimPointerId == int.MinValue || !owner.IsFireTriggerPointer(aimPointerId))
+                {
+                    if (aimPointerId != int.MinValue) owner.ReleaseLookOwner(aimPointerId);
+                    aimPointerId = id;
+                    lastAimPosition = eventData.position;
+                    aimPositionKnown = true;
+                }
+                else if (waitingFirePositions != null)
+                    waitingFirePositions[id] = eventData.position;
             }
-            else if (firstPointer) owner.Down(kind, id);
-            if (!firstPointer && waitingFirePositions != null)
-                waitingFirePositions[eventData.pointerId] = eventData.position;
+            else if (heldPointers.Count == 1) owner.Down(kind, id);
         }
 
         // Fire is a continuous look input, not a draggable UI item. Unity's
@@ -159,7 +159,7 @@ namespace Aaris.MapReview
                     aimPositionKnown = true;
                     if (travel.sqrMagnitude > 0f) owner.ForwardLookDelta(travel, eventData.pointerId);
                 }
-                else if (waitingFirePositions != null)
+                else if (waitingFirePositions != null && waitingFirePositions.ContainsKey(eventData.pointerId))
                     waitingFirePositions[eventData.pointerId] = eventData.position;
             }
         }
@@ -222,6 +222,7 @@ namespace Aaris.MapReview
                 foreach (var contact in heldPointers)
                 {
                     int pointer = contact.Key;
+                    if (owner == null || !owner.IsFireTriggerPointer(pointer)) continue;
                     aimPointerId = pointer;
                     // A short swipe can end before the promoted finger gets
                     // its first OnDrag. Ignore all movement before takeover.
