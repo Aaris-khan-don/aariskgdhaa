@@ -116,6 +116,46 @@ def grass_range_replay(source):
         public static Vector3 operator -(Vector3 a, Vector3 b) => new(a.x-b.x,a.y-b.y,a.z-b.z);
         public static Vector3 operator *(Vector3 a, float b) => new(a.x*b,a.y*b,a.z*b);
     }
+    static void CheckNearGrass() {
+        // Pan around the four-tile seam and descend through the 72 m fade.
+        // Compare the original expanded-box prefilter with the root-only path.
+        int tested = 0, before = 0, after = 0, retained = 0;
+        const float step = 15.625f, half = step * .5f, outerSq = 72 * 72;
+        for (int frame = 0; frame < 360; ++frame) {
+            float angle = frame * Mathf.PI / 90f;
+            float eyeX = Mathf.Sin(angle) * 21, eyeZ = Mathf.Cos(angle) * 21;
+            float eyeY = frame < 180 ? 90f - frame * .5f : 1.7f;
+            float inv = frame % 2 == 0 ? 1f / 1600 : 1f / 1024;
+            for (int i = -6; i <= 6; ++i)
+            for (int j = -6; j <= 6; ++j) {
+                float x = (Mathf.Floor(eyeX / step) + i) * step;
+                float z = (Mathf.Floor(eyeZ / step) + j) * step;
+                float rise = (i + j + 12) % 4;
+                var delta = new Vector3(x + half - eyeX, rise - eyeY, z + half - eyeZ);
+                float radius = RootMargin + ((i + 6) % 3 == 0 ? .012f : 4.72f);
+                var extent = new Vector3(half + radius, rise + radius, half + radius);
+                float dx = Mathf.Max(0, Mathf.Abs(delta.x) - extent.x);
+                float dy = Mathf.Max(0, Mathf.Abs(delta.y) - extent.y);
+                float dz = Mathf.Max(0, Mathf.Abs(delta.z) - extent.z);
+                bool old = dx*dx + dy*dy + dz*dz <= outerSq;
+                bool current = RootRange(delta, extent, radius, inv, outerSq, out bool all);
+                ++tested;
+                if (old) ++before;
+                if (current) ++after;
+                for (int k = 0; k < 64; ++k) {
+                    float rx = x + ((k & 7) * 32 + .5f) * step / 256 - eyeX;
+                    float rz = z + ((k >> 3) * 32 + .5f) * step / 256 - eyeZ;
+                    float ry = ((k & 1) * 2) * rise - eyeY;
+                    bool keep = !IsCollapsed(rx*rx + ry*ry + rz*rz, inv, outerSq);
+                    if ((old && keep) != (current && (all || keep)))
+                        throw new Exception("Near grass changed during descent or turn");
+                    if (keep) ++retained;
+                }
+            }
+        }
+        if (after >= before || retained == 0) throw new Exception("Missing near rejection");
+        Console.WriteLine($"NEAR_GRASS patches={tested} frustum={before}->{after} retained={retained}");
+    }
     static void CheckRootRange() {
         var rng = new Random(615);
         float Sample(float length) => (float)rng.NextDouble() * length;
@@ -221,6 +261,11 @@ def check_scope_cache():
     import tempfile
 
     source = (ROOT / "Assets/AarisWorld/Scripts/AarisDistantGrass.cs").read_text()
+    near = source.split("private void Submit(", 1)[1].split("private struct RowPlane", 1)[0]
+    assert "cell.bounds.SqrDistance" not in near, "Duplicate per-patch distance check"
+    assert "checkFrustum: true" in near and "checkFrustum: false" in source
+    body = source.split("private void AppendPatch(", 1)[1].split("private int CuttingPlane(", 1)[0]
+    assert body.index("if (!RootRange(") < body.index("checkFrustum && !GeometryUtility.TestPlanesAABB") < body.index("CuttingPlane(")
     # Dense flat 64-column tile, eye at (500,500) looking east, 8.26 degrees, 2:1.
     # Keep the padded horizontal bounds, just as for the scoped height bands.
     tangent = math.tan(math.radians(8.26 / 2))
@@ -301,6 +346,7 @@ class Replay {
     }
     static void Main() {
         CheckRootRange();
+        CheckNearGrass();
         var replay = new Replay();
         replay.CheckPatchPlanes();
         // 60 occupied patches competing for 57 slots, every fifth patch sparse.

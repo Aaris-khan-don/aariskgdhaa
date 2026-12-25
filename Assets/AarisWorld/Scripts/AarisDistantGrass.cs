@@ -240,13 +240,7 @@ namespace Aaris.MapReview
                             cell.count = (end - first) / RootBytes;
                             Fill(ref cell, start, in tile, first, end, origin + new Vector3(x * step, 0f, z * step));
                         }
-                        float nearestSq = cell.bounds.SqrDistance(eye);
-                        if (nearestSq > drawRangeSq ||
-                            !GeometryUtility.TestPlanesAABB(planes, cell.bounds)) continue;
-#if UNITY_EDITOR
-                        CandidateTufts += cell.count;
-#endif
-                        AppendPatch(in cell, start, eye, inverseRangeSq);
+                        AppendPatch(in cell, start, eye, inverseRangeSq, checkFrustum: true);
                     }
                 }
             }
@@ -384,9 +378,9 @@ namespace Aaris.MapReview
 #if UNITY_EDITOR
             if (cached) ScopeReusedRoots += cell.count;
             else ScopeDecodedRoots += cell.count;
-            CandidateTufts += cell.count;
 #endif
-            AppendPatch(in cell, start, eye, inverseRangeSq);
+            // The scoped height band already passed the frustum before decoding.
+            AppendPatch(in cell, start, eye, inverseRangeSq, checkFrustum: false);
         }
 
         private const float RootMargin = .02f;
@@ -410,20 +404,35 @@ namespace Aaris.MapReview
             float expansion = radius - RootMargin;
             float ex = extent.x - expansion, ey = extent.y - expansion, ez = extent.z - expansion;
             float ax = Mathf.Abs(delta.x), ay = Mathf.Abs(delta.y), az = Mathf.Abs(delta.z);
-            float x = ax + ex, y = ay + ey, z = az + ez;
-            float farthestSq = x * x + y * y + z * z;
-            x = Mathf.Max(0f, ax - ex);
-            y = Mathf.Max(0f, ay - ey);
-            z = Mathf.Max(0f, az - ez);
+            float x = Mathf.Max(0f, ax - ex);
+            float y = Mathf.Max(0f, ay - ey);
+            float z = Mathf.Max(0f, az - ez);
             float nearestSq = x * x + y * y + z * z;
+            // Corners of the resident square are often outside the fade.
+            // Do not compute the far corner for an already rejected patch.
+            if (nearestSq > drawRangeSq + 1f)
+            {
+                allInRange = false;
+                return false;
+            }
+            x = ax + ex;
+            y = ay + ey;
+            z = az + ez;
+            float farthestSq = x * x + y * y + z * z;
             allInRange = nearestSq * inverseRangeSq >= .25f && farthestSq <= drawRangeSq;
-            return !(farthestSq * inverseRangeSq < .2499f || nearestSq > drawRangeSq + 1f);
+            return !(farthestSq * inverseRangeSq < .2499f);
         }
 
-        private void AppendPatch(in Slot cell, int start, Vector3 eye, float inverseRangeSq)
+        private void AppendPatch(in Slot cell, int start, Vector3 eye, float inverseRangeSq, bool checkFrustum)
         {
+            // Fade depends on roots, not blade tips. Classify once before
+            // testing the expanded near silhouette against the camera.
             if (!RootRange(cell.bounds.center - eye, cell.bounds.extents, cell.radius,
                     inverseRangeSq, drawRangeSq, out bool allInRange)) return;
+            if (checkFrustum && !GeometryUtility.TestPlanesAABB(planes, cell.bounds)) return;
+#if UNITY_EDITOR
+            CandidateTufts += cell.count;
+#endif
             int edge = CuttingPlane(cell.bounds, cell.radius, out int other);
             if (edge < 0 && allInRange)
             {
