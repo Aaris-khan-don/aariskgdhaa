@@ -269,6 +269,45 @@ public static class AarisDistantGrassQA
         Check(allocated == 0 && decoded > 0 && reused > 0, "Scope cache ineffective or allocating");
     }
 
+    // Compare freshly baked bands with the legacy 4 m fallback on the same
+    // fast turns. Include cache hits so replacement order cannot skew totals.
+    private static void CheckScopeMargins(AarisDistantGrass layer, Camera eye,
+        Action<ScriptableRenderContext, Camera> submit)
+    {
+        var tiles = Layers(layer);
+        var saved = Array.ConvertAll(tiles, t => t.scopePadding);
+        int baseline = 0, bounded = 0, samples = 0;
+        foreach (var tile in tiles)
+        {
+            Vector3 centre = DensestPatchCentre(tile);
+            centre.y += tile.terrain.SampleHeight(centre);
+            eye.transform.position = centre + new Vector3(0f, 8f, -140f);
+            var aim = Quaternion.LookRotation(centre - eye.transform.position);
+            foreach (float fov in new[] { 16.43f, 8.26f })
+            {
+                eye.fieldOfView = fov;
+                for (int i = 0; i < 24; ++i)
+                {
+                    eye.transform.rotation = Quaternion.Euler(0f, i * 47f, 0f) * aim;
+                    for (int t = 0; t < tiles.Length; ++t) tiles[t].scopePadding = null;
+                    try { submit(default, eye); }
+                    finally
+                    {
+                        for (int t = 0; t < tiles.Length; ++t) tiles[t].scopePadding = saved[t];
+                    }
+                    int submitted = layer.SubmittedTufts;
+                    baseline += layer.ScopeDecodedRoots + layer.ScopeReusedRoots;
+                    submit(default, eye);
+                    bounded += layer.ScopeDecodedRoots + layer.ScopeReusedRoots;
+                    Check(layer.SubmittedTufts == submitted, "Scoped margin changed island coverage");
+                    ++samples;
+                }
+            }
+        }
+        Debug.Log($"AARIS_SCOPE_MARGINS samples={samples} baseline={baseline} bounded={bounded}");
+        Check(bounded > 0 && bounded < baseline, "Scoped margins did not reduce root visits");
+    }
+
     // Exercise the real per-camera callback separately from render/readback.
     // Sample changing views and patch boundaries on every painted island tile.
     private static void CheckMovement(AarisDistantGrass layer)
@@ -353,6 +392,7 @@ public static class AarisDistantGrassQA
             Check(splitTufts > 0 && splitTufts <= submitted, "Fully visible split path was not exercised");
             Check(allocated == 0, "Warmed camera callback allocated managed memory");
             CheckScopeReuse(layer, eye, submit, setScope, matrices.Length);
+            CheckScopeMargins(layer, eye, submit);
         }
         finally
         {
@@ -425,11 +465,21 @@ public static class AarisDistantGrassQA
                 }
                 roots += t.roots.Length / 6;
                 Check(t.heightBands.Length == 2 * t.columns * t.columns, "Incomplete height bands");
+                Check(t.scopePadding.Length == t.columns * t.columns, "Incomplete scoped bounds");
                 for (int i = 0; i < t.offsets.Length - 1; ++i)
                 for (int j = t.offsets[i]; j < t.offsets[i + 1]; j += 6)
+                {
+                    int code = t.roots[j + 5];
+                    float w = (t.roots[j + 4] & 127) * (code >= 128 ? 6.4f : 1.6f) / 127f;
+                    float h = code >= 128 ? (code & 63) * .05f : code * .72f / 127f;
+                    float radius = Mathf.Sqrt(w * w * .55f * .55f + h * h);
+                    float padding = t.scopePadding[i] / 32f;
+                    Check(padding >= Mathf.Min(4f, radius + .019f) && padding <= 4f,
+                        "Scoped margin clips a packed tuft or exceeds the row envelope");
                     Check(t.heightBands[i * 2] <= t.roots[j + 3] && t.roots[j + 3] <= t.heightBands[i * 2 + 1],
                         "Height band rejected a painted root");
-                bytes += t.roots.Length + t.offsets.Length * sizeof(int) + t.heightBands.Length;
+                }
+                bytes += t.roots.Length + t.offsets.Length * sizeof(int) + t.heightBands.Length + t.scopePadding.Length;
             }
             Debug.Log($"AARIS_GRASS_WORLD roots={roots} payload={bytes}");
             CheckFadeBoundaries();

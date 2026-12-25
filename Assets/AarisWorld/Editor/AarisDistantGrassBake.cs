@@ -62,6 +62,7 @@ namespace Aaris.MapReview.Editor
             var offsets = new int[columns * columns + 1];
             var roots = new List<byte>();
             var heightBands = new byte[columns * columns * 2];
+            var scopePadding = new byte[columns * columns];
             const int cells = AarisDistantGrass.Cells;
             var best = new Candidate[cells * cells];
             var prototypes = data.detailPrototypes;
@@ -124,6 +125,7 @@ namespace Aaris.MapReview.Editor
 
                 int band = (z * columns + x) * 2;
                 heightBands[band] = byte.MaxValue;
+                float radiusSq = 0f;
                 foreach (Candidate root in best)
                 {
                     if (root.height <= 0f) continue;
@@ -144,13 +146,21 @@ namespace Aaris.MapReview.Editor
                         : Mathf.Clamp(Mathf.RoundToInt(root.height * (127f / .72f)), 1, 127);
                     roots.Add((byte)(width | (root.alternate ? 128 : 0)));
                     roots.Add((byte)height);
+                    // Bound the decoded sizes used by Fill, including quantization.
+                    float reach = width * (span / 127f) * .55f;
+                    float rise = root.shrub ? (height & 63) * .05f : height * (.72f / 127f);
+                    radiusSq = Mathf.Max(radiusSq, reach * reach + rise * rise);
                 }
+                // The original 4 m box already contains even the largest shrub
+                // on each axis. Retain it when the sphere would be larger.
+                scopePadding[band / 2] = (byte)Mathf.Min(128,
+                    Mathf.CeilToInt((Mathf.Sqrt(radiusSq) + .02f) * 32f));
                 offsets[z * columns + x + 1] = roots.Count;
             }
             Debug.Log($"AARIS_DISTANT_GRASS {terrain.name} roots={roots.Count / AarisDistantGrass.RootBytes} " +
-                $"bytes={roots.Count + offsets.Length * sizeof(int) + heightBands.Length}");
+                $"bytes={roots.Count + offsets.Length * sizeof(int) + heightBands.Length + scopePadding.Length}");
             return new AarisDistantGrass.Tile { terrain = terrain, columns = columns,
-                patchSize = step, height = data.size.y, offsets = offsets, roots = roots.ToArray(), heightBands = heightBands };
+                patchSize = step, height = data.size.y, offsets = offsets, roots = roots.ToArray(), heightBands = heightBands, scopePadding = scopePadding };
         }
     }
 }

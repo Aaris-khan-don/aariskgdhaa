@@ -20,6 +20,8 @@ namespace Aaris.MapReview
             public byte[] roots;
             // Conservative min/max high bytes of the same baked elevations.
             public byte[] heightBands;
+            // Maximum packed tuft radius per patch, rounded up in 1/32 m units.
+            public byte[] scopePadding;
         }
 
         public const int RootBytes = 6, Cells = 8;
@@ -356,11 +358,13 @@ namespace Aaris.MapReview
             // The fade uses the root, even for a wide canopy. Reject a whole
             // band beyond the last possible root before selecting a slot.
             if (!ScopeRootsInRange(centre - eye, half, (high - low) * .5f, drawRangeSq)) return;
-            // Both tuft profiles fit .55 * 6.4 m horizontally and 3.15 m
-            // vertically, including the roots that dip below the terrain.
+            // Reject empty margins before they can evict a useful scope slot.
+            // Older tiles retain the full envelope used by ClipRow.
+            float padding = tile.scopePadding != null && patch < tile.scopePadding.Length &&
+                tile.scopePadding[patch] != 0 ? tile.scopePadding[patch] * (1f / 32f) : ScopePadding;
             var bounds = new Bounds(centre,
-                new Vector3(tile.patchSize + 2f * ScopePadding, high - low + 2f * ScopePadding,
-                    tile.patchSize + 2f * ScopePadding));
+                new Vector3(tile.patchSize + 2f * padding, high - low + 2f * padding,
+                    tile.patchSize + 2f * padding));
             if (!GeometryUtility.TestPlanesAABB(planes, bounds)) return;
             int slot = SelectScopeSlot(tileIndex, patch, tile.offsets.Length - 1);
             scopeUse[slot] = scopePass;
