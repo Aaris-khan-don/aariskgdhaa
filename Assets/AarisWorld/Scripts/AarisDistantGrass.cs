@@ -240,13 +240,7 @@ namespace Aaris.MapReview
                             cell.count = (end - first) / RootBytes;
                             Fill(ref cell, start, in tile, first, end, origin + new Vector3(x * step, 0f, z * step));
                         }
-                        float nearestSq = cell.bounds.SqrDistance(eye);
-                        if (nearestSq > drawRangeSq ||
-                            !GeometryUtility.TestPlanesAABB(planes, cell.bounds)) continue;
-#if UNITY_EDITOR
-                        CandidateTufts += cell.count;
-#endif
-                        AppendPatch(in cell, start, eye, inverseRangeSq);
+                        AppendPatch(in cell, start, eye, inverseRangeSq, checkFrustum: true);
                     }
                 }
             }
@@ -384,9 +378,9 @@ namespace Aaris.MapReview
 #if UNITY_EDITOR
             if (cached) ScopeReusedRoots += cell.count;
             else ScopeDecodedRoots += cell.count;
-            CandidateTufts += cell.count;
 #endif
-            AppendPatch(in cell, start, eye, inverseRangeSq);
+            // The scoped height band already passed the frustum before decoding.
+            AppendPatch(in cell, start, eye, inverseRangeSq, checkFrustum: false);
         }
 
         private const float RootMargin = .02f;
@@ -420,10 +414,16 @@ namespace Aaris.MapReview
             return !(farthestSq * inverseRangeSq < .2499f || nearestSq > drawRangeSq + 1f);
         }
 
-        private void AppendPatch(in Slot cell, int start, Vector3 eye, float inverseRangeSq)
+        private void AppendPatch(in Slot cell, int start, Vector3 eye, float inverseRangeSq, bool checkFrustum)
         {
+            // Fade depends on roots, not blade tips. Classify once before
+            // testing the expanded near silhouette against the camera.
             if (!RootRange(cell.bounds.center - eye, cell.bounds.extents, cell.radius,
                     inverseRangeSq, drawRangeSq, out bool allInRange)) return;
+            if (checkFrustum && !GeometryUtility.TestPlanesAABB(planes, cell.bounds)) return;
+#if UNITY_EDITOR
+            CandidateTufts += cell.count;
+#endif
             int edge = CuttingPlane(cell.bounds, cell.radius, out int other);
             if (edge < 0 && allInRange)
             {
