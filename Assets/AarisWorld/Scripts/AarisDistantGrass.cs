@@ -404,14 +404,23 @@ namespace Aaris.MapReview
             float expansion = radius - RootMargin;
             float ex = extent.x - expansion, ey = extent.y - expansion, ez = extent.z - expansion;
             float ax = Mathf.Abs(delta.x), ay = Mathf.Abs(delta.y), az = Mathf.Abs(delta.z);
-            float x = ax + ex, y = ay + ey, z = az + ez;
-            float farthestSq = x * x + y * y + z * z;
-            x = Mathf.Max(0f, ax - ex);
-            y = Mathf.Max(0f, ay - ey);
-            z = Mathf.Max(0f, az - ez);
+            float x = Mathf.Max(0f, ax - ex);
+            float y = Mathf.Max(0f, ay - ey);
+            float z = Mathf.Max(0f, az - ez);
             float nearestSq = x * x + y * y + z * z;
+            // Corners of the resident square are often outside the fade.
+            // Do not compute the far corner for an already rejected patch.
+            if (nearestSq > drawRangeSq + 1f)
+            {
+                allInRange = false;
+                return false;
+            }
+            x = ax + ex;
+            y = ay + ey;
+            z = az + ez;
+            float farthestSq = x * x + y * y + z * z;
             allInRange = nearestSq * inverseRangeSq >= .25f && farthestSq <= drawRangeSq;
-            return !(farthestSq * inverseRangeSq < .2499f || nearestSq > drawRangeSq + 1f);
+            return !(farthestSq * inverseRangeSq < .2499f);
         }
 
         private void AppendPatch(in Slot cell, int start, Vector3 eye, float inverseRangeSq, bool checkFrustum)
