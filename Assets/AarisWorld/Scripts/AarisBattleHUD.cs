@@ -275,7 +275,7 @@ namespace Aaris.MapReview
                 player.ForwardLookDelta(pixels, pointerId);
         }
 
-        private bool IsFireTriggerPointer(int pointerId) =>
+        internal bool IsFireTriggerPointer(int pointerId) =>
             actions != null && actions.FireHeld && fireTriggerPointers.Contains(pointerId);
 
         internal void ReleaseLookOwner(int pointerId)

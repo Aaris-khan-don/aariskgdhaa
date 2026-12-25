@@ -1001,6 +1001,53 @@ namespace Aaris.MapReview.Editor
             Check(gun.Magazine == beforeTap - 1 && !actions.FireHeld &&
                 !(bool)Read(actions, "touchShotQueued"),
                 "A released tap fires once on the first eligible camera update");
+
+            // A WALL confirmation stays physically down on the same Fire
+            // button as the next trigger. It must never own that trigger's aim.
+            Set(wall, "nextDeployment", -1f);
+            Set(motor, "fireDragFrame", -1);
+            wall.AddWalls(1);
+            wallButton.OnPointerDown(cover);
+            Check(wall.Aiming, "WALL opens before the confirmation press");
+            var confirm = Finger(41);
+            fire.OnPointerDown(confirm);
+            Call(wall, "LateUpdate");
+            wallButton.OnPointerUp(cover);
+            Check(!wall.Aiming && !actions.FireHeld, "WALL confirmation alone cannot fire");
+            int afterConfirmation = gun.Magazine;
+            float startYaw = (float)Read(motor, "yaw");
+            var shooter = Finger(42);
+            shooter.position = Vector2.right * 120f;
+            fire.OnPointerDown(shooter);
+            confirm.position += Vector2.left * 40f;
+            fire.OnDrag(confirm);
+            Check(actions.FireHeld && (float)Read(motor, "yaw") == startYaw,
+                "Confirmation travel cannot move a fresh trigger");
+            Vector2 step = Vector2.right * 6f;
+            for (int i = 0; i < 12; i++)
+            {
+                shooter.position += step;
+                fire.OnDrag(shooter);
+                fire.OnDrag(shooter);
+            }
+            float expectedYaw = AarisThirdPersonPlayer.SwipeDegrees(step * 12f, Screen.height).x;
+            float actualYaw = (float)Read(motor, "yaw") - startYaw;
+            Check(Mathf.Abs(actualYaw - expectedYaw) < .001f,
+                $"Held confirmation and 72 px of Fire drag, yaw {actualYaw} expected {expectedYaw}");
+            var replacement = Finger(43);
+            fire.OnPointerDown(replacement);
+            replacement.position += Vector2.left * 25f;
+            fire.OnDrag(replacement);
+            fire.OnPointerUp(shooter);
+            replacement.position += step;
+            fire.OnDrag(replacement);
+            Check(actions.FireHeld && Mathf.Abs((float)Read(motor, "yaw") - startYaw -
+                expectedYaw - AarisThirdPersonPlayer.SwipeDegrees(step, Screen.height).x) < .001f,
+                "Only new movement from the next live trigger steers after handoff");
+            fire.OnPointerUp(replacement);
+            fire.OnPointerUp(confirm);
+            Check(!actions.FireHeld && gun.Magazine == afterConfirmation,
+                "Aim handoff cannot keep Fire held or spend extra rounds");
         }
 
         private static void VerifyConfirmedDamageNumbers(AarisCombatFeedbackHUD hud,
