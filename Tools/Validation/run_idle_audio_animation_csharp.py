@@ -67,9 +67,8 @@ def fixture_source():
             braced(audio, 'private static bool AdjustLoop(') + '}',
         '/* BEGIN_METHOD */': 'private static void BeginLoop(AudioSource source, AudioClip clip) {' +
             braced(audio, 'private static void BeginLoop(') + '}',
-        '/* INACTIVE_DROP */': braced(drop, 'if (!activeDrop)'),
+        '/* TICK_DROP */': drop,
         '/* INACTIVE_ENGINE */': braced(engine, 'if (car == null)'),
-        '/* DROP_INVALIDATION */': drop_reset[0],
         '/* ENGINE_INVALIDATION */': engine_reset[0],
     }
     for marker, body in items.items():

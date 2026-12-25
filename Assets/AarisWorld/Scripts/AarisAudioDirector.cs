@@ -129,6 +129,7 @@ namespace Aaris.MapReview
         // a silent fade has fully settled, avoid native getters every frame.
         // Entering flight/driving invalidates the matching settled state.
         private bool dropLoopsSettled = true, engineLoopSettled = true;
+        private bool planeFadeComplete;
         private float previousY, previousJump = -10f, previousLand = -10f;
         private float stepDistance, lastSkidAt = -10f, lastCrashAt = -10f;
         private AarisBattleActions.PlayerStance lastFootstepStance = AarisBattleActions.PlayerStance.Standing;
@@ -1540,11 +1541,9 @@ namespace Aaris.MapReview
                 }
                 if (!dropLoopsSettled)
                 {
-                    // Both calls must run: short-circuit && would starve
-                    // the second loop's fade while the first is settling.
-                    bool planeSettled = AdjustLoop(planeLoop, 0f, 1f, dt);
+                    if (!planeFadeComplete) planeFadeComplete = AdjustLoop(planeLoop, 0f, 1f, dt);
                     bool windSettled = AdjustLoop(windLoop, 0f, 1f, dt);
-                    dropLoopsSettled = planeSettled && windSettled;
+                    dropLoopsSettled = planeFadeComplete && windSettled;
                 }
                 hasDropPhase = false;
                 return;
@@ -1583,7 +1582,10 @@ namespace Aaris.MapReview
                 phase == AarisOfflineDrop.DropPhase.Gliding ? 0.30f : 0f;
             float windPitch = phase == AarisOfflineDrop.DropPhase.Freefall
                 ? Mathf.Lerp(0.9f, 1.25f, fallSpeed / 54f) : 0.85f;
-            AdjustLoop(planeLoop, planeVol, 1f, dt);
+            // After ejection the engine finishes fading long before the wind.
+            // A new flight must always drive the engine, even with a reused clip.
+            if (planeVol > 0f || !planeFadeComplete)
+                planeFadeComplete = AdjustLoop(planeLoop, planeVol, 1f, dt);
             AdjustLoop(windLoop, windVol, windPitch, dt);
         }
 

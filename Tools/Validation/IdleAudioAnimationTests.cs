@@ -104,18 +104,39 @@ internal sealed class AudioFixture
     internal bool hasDropPhase, wasDriving;
     internal int vehicleGear=1, landingCues;
     internal float previousLand;
-    internal Drop drop=new Drop();
+    internal AarisOfflineDrop drop=new AarisOfflineDrop();
+    private AarisOfflineDrop.DropPhase lastDropPhase;
+    private bool planeFadeComplete;
+    private readonly AudioClip engine=new AudioClip(), wind=new AudioClip(), canopy=new AudioClip();
+    private AudioClip GetClip(string name) => name=="plane_engine_loop" ? engine :
+        name=="wind_rush_loop" ? wind : canopy;
     internal Player player=new Player();
-    internal sealed class Drop { internal bool HasLanded=true; }
-    internal sealed class Player { internal float LastLandingTime=42; }
-    private void OneShot(string key,Vector3 pos,float volume) { landingCues++; }
-    internal void InactiveDrop(float dt)
+    internal sealed class AarisOfflineDrop
     {
-        Vector3 pos=default(Vector3);
-        /* INACTIVE_DROP */
+        internal enum DropPhase { InPlane, Freefall, Opening, Gliding, Landing, Landed }
+        internal DropPhase Phase;
+        internal bool HasLanded => Phase==DropPhase.Landed;
     }
+    internal sealed class Player { internal float LastLandingTime=42; }
+    internal int opens, jumps;
+    private void OneShot(string key,Vector3 pos,float volume)
+    {
+        if(key=="parachute_land") landingCues++;
+        if(key=="parachute_open") opens++;
+        if(key=="jump_whoosh") jumps++;
+    }
+    internal void TickDrop(bool activeDrop,float fallSpeed,Vector3 pos,float dt)
+    {
+        /* TICK_DROP */
+    }
+    internal void Step(AarisOfflineDrop.DropPhase phase,float dt)
+    {
+        drop.Phase=phase;
+        TickDrop(!drop.HasLanded,54f,default(Vector3),dt);
+    }
+    internal void InactiveDrop(float dt) => Step(AarisOfflineDrop.DropPhase.Landed,dt);
     internal void InactiveEngine(float dt) { /* INACTIVE_ENGINE */ }
-    internal void FlightBegan() { hasDropPhase=true; /* DROP_INVALIDATION */ }
+    internal void FlightBegan() => Step(AarisOfflineDrop.DropPhase.InPlane, .016f);
     internal void DrivingBegan() { wasDriving=true; /* ENGINE_INVALIDATION */ }
     internal static bool Apply(AudioSource s,float v,float p,float dt) { return AdjustLoop(s,v,p,dt); }
     internal static void Begin(AudioSource s,AudioClip clip) { BeginLoop(s,clip); }
@@ -472,8 +493,39 @@ internal static class IdleAudioAnimationTests
         Check(f.animations.weights[0]==1 && f.animations.weights[1]==0 && f.animations.writes==0,
             "Rebuilt graph had stale blend");
     }
+    private static void Canopy(int fps)
+    {
+        float dt=1f/fps;
+        var f=new AudioFixture();
+        for(int flight=1;flight<=2;flight++)
+        {
+            for(int i=0;i<fps;i++) f.Step(AudioFixture.AarisOfflineDrop.DropPhase.InPlane,dt);
+            var plane=f.planeLoop;
+            Check(plane.rawPlaying && plane.rawVolume==.65f && plane.plays==flight,"Plane restart");
+            var reference=Copy(plane);
+            for(int i=0;i<fps;i++)
+            {
+                float step=i%9==0 ? 0f : dt;
+                f.Step(AudioFixture.AarisOfflineDrop.DropPhase.Freefall,step);
+                ReferenceFade(reference,1f,step);
+                Same(plane,reference);
+            }
+            Check(plane.stops==flight && !plane.rawPlaying && plane.rawVolume==0,"Engine fade");
+            plane.reads=plane.writes=0;
+            f.Step(AudioFixture.AarisOfflineDrop.DropPhase.Opening,dt);
+            for(int i=0;i<20*fps;i++) f.Step(AudioFixture.AarisOfflineDrop.DropPhase.Gliding,dt);
+            Check(f.windLoop.rawPlaying && f.windLoop.rawVolume==.30f && f.windLoop.rawPitch==.85f,
+                "Live canopy wind did not reach its target");
+            Console.WriteLine("Glide Hz="+fps+" flight="+flight+" retired engine reads="+plane.reads);
+            Check(plane.reads==0 && plane.writes==0,"Retired plane polled during glide");
+            for(int i=0;i<fps;i++) f.InactiveDrop(dt);
+            Check(plane.reads==0 && !f.windLoop.rawPlaying && f.landingCues==flight &&
+                f.opens==flight && f.jumps==flight,"Drop cue or independent fade changed");
+        }
+    }
     public static void Main()
     {
+        foreach(int fps in new[]{30,60,90,120}) Canopy(fps);
         new VolleyFixture().LocalMix();
         new VolleyFixture().Mix();
         new VolleyFixture().Run();
