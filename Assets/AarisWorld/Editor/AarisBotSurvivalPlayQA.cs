@@ -1214,21 +1214,34 @@ namespace Aaris.MapReview.Editor
             Call(director, "TrackRivalPosition", 1, rival, start);
             var witness = victim.AddComponent<AarisVehicleContactProbe>();
             float brain = Get<float>(rival, "lastSimulationTime"), due = Get<float>(rival, "nextFarSimulation");
-            float attack = Get<float>(rival, "nextAttack");
+            // ReceiveVehicleStrike applies the 420 ms attack lock before
+            // ApplyImpactDamage publishes death inside CharacterController.Move.
+            // Snapshot that callback separately from any later brain tick.
+            float think = Get<float>(rival, "nextThink");
+            float strikeEnd = Time.time + .42f;
+            float expectedAttack = Mathf.Max(Get<float>(rival, "nextAttack"), strikeEnd);
+            float attackAtDeath = float.NaN;
+            hp.Died += _ => attackAtDeath = Get<float>(rival, "nextAttack");
             Physics.SyncTransforms(); body.linearVelocity = Vector3.forward * 10f;
             Call(rival, "TickRival", Time.time, player.transform.position);
             Vector3 deathPose = victim.transform.position;
             report.lethalVehicleControllerContacts = witness.ControllerContacts;
+            Check(Get<float>(rival, "strikeUntil") == strikeEnd && attackAtDeath == expectedAttack,
+                "Vehicle strike did not apply the expected attack lock before death");
             report.visibleVehicleDeathStopsTick = hp.IsDead && witness.ControllerContacts > 0 &&
                 !((Behaviour)rival).enabled && !cc.enabled &&
                 ((Array)Get<object>(director, "rivals")).GetValue(1) == null &&
                 !Get<bool[]>(director, "rivalSpatialRegistered")[1] &&
                 Get<float>(rival, "lastSimulationTime") == brain &&
-                Get<float>(rival, "nextFarSimulation") == due && Get<float>(rival, "nextAttack") == attack;
+                Get<float>(rival, "nextFarSimulation") == due && Get<float>(rival, "nextThink") == think &&
+                Get<float>(rival, "nextAttack") == attackAtDeath;
             Check(report.visibleVehicleDeathStopsTick, "Lethal native vehicle contact continued the rival brain/motion");
             report.lethalReceiverDisabledAndLayerRestored = !lethalQuery.enabled && victim.layer == lethalAuthoredLayer;
             Check(report.lethalReceiverDisabledAndLayerRestored, "Lethal native vehicle contact left an active query receiver or wrong layer");
             Call(rival, "TickRival", Time.time, player.transform.position);
+            Check(Get<float>(rival, "lastSimulationTime") == brain && Get<float>(rival, "nextFarSimulation") == due &&
+                Get<float>(rival, "nextThink") == think && Get<float>(rival, "nextAttack") == attackAtDeath,
+                "Dead rival advanced combat clocks on a subsequent tick");
             Check((victim.transform.position - deathPose).sqrMagnitude < .000001f,
                 "Dead rival moved or re-entered its cached path");
             fixture.SetActive(false); Object.Destroy(fixture);
