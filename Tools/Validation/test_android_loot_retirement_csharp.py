@@ -26,7 +26,7 @@ struct Vector3 {
     public float sqrMagnitude => x * x;
 }
 
-static class Time { public static int frameCount; }
+static class Time { public static int frameCount; public static float timeScale = 1f; }
 static class AarisMobileStreamingFrameGate {
     public static int claims;
     public static void ReserveNativeTeardownFrame() { claims++; }
@@ -41,7 +41,10 @@ class AarisWeaponPickup {
 class AarisDroppedWeapon {
     public int id;
     public AarisWeaponPickup visible;
+    public AarisOwnerDropLock ownerLock;
 }
+__LOCK__
+class Inventory { public bool ShowWeaponControls = true, RequiresExchangeDrop; }
 
 class Test {
     const float ReleaseMetres = 69f;
@@ -57,8 +60,60 @@ class Test {
     }
     void Destroy(AarisWeaponPickup pickup) { destroyed++; }
     static void Require(bool ok) { if (!ok) throw new Exception("Loot retirement invariant failed"); }
+    const int MaximumUnloadsPerRefresh = 6, MaximumActiveLoot = 40;
+    const float PickupDistance = AarisOwnerDropLock.PickupRadius;
+    bool HasLandingAuthority = true, budgetAndroidLootStreaming = true;
+    float requestPickupUntil;
+    Inventory inventory = new Inventory();
+    AarisWeaponPickup manualPickup, taken;
+    int probes;
+    bool CanReachPickup(AarisWeaponPickup p) { probes++; return !blocked.Contains(p); }
+    HashSet<AarisWeaponPickup> blocked = new HashSet<AarisWeaponPickup>();
+    bool TryTake(AarisWeaponPickup p) { taken = p; return true; }
+    bool CommitPickup(AarisWeaponPickup p, bool automatic) { Require(automatic); return TryTake(p); }
+    __CHECKS__
     __METHODS__
+    void CheckSelection() {
+        for (int i = 0; i < MaximumActiveLoot; i++)
+            active.Add(new AarisWeaponPickup { CandidateIndex = i, position = new Vector3 { x = .05f * (i+1) } });
+        RefreshPickups(default(Vector3), 10, false);
+        Require(taken == active[0] && probes == 1);
+        blocked.Add(active[0]);
+        active[2].position = active[1].position;
+        probes = 0;
+        RefreshPickups(default(Vector3), 10, false);
+        Require(taken == active[1] && probes == 2);
+        blocked.Clear();
+        active[0].CandidateIndex = -1;
+        dropped.Add(new AarisDroppedWeapon { id = -1, ownerLock = new AarisOwnerDropLock(0) });
+        probes = 0;
+        RefreshPickups(default(Vector3), 10, false);
+        Require(manualPickup == active[0] && taken == active[1] && probes == 2);
+        requestPickupUntil = 11;
+        RefreshPickups(default(Vector3), 10, false);
+        Require(taken == active[0]);
+        requestPickupUntil = 0;
+        HasLandingAuthority = false;
+        active[0].position = new Vector3 { x = 4f };
+        probes = 0;
+        Require(!RefreshPickups(default(Vector3), 10, false) && probes == 0 && manualPickup == null);
+        HasLandingAuthority = true;
+        active[0].position = default(Vector3);
+        RefreshPickups(default(Vector3), 10, false);
+        Require(manualPickup == null && taken == active[0] && probes == 1);
+        inventory.RequiresExchangeDrop = true;
+        foreach (var p in active) blocked.Add(p);
+        probes = 0;
+        Require(!RefreshPickups(default(Vector3), 10, false) && probes == 40 && manualPickup == null);
+        blocked.Remove(active[39]);
+        Require(!RefreshPickups(default(Vector3), 10, false) && manualPickup == active[39]);
+        Time.timeScale = 0;
+        probes = 0;
+        Require(!RefreshPickups(default(Vector3), 10, false) && probes == 0 && manualPickup == null);
+        Time.timeScale = 1;
+    }
     void Run() {
+        new Test().CheckSelection();
         for (int i = 1; i <= 320; i++) dropped.Add(new AarisDroppedWeapon { id = -i * 3 });
         for (int i = 1; i <= 320; i += 2) DeleteDrop(-i * 3);
         for (int i = 0; i <= 1000; i++) {
@@ -288,11 +343,16 @@ class LootRetirement(unittest.TestCase):
         methods = '\n'.join(method(signature) for signature in (
             'private int DropIndex(', 'private AarisDroppedWeapon FindDrop(',
             'private void DeleteDrop(', 'private bool RetireDeferredPickup(',
-            'private void RetireFarPickupAt('))
+            'private void RetireFarPickupAt(', 'private bool RefreshPickups('))
+        start = SOURCE.index('private readonly List<(AarisWeaponPickup')
+        checks = SOURCE[start:SOURCE.index(';', start) + 1]
+        start = SOURCE.index('internal struct AarisOwnerDropLock')
+        owner = SOURCE[start:SOURCE.index('\n    }', start) + 6]
+        fixture = FIXTURE.replace('__CHECKS__', checks).replace('__LOCK__', owner)
         with tempfile.TemporaryDirectory(dir='/tmp') as temp:
             source = Path(temp) / 'Loot.cs'
             exe = source.with_suffix('.exe')
-            source.write_text(FIXTURE.replace('__METHODS__', methods), encoding='utf-8')
+            source.write_text(fixture.replace('__METHODS__', methods), encoding='utf-8')
             subprocess.run(['mcs', '-define:UNITY_ANDROID', '-out:' + str(exe), str(source)],
                            check=True, timeout=30)
             subprocess.run(['mono', str(exe)], check=True, timeout=30)

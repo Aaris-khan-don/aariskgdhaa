@@ -162,6 +162,9 @@ namespace Aaris.MapReview
         private const float CandidateCellMetres = 64f;
 
         private readonly List<AarisWeaponPickup> active = new List<AarisWeaponPickup>(MaximumActiveLoot);
+        // At most MaximumActiveLoot references, released before any inventory callback.
+        private readonly List<(AarisWeaponPickup pickup, float d2, bool manual)> pickupChecks =
+            new List<(AarisWeaponPickup, float, bool)>(MaximumActiveLoot);
 #if UNITY_ANDROID && !UNITY_EDITOR
         // A tiny, lazy, exact-spec idle pool: never preinstantiate guns on boot.
         // 2 GB phones hold no spare native models; even 4/6 GB retain at most
@@ -1902,7 +1905,7 @@ namespace Aaris.MapReview
         private bool RefreshPickups(Vector3 playerPosition, float now, bool unloadFar)
         {
             float releaseSquared = ReleaseMetres * ReleaseMetres;
-            float pickupSquared = PickupDistance * PickupDistance;
+            float bestDistance = PickupDistance * PickupDistance;
             bool mayPickup = HasLandingAuthority && Time.timeScale > 0f &&
                 inventory != null && inventory.ShowWeaponControls;
             bool explicitPickup = mayPickup && requestPickupUntil > 0f &&
@@ -1911,8 +1914,6 @@ namespace Aaris.MapReview
                 !inventory.RequiresExchangeDrop;
             AarisWeaponPickup bestPickup = null;
             AarisWeaponPickup bestAutomaticPickup = null;
-            float bestDistance = pickupSquared;
-            float bestAutomaticDistance = pickupSquared;
             int unloaded = 0;
 
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -1949,25 +1950,34 @@ namespace Aaris.MapReview
                     unloaded++;
                     continue;
                 }
-                // An open slot fills automatically. Protected owner loot
-                // remains available immediately to a deliberate tap.
+                // Always sample owner exit above, even outside pickup range.
+                // Only nearby items need ordering. Insert ahead of equal distances
+                // so the lower active index still wins the reverse scan's ties.
                 bool nearest = mayPickup && d2 <= bestDistance &&
-                    (explicitPickup || inventory.RequiresExchangeDrop || !unlocked);
-                bool nearestAutomatic = automaticPickup && unlocked &&
-                    d2 <= bestAutomaticDistance;
+                    (!automaticPickup || !unlocked);
+                bool nearestAutomatic = automaticPickup && unlocked && d2 <= bestDistance;
+                if (!nearest && !nearestAutomatic) continue;
+                int slot = pickupChecks.Count;
+                while (slot > 0 && d2 <= pickupChecks[slot - 1].d2) slot--;
+                pickupChecks.Insert(slot, (pickup, d2, nearest));
+            }
+
+            // Stop at the first reachable gun in each independent group.
+            // A locked owner drop can still offer a manual tap while a
+            // different, unlocked gun fills a free slot automatically.
+            for (int i = 0; i < pickupChecks.Count; i++)
+            {
+                var check = pickupChecks[i];
+                var pickup = check.pickup;
+                bool nearest = check.manual && bestPickup == null;
+                bool nearestAutomatic = !check.manual && bestAutomaticPickup == null;
                 if ((!nearest && !nearestAutomatic) ||
                     !CanReachPickup(pickup)) continue;
-                if (nearest)
-                {
-                    bestPickup = pickup;
-                    bestDistance = d2;
-                }
-                if (nearestAutomatic)
-                {
-                    bestAutomaticPickup = pickup;
-                    bestAutomaticDistance = d2;
-                }
+                if (nearest) bestPickup = pickup;
+                else bestAutomaticPickup = pickup;
+                if (bestPickup != null && (!automaticPickup || bestAutomaticPickup != null)) break;
             }
+            pickupChecks.Clear();
             manualPickup = bestPickup;
             if (explicitPickup) return bestPickup != null && TryTake(bestPickup);
             return bestAutomaticPickup != null && CommitPickup(bestAutomaticPickup, true);
