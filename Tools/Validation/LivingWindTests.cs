@@ -291,6 +291,34 @@ internal static class LivingWindTests
         Console.WriteLine("AARIS_AUDIO_PCM_LOOP_PASS clip=" + clip + " wrap_q16=" + seam);
     }
 
+    // Deliberately ignore the grid. Recompute the original mix in bake order
+    // so a missing neighbour or a reordered contribution changes this oracle.
+    private static void CheckRustleAt(AarisWindTreeIndex index, AarisLandscapeWind wind,
+        byte[] data, int records, Vector3 ear)
+    {
+        float sum = 0f, loudest = 0f;
+        Vector3 weighted = Vector3.zero;
+        for (int at = records; at < data.Length; at += AarisWindTreeIndex.RecordSize)
+        {
+            var tree = new Vector3(BitConverter.ToSingle(data, at),
+                (BitConverter.ToInt16(data, at + 8) + data[at + 10]) / 16f,
+                BitConverter.ToSingle(data, at + 4));
+            Vector3 d = tree - ear;
+            float weight = 1f - (d.x * d.x + d.z * d.z + .45f * d.y * d.y) * (1f / 144f);
+            if (weight <= 0f) continue;
+            float energy = Mathf.Min(wind.Strength, 1.35f) * (.26f + .74f * wind.Sample(tree));
+            float voice = energy * weight * weight * (data[at + 11] * (1f / 255f));
+            sum += voice;
+            loudest = Mathf.Max(loudest, voice);
+            weighted += tree * voice;
+        }
+        float expected = sum <= .0001f ? 0f : Mathf.Clamp01(loudest + (sum - loudest) * .28f);
+        Vector3 centre = sum <= .0001f ? ear : weighted / sum;
+        float actual = index.Sample(wind, ear, out Vector3 emitter);
+        Assert(actual == expected && emitter.x == centre.x && emitter.y == centre.y &&
+            emitter.z == centre.z, "listener mix differs from all-tree reference");
+    }
+
     private static void TestRustleIndex()
     {
         byte[] data = File.ReadAllBytes("Assets/Resources/SFX/forest_rustle_trees.bytes");
@@ -309,6 +337,22 @@ internal static class LivingWindTests
                 BitConverter.ToSingle(data, at + 4));
             Assert(index.Sample(wind, ear, out _) > 0f, "silent tree at record " + i);
         }
+        // Sample real groves on both sides of the island. Include the
+        // listener positions just either side of the 12 m support boundary.
+        int probes = 0;
+        foreach (float offset in new[] { -12.001f, -12f, -11.999f, 0f, 11.999f, 12f, 12.001f })
+        for (int i = 0; i < 24; ++i)
+        {
+            int at = records + (i * (count - 1) / 23) * AarisWindTreeIndex.RecordSize;
+            var ear = new Vector3(BitConverter.ToSingle(data, at),
+                (BitConverter.ToInt16(data, at + 8) + data[at + 10]) / 16f,
+                BitConverter.ToSingle(data, at + 4));
+            wind.Advance(1f / 30f);
+            CheckRustleAt(index, wind, data, records, ear + Vector3.right * offset);
+            CheckRustleAt(index, wind, data, records, ear + Vector3.forward * offset);
+            probes += 2;
+        }
+        Console.WriteLine("FOREST_MIX_PASS trees=" + count + " probes=" + probes);
         wind.Disable();
 
         // Corrupt only the high byte, including the terminal cell sentinel.

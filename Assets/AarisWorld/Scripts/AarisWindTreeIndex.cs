@@ -12,7 +12,9 @@ namespace Aaris.MapReview
         internal const int HeaderSize = 14;
         internal const int RecordSize = 12;
 
-        private const float InverseRangeSquared = 1f / (12f * 12f);
+        private const float Range = 12f;
+        private const float RangeSquared = Range * Range;
+        private const float InverseRangeSquared = 1f / RangeSquared;
         private readonly byte[] data;
         private readonly int originX, originZ, width, depth, records;
 
@@ -69,35 +71,42 @@ namespace Aaris.MapReview
         {
             emitter = ear;
             if (!wind.IsBlowing) return 0f;
-            int cellX = Cell(ear.x) - originX;
-            int cellZ = Cell(ear.z) - originZ;
-            int endX = Mathf.Min(cellX + 1, width - 1);
-            int endZ = Mathf.Min(cellZ + 1, depth - 1);
-            int startX = Mathf.Max(cellX - 1, 0);
-            if (startX > endX) return 0f;
+            // Clip the listener's footprint to the baked grid. A 12 m
+            // radius often needs only two of the three cells on an axis.
+            int startX = Mathf.Max(Cell(ear.x - Range) - originX, 0);
+            int endX = Mathf.Min(Cell(ear.x + Range) - originX, width - 1);
+            int startZ = Mathf.Max(Cell(ear.z - Range) - originZ, 0);
+            int endZ = Mathf.Min(Cell(ear.z + Range) - originZ, depth - 1);
+            if (startX > endX || startZ > endZ) return 0f;
             float sum = 0f, loudest = 0f;
             Vector3 weightedPosition = Vector3.zero;
 
-            for (int z = Mathf.Max(cellZ - 1, 0); z <= endZ; z++)
+            for (int z = startZ; z <= endZ; z++)
             {
-                // The three adjacent X cells form a single contiguous span.
+                // The intersecting X cells form a single contiguous span.
                 int row = z * width;
                 int end = Offset(row + endX + 1);
                 for (int i = Offset(row + startX); i < end; i++)
                 {
                     int record = records + RecordSize * i;
                     float x = BitConverter.ToSingle(data, record);
+                    float dx = x - ear.x;
+                    if (dx < -Range || dx > Range) continue;
                     float zWorld = BitConverter.ToSingle(data, record + 4);
-                    float y = BitConverter.ToInt16(data, record + 8) * (1f / 16f);
-                    y += data[record + 10] * (1f / 16f);
-                    var position = new Vector3(x, y, zWorld);
-                    Vector3 d = position - ear;
-                    float distanceSquared = d.x * d.x + d.z * d.z + 0.45f * d.y * d.y;
+                    float dz = zWorld - ear.z;
+                    float horizontal = dx * dx + dz * dz;
+                    // Height only increases the attenuation distance. Skip
+                    // its packed fields outside the horizontal circle.
+                    if (horizontal > RangeSquared) continue;
+                    float y = (BitConverter.ToInt16(data, record + 8) + data[record + 10]) * (1f / 16f);
+                    float dy = y - ear.y;
+                    float distanceSquared = horizontal + 0.45f * dy * dy;
                     float weight = 1f - distanceSquared * InverseRangeSquared;
                     if (weight <= 0f) continue;
 
                     // Use the actual tree pivot X/Z here, exactly as in the
                     // SpeedTree vertex shader. Only attenuation uses height.
+                    var position = new Vector3(x, y, zWorld);
                     float gust = wind.Sample(position);
                     float spread = data[record + 11] * (1f / 255f);
                     float energy = Mathf.Min(wind.Strength, 1.35f) * (.26f + .74f * gust);
