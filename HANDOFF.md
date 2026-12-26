@@ -1,3 +1,13 @@
+## 2026-12-26 IST — Avoid unused ice material on first cover
+
+[PR #578](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/578) merged at 8177c292c0d990bad2cf65c8c61a85e19ee98bda from 3b279cffa2746fc09f7c1838945f08ebdd914b93 on 336eb26d8b0849524fe2f82bfb1d85babd49fd2c. Verified the merged tree aad3bff837ec6fdb4fc83bd3779869a1779ace7c, all six head workflows and seven main workflows passed. Selected checkout fast-forward verified with matching local hashes and 2,020 LFS contents.
+
+AarisGlooWallVisuals.Create previously allocated a persistent solid fallback even when the original ArcticBlue and FrostHighlight covered every slot. The real shotgun fixture failed on the base after confirming both originals. The new code only resolves the fallback when needed. Passed 302 headless combat checks and separate missing-finish, missing-model, collider and preview cases. The 100-spawn 180-second stress fixture passed, but it accelerates setup and replenishes health.
+
+Two instrumented 32-second runs separated first rival cover from general frame stalls. The unneeded material was eliminated. First preparation varied from 1.67 to 2.10 ms with logging. No timing win established. The earlier four-second Editor outlier did not recur. Use an Android frame trace to split main-thread waits from render/GPU waits and thermal effects. In Editor the Android physics catch-up activity marker is compiled out, so an empty activity mask cannot rule out physics.
+
+A separate normal-speed, unmodified-health headless Play Mode series invoked three Play Again and lobby Start button callbacks through scene reloads. The first three matches ended early. The fourth reached 236.5 seconds, including 190 seconds after 100 spawns, with scripted movement, jump, firing and view input. No manual touch or GPU verification. Next compare frame pacing, thermal state and actual physics steps across a restart on the target device.
+
 ## 2026-12-26 IST — Forest rustle during camera movement
 
 [PR #577](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/577) merged at 336eb26d8b0849524fe2f82bfb1d85babd49fd2c from fe1285e12b964b88dae7ff11f9961dfdf3a67d6b on 4f151ee8cbfbefe651c86241ec40d5d711c6b71c. Verified remote main and all three blobs against tree e789842824603c8b990786f4fe6516ee2874f7df. Both PR workflows, branch backup and all four main workflows passed. The clean selected detached checkout fast-forwarded to the merge with all 2,020 LFS hashes verified before and after.
