@@ -2126,6 +2126,36 @@ internal static class StreamingAdmissionTests
         Input.touches = Array.Empty<Touch>();
     }
 
+    private static void TwoThumbTurnTiming()
+    {
+        foreach (bool fireFirst in new[] { false, true })
+        foreach (var phase in new[] { TouchPhase.Moved, TouchPhase.Ended })
+        foreach (int sign in new[] { -1, 1 })
+        {
+            Configure();
+            Frame(10);
+            AarisBattleHUD.InputPlayer = new AarisThirdPersonPlayer { LookFingerId = 3 };
+            AarisBattleHUD.fireDrag = 4;
+            AarisBattleHUD.fireOrigin = default;
+            var pan = new Touch { fingerId = 3, phase = phase, position = new Vector2 { x = 1, y = -sign } };
+            var shot = new Touch { fingerId = 4, phase = TouchPhase.Moved,
+                position = new Vector2 { y = 40 * sign } };
+            Input.touches = fireFirst ? new[] { shot, pan } : new[] { pan, shot };
+            ReadGesture();
+            Check(AarisMobileStreamingFrameGate.CameraTurning &&
+                !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.VisualOut, true),
+                "Small second-thumb motion hid the Fire turn from retirement");
+            Frame(11);
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Fire turn lost its recovery frame");
+            Frame(13);
+            Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.VisualIn, true),
+                "Arrival did not resume after both thumbs stopped");
+        }
+        AarisBattleHUD.InputPlayer = null;
+        AarisBattleHUD.fireDrag = -1;
+        Input.touches = Array.Empty<Touch>();
+    }
+
     private static void WallDragTiming()
     {
         foreach (bool fire in new[] { false, true })
@@ -4434,6 +4464,7 @@ internal static class StreamingAdmissionTests
         OwnedSwipeTiming();
         CombinedFirePan();
         SlowAimStreaming();
+        TwoThumbTurnTiming();
         WallDragTiming();
         RoomStreamDuringTurn();
         foreach (int ram in new[] { 2048, 4096 })

@@ -27,6 +27,12 @@ namespace Aaris.MapReview
         private bool hasFocus, retiring, insideLoadMargin;
         private float dueAt;
         private int activeRoots, sceneHandle, retireIndex;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // Streamer retirement runs before stage activation. Count actual
+        // nearby activations so missed frames never spend an arrival turn.
+        private static uint requiredActivations;
+        private uint activationsAtRetirement;
+#endif
 
         internal bool Ready => activeRoots == visualRoots.Length && !retiring;
         internal bool IsRetiring => retiring;
@@ -35,7 +41,13 @@ namespace Aaris.MapReview
         internal bool ActivationInterrupted { get; private set; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void Reset() { stages.Clear(); }
+        private static void Reset()
+        {
+            stages.Clear();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            requiredActivations = 0;
+#endif
+        }
 
         internal static bool TryGet(int handle, out AarisChunkVisualStage stage)
         {
@@ -148,7 +160,13 @@ namespace Aaris.MapReview
                     next = i;
                 }
             }
-            if (next >= 0) SetVisual(next, true);
+            if (next >= 0)
+            {
+                SetVisual(next, true);
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (insideLoadMargin) requiredActivations++;
+#endif
+            }
             else activeRoots = visualRoots.Length; // All surviving roots are already active.
             AarisMobileStreamingFrameGate.RecordMeasuredWork(work, startedAt);
         }
@@ -161,12 +179,23 @@ namespace Aaris.MapReview
             if (retiring) return;
             retiring = true;
             retireIndex = visualRoots.Length - 1;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            activationsAtRetirement = requiredActivations;
+#endif
         }
 
         // Only the selected retirement advances; cover each root first.
         internal bool PrepareForUnload()
         {
             BeginRetirement();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Let the nearest arriving building use the first available
+            // slot, then interleave teardown. Memory pressure, disabled
+            // arrivals and unpaced devices retain the ordinary unload path.
+            if (activationsAtRetirement == requiredActivations &&
+                !AarisAndroidMemoryPressure.RecentPressure && ArrivalInProgress())
+                return false;
+#endif
             while (retireIndex >= 0)
             {
                 GameObject root = visualRoots[retireIndex];
@@ -176,6 +205,9 @@ namespace Aaris.MapReview
                     if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true)) return false;
                     long startedAt = AarisMobileStreamingFrameGate.Timestamp();
                     SetVisual(retireIndex--, false);
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    activationsAtRetirement = requiredActivations;
+#endif
                     AarisMobileStreamingFrameGate.RecordMeasuredWork(work, startedAt);
                     return false;
                 }

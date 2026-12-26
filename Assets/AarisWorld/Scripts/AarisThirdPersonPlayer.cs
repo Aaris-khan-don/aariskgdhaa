@@ -723,19 +723,35 @@ namespace Aaris.MapReview
         private void ReadInput()
         {
             Layout();
-            Vector2 freeLook = Vector2.zero;
             if (AarisTacticalAwareness.BlocksPlayerInput(transform))
             {
                 lastMouse = Input.mousePosition;
                 return;
             }
             if (Debug.isDebugBuild && Input.GetKeyDown(KeyCode.F10)) showDiagnostics = !showDiagnostics;
+            ReadPointerInput(Input.touchCount);
+            if (Input.GetKeyDown(KeyCode.Space)) RequestJump();
+            // TrySetStance alone cancels auto-run after a successful low-stance change.
+            // Rejected transitions (e.g. prone while airborne) preserve sprint intent.
+            if (Input.GetKeyDown(KeyCode.C) && battle != null) battle.ToggleCrouch();
+            if (Input.GetKeyDown(KeyCode.Z) && battle != null) battle.ToggleProne();
+            // E belongs to weapon pickup. Auto-sprint uses T, avoiding a
+            // simultaneous sprint toggle when exchanging guns.
+            if (Input.GetKeyDown(KeyCode.T)) ToggleAutoSprint();
+            if (battle != null && Input.GetKeyDown(KeyCode.LeftControl)) battle.SetFireHeld(true);
+            if (battle != null && Input.GetKeyUp(KeyCode.LeftControl)) battle.SetFireHeld(false);
+            // F belongs exclusively to vehicle DRIVE (never reset player).
+            if (Input.GetKeyDown(KeyCode.H)) ResetPlayer();
+        }
+
+        private void ReadPointerInput(int touchCount)
+        {
+            Vector2 freeLook = Vector2.zero;
             // On some Android devices a finger can disappear from the touch
             // snapshot without a delivered Ended event (navigation gesture,
             // app interruption, multi-finger cancel). Recover each authority
             // independently; an absent joystick must not keep the player
             // moving and an absent look finger must not freeze camera swipes.
-            int touchCount = Input.touchCount;
             if (touchCount > 0 && (moveFinger >= 0 || lookFinger >= 0))
             {
                 bool movePresent = moveFinger < 0;
@@ -800,7 +816,7 @@ namespace Aaris.MapReview
                 else if (lookFinger == t.fingerId && t.phase == TouchPhase.Moved)
                 {
                     Vector2 travel = MoveLook(t, ref lastLookPosition);
-                    freeLook = travel;
+                    freeLook += travel;
                 }
             }
             if (touchCount == 0)
@@ -819,18 +835,6 @@ namespace Aaris.MapReview
                 lastMouse = mouse;
             }
             ApplyTouchLook(freeLook);
-            if (Input.GetKeyDown(KeyCode.Space)) RequestJump();
-            // TrySetStance alone cancels auto-run after a successful low-stance change.
-            // Rejected transitions (e.g. prone while airborne) preserve sprint intent.
-            if (Input.GetKeyDown(KeyCode.C) && battle != null) battle.ToggleCrouch();
-            if (Input.GetKeyDown(KeyCode.Z) && battle != null) battle.ToggleProne();
-            // E belongs to weapon pickup. Auto-sprint uses T, avoiding a
-            // simultaneous sprint toggle when exchanging guns.
-            if (Input.GetKeyDown(KeyCode.T)) ToggleAutoSprint();
-            if (battle != null && Input.GetKeyDown(KeyCode.LeftControl)) battle.SetFireHeld(true);
-            if (battle != null && Input.GetKeyUp(KeyCode.LeftControl)) battle.SetFireHeld(false);
-            // F belongs exclusively to vehicle DRIVE (never reset player).
-            if (Input.GetKeyDown(KeyCode.H)) ResetPlayer();
         }
 
         // Integrate extra release gravity over only the part of this frame

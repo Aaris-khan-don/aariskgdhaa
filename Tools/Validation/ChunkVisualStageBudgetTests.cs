@@ -116,6 +116,52 @@ public static class ChunkVisualStageBudgetTests
         Time.unscaledTime = 0f;
     }
 #if UNITY_ANDROID && !UNITY_EDITOR
+    private static void CheckArrivalDuringRetirement(bool pressure)
+    {
+        var far = CreateStage(out var oldRoots, out var warm, 1);
+        AarisMobileStreamingFrameGate.allow = true;
+        far.SetFocus(default(Vector3), true);
+        for (int i = 0; i < oldRoots.Length; i++) warm();
+        Require(far.Ready, "departing district never became ready");
+        var near = CreateStage(out var newRoots, out var enter, 2);
+        near.SetFocus(new Vector3 { x = 8 }, true);
+        far.BeginRetirement();
+        Events.Trace.Clear();
+        AarisMobileStreamingFrameGate.singleSlot = true;
+        AarisAndroidMemoryPressure.RecentPressure = pressure;
+        // The streamer (-95) polls retirement before stage Update (-94).
+        // Repeated denials simulate a swipe interrupted by shots. Only
+        // successful gate admissions should count towards either turn.
+        for (int slot = 0; slot < 2 * oldRoots.Length; slot++)
+        {
+            for (int denied = 0; denied < 4; denied++)
+            {
+                AarisMobileStreamingFrameGate.allow = false;
+                far.PrepareForUnload();
+                enter();
+            }
+            AarisMobileStreamingFrameGate.allow = true;
+            far.PrepareForUnload();
+            enter();
+            int arrived = Array.FindAll(newRoots, r => r.activeSelf).Length;
+            int removed = Array.FindAll(oldRoots, r => !r.activeSelf).Length;
+            if (slot == 0 || slot == 10)
+                Console.WriteLine("pressure={0} slots={1} arrived={2} retired={3}",
+                    pressure, slot + 1, arrived, removed);
+            Require(arrived + removed == slot + 1, "missed or doubled a shared slot");
+            int expected = pressure ? Math.Max(0, slot + 1 - oldRoots.Length) : (slot + 2) / 2;
+            Require(arrived == expected, "remote teardown displaced a local activation or missed memory priority");
+            if (slot == 0 && !pressure)
+                Require(newRoots[8].activeSelf && oldRoots[10].activeSelf, "nearest building must arrive first");
+        }
+        Require(near.Ready && far.PrepareForUnload(), "arrival or retirement starved");
+        AarisAndroidMemoryPressure.RecentPressure = false;
+        AarisMobileStreamingFrameGate.singleSlot = false;
+        AarisMobileStreamingFrameGate.allow = true;
+        DestroyStage(near);
+        DestroyStage(far);
+    }
+
     private static void CheckArrivalPriority()
     {
         var early = CreateStage(out var background, out var warm, 1);
@@ -271,6 +317,8 @@ public static class ChunkVisualStageBudgetTests
         DestroyStage(stage);
         AarisMobileStreamingFrameGate.DistrictPrefetchHeld = false;
         CheckArrivalPriority();
+        CheckArrivalDuringRetirement(false);
+        CheckArrivalDuringRetirement(true);
         var panning = CreateStage(out var details, out var tick);
         panning.SetFocus(default(Vector3), false);
         AarisMobileStreamingFrameGate.ViewChanging = true;
