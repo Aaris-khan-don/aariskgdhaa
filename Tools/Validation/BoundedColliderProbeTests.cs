@@ -21,6 +21,16 @@ namespace UnityEngine
         public static Vector3 operator *(Vector3 v, float k) => new Vector3(v.x*k, v.y*k, v.z*k);
         public static Vector3 operator *(float k, Vector3 v) => v*k;
     }
+    public struct Vector2
+    {
+        public float sqrMagnitude;
+        public Vector2(float x, float y) { sqrMagnitude = x*x + y*y; }
+    }
+    public struct Ray
+    {
+        public Vector3 origin, direction;
+        public Vector3 GetPoint(float distance) => origin + direction * distance;
+    }
     public struct Quaternion
     {
         public float x => 0f;
@@ -52,6 +62,7 @@ namespace UnityEngine
         public static float Abs(float f) => Math.Abs(f);
         public static int FloorToInt(float f) => (int)Math.Floor(f);
         public static int CeilToInt(float f) => (int)Math.Ceiling(f);
+        public static float Min(float a, float b) => Math.Min(a,b);
         public static float Max(float a, float b) => Math.Max(a,b);
     }
     public sealed class GameObject { public bool activeInHierarchy = true; }
@@ -112,6 +123,18 @@ internal sealed class ProbeFixture
     private static bool Finite(Vector3 value) { /* FINITE_BODY */ }
     private bool ArchitecturalBoundsBlocked(int index, Bounds probe)
     { /* ARCHITECTURAL_BOUNDS_BODY */ }
+
+    /* RAY_METHODS */
+    internal int query, visits;
+    internal float activationDistance = 55f;
+    internal Vector3 lastPosition = Vector3.zero;
+    internal float[] intersections;
+    private void ProbeStreamedCover(int index, Ray ray, bool includeActive, ref float closest)
+    {
+        visits++;
+        if ((includeActive ? streamed[index] : disabledByStreaming[index]) &&
+            intersections[index] < closest) closest = intersections[index];
+    }
 
     internal void Add(int i, Bounds b, bool on, bool spatial)
     {
@@ -321,8 +344,41 @@ internal static class BoundedProbeTests
         }
     }
 
+    static void ShotCover()
+    {
+        var ray = new Ray { origin = Vector3.zero, direction = Vector3.right };
+        foreach (float range in new[] { 480f, 4096f })
+        foreach (bool oversized in new[] { false, true })
+        {
+            var grid = new ProbeFixture(24) { cellSize = 32f, intersections = new float[24] };
+            // Active wall, aperture miss, then two disabled hits far-first
+            // in one cell. The oversized case bypasses the cell lists.
+            for (int i = 0; i < 24; i++)
+            {
+                grid.Add(i, new Bounds(new Vector3(12,0,0),
+                    new Vector3(16,2,oversized ? 3000 : 2)), i == 0, true);
+                grid.intersections[i] = i == 0 ? 5f : i == 2 ? 18f : i == 3 ? 7f : range;
+            }
+            Check(grid.HasInactiveShotCover(ray, range) && grid.visits == 3,
+                "sight should stop at first disabled hit");
+            Check(grid.TryGetInactiveCoverHit(ray, range, out float nearest) && nearest == 7f,
+                "projectile needs nearest disabled hit");
+            Check(grid.HasStreamedShotCover(ray, range), "virtual cover");
+            grid.query = 1;
+            Check(!grid.HasInactiveShotCover(ray, 30f), "resident shortcut");
+            Check(grid.TryGetInactiveCoverHit(ray, 30f, true, out nearest) && nearest == 7f,
+                "pending activation needs nearest");
+            grid.intersections[2] = grid.intersections[3] = range;
+            grid.visits = 0;
+            Check(!grid.HasInactiveShotCover(ray, range) && grid.visits == 24,
+                "clear path must exhaust candidates and ignore exact endpoint");
+            Check(grid.HasStreamedShotCover(ray, range), "active wall still blocks virtual fire");
+        }
+    }
+
     public static void Main()
     {
+        ShotCover();
         HiddenOutdoor();
         var cover=new ProbeFixture(1);
         var body=new Vector3(.36f,.90f,.36f);

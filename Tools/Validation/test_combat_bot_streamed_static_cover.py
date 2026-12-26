@@ -12,7 +12,14 @@ class RivalPhysicalCoverAuthority(unittest.TestCase):
     def test_existing_index_is_shared_with_real_bot_shots(self):
         entry = DIRECTOR.split("internal bool HasInactiveRivalShotCover(", 1)[1].split(
             "internal bool IsVirtualShotBlocked(", 1)[0]
-        self.assertIn("nearbyColliders.TryGetInactiveCoverHit(ray, distance, out _)", entry)
+        self.assertIn("nearbyColliders.HasInactiveShotCover(ray, distance)", entry)
+        aim = DIRECTOR.split("private static bool StreamedCoverBlocks(", 1)[1].split("}", 1)[0]
+        self.assertIn("cover.HasInactiveShotCover(ray, distance)", aim)
+        sight = STREAMER.split("internal bool HasInactiveShotCover(", 1)[1].split(";", 1)[0]
+        self.assertIn("QueryShotCover(ray, distance, includeActive: false", sight)
+        self.assertIn("anyHit: true", sight)
+        self.assertIn("checkPendingActivation: false", sight)
+        self.assertIn("checkPendingActivation: true, out hitDistance", DIRECTOR)
         self.assertNotIn("Physics.Raycast", entry)
         self.assertNotIn("new ", entry)
         self.assertIn("internal bool TryGetInactiveCoverHit(Ray ray, float distance", STREAMER)
