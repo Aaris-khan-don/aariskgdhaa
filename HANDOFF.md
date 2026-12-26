@@ -1,3 +1,11 @@
+## 2026-12-26 IST — Streamed cover sight checks
+
+[PR #581](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/581) head 087b079b797a1818ff8dd1d0375c2666f6927e8a merged at d9cc6792ded161d8f199f7a0ba10afc8a32350d0 on 7dbb788dd7464c069fce92d208b836cb5a82ab83, tree 29bcbbb876c202e5992c181734960b91eb782dd2. Started at 1c92c11 and incorporated #580. All five blobs verified. Clean selected checkout fast-forwarded with all 2,020 LFS hashes verified. Six applicable PR gates, branch backup and all eight main workflows passed. Historical gunplay job skipped.
+
+AarisOfflineBRDirector.HasInactiveRivalShotCover and StreamedCoverBlocks now use AarisNearbyColliders.HasInactiveShotCover. Sight stops at the first confirmed disabled solid. Impacts and blast paths still find nearest. Seven local suites passed 32 tests. Fixed missing Mathf.Min in the new fixture. Unity 6000.3.26f1 Mono old and new controlled tests each passed 8,512 checks. Dense 24-entry fixture stopped at 3 instead of 24 and still found the nearer 7 m hit after 18 m. Synced main repeated 8,512 plus 9 source checks. Isolated headless Unity RunStreamedBotCoverQA passed all 9 native checks including reacquisition.
+
+Independent synthetic geometry replay of 200 scene boxes, 32 m grid, 55 m modeled residency. Mesh colliders, terrain and live PhysX selection excluded. At 120 m from each center, 32 directions with 240 m segments, 6,400 blocked sight queries visited 226,820 vs 105,838 candidates. Perpendicular controls 1,219 vs 1,183. Additional 23,040 rays around means of cells (1,-16) and (6,18), cardinal offsets 90 m, 720 headings at 60/120/240/480 m. Visits 69,890 to 66,559, worst still 44. All 35,840 decisions matched exhaustive box tests. No device frame, Play Mode, thermal, recording, APK or release result. Next isolate the remaining clear-ray cost in dense cells and correlate warmup versus landing spikes using the latest simultaneous forest investigation before duplicating any work.
+
 ## 2026-12-26 IST — Natural forest touchdown and starter retry
 
 No game change. Unity 6000.3.26f1 headless real lobby, aircraft, canopy, on-foot swipe, iron-sight forest sweep and fire/release, WinMatch and actual Play Again. Private probes only. Across 8 fresh launches each of 16 sweeps logged 234 contacts and zero camera jumps. Editor startup exceptions prevent a clean pass.
