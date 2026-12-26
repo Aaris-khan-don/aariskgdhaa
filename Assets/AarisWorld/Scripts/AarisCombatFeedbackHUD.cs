@@ -560,7 +560,7 @@ namespace Aaris.MapReview
                     ref PelletTotal total = ref pelletTotals[i];
                     if (total.round != round || total.victim != victim || numberUntil[i] == 0f) continue;
                     total.loss += amount;
-                    SetNumber(i, total.loss, numberHeadshots[i] || headshot);
+                    numberHeadshots[i] |= headshot;
                     return;
                 }
             }
@@ -583,8 +583,7 @@ namespace Aaris.MapReview
             int index = numberIndex;
             numberIndex = (numberIndex + 1) % numbers.Length;
             pelletTotals[index] = new PelletTotal { round = round, victim = victim, loss = amount };
-            var label = numbers[index];
-            SetNumber(index, amount, headshot);
+            numberHeadshots[index] = headshot;
             // Separate consecutive rounds without moving the crosshair or
             // tracking the target through cover. Leave room for the full rise
             // and the larger critical digits on cutout displays.
@@ -597,24 +596,37 @@ namespace Aaris.MapReview
                 local.y + (safe.yMax - screen.y) * units - 26f - 47f * AarisCombatFeel.DamageNumberSeconds);
             numberOrigin[index] = origin;
             numberRects[index].anchoredPosition = origin;
-            label.canvasRenderer.SetAlpha(1f);
-            numberScaleAlpha[index].y = 1f;
             if (numberUntil[index] == 0f) activeNumberCount++;
             numberUntil[index] = Time.unscaledTime + AarisCombatFeel.DamageNumberSeconds;
-            if (!label.gameObject.activeSelf) label.gameObject.SetActive(true);
+            if (round == 0) ShowNumber(index);
         }
 
-        private void SetNumber(int index, float amount, bool headshot)
+        // Only the final total is visible. Finish inside the synchronous shot,
+        // before recoil and accepted-shot callbacks, never on a later frame.
+        internal static void FlushPelletNumbers(uint round)
         {
+            var hud = instance;
+            if (hud == null || round == 0) return;
+            for (int i = 0; i < hud.pelletTotals.Length; i++)
+                if (hud.pelletTotals[i].round == round && hud.numberUntil[i] != 0f)
+                    hud.ShowNumber(i);
+        }
+
+        private void ShowNumber(int index)
+        {
+            var label = numbers[index];
+            float amount = pelletTotals[index].loss;
+            bool headshot = numberHeadshots[index];
             // Subtract only the floating-point noise of subtracting nearby
             // HP values. Even a tiny positive loss must show at least one.
             int rounded = Mathf.Clamp(Mathf.CeilToInt(amount - .0001f), 1, DamageLabels.Length - 1);
-            numbers[index].text = DamageLabels[rounded];
-            numbers[index].color = AarisCombatFeel.DamageNumberColor(headshot, amount);
-            numberHeadshots[index] = headshot;
+            label.text = DamageLabels[rounded];
+            label.color = AarisCombatFeel.DamageNumberColor(headshot, amount);
             float scale = AarisCombatFeel.DamageNumberScale(0f, headshot);
             numberRects[index].localScale = Vector3.one * scale;
-            numberScaleAlpha[index].x = scale;
+            label.canvasRenderer.SetAlpha(1f);
+            numberScaleAlpha[index] = new Vector2(scale, 1f);
+            if (!label.gameObject.activeSelf) label.gameObject.SetActive(true);
         }
 
         private void AnimateNumber(int index, float age)

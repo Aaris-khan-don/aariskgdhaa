@@ -1338,6 +1338,7 @@ namespace Aaris.MapReview
                     ApplyDamage(target.collider, spec.damage, owner, target.point,
                         ref pendingTint, round, spec, spec.headshotMultiplier);
             }
+            if (round != 0) AarisCombatFeedbackHUD.FlushPelletNumbers(round);
             if (pendingTint != null) pendingTint.FlushDamageTint();
             float recoilMultiplier = cachedActions != null
                 ? cachedActions.WeaponRecoilMultiplier : 1f;
@@ -1402,6 +1403,7 @@ namespace Aaris.MapReview
             AarisGlooWallHealth pendingTint = null;
             bool accepted = ApplyDamage(collider, amount, attacker, hitPosition,
                 ref pendingTint, round, playerWeapon, headshotMultiplier);
+            if (round != 0) AarisCombatFeedbackHUD.FlushPelletNumbers(round);
             if (pendingTint != null) pendingTint.FlushDamageTint();
             return accepted;
         }
