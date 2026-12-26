@@ -1,3 +1,13 @@
+## 2026-12-26 IST — Android map arrival, loot cleanup and descent
+
+[PR #585](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/585) head 6259c2a24a402b0f756504a3dee6fd938e54ab07 on f022570c8a5856c4170353420fbb4b98ac06cf12 squash merged to main 3584106bf3f0649eb7eee9a76c6aa23f38976993. Verified tree f1d06cd98112351866e74e55a49c4d8fe663971b matches the tested revision. Nine applicable PR checks passed. The legacy branch-specific gunplay job skipped by design. All 11 main workflows passed, including backup.
+
+Paced Android district loading now gives pending nearby buildings priority over speculative activation and scene reads. Far weapon retirement and ordinary idle expiry share native frame admission, recheck live ownership and distance, and preserve emergency trims. Cold wide-view grass uses baked patch heights and bounded corner preparation. No range, density, shader, collision or native asset changes.
+
+Unity 6000.3.26f1 on a hydrated disposable copy passed the world audit before and after (13 cells, 94 staged visuals, 41 shaders), PhysX pickup overflow and graphical grass QA. The paired four-tile descent matched submission counts on 480 views. Peak near roots decoded per submission fell from 9,083 to 592. Warm travel and scope reuse reported zero managed bytes. Android conditional compilation against Editor references passed, along with 92 regression scripts and 28 foliage groups. The selected Codespace fast-forwarded cleanly. All 2,020 LFS file sizes and hashes matched. Post-merge admission replay passed 63,822 Android checks and the Editor and desktop variants. Removed the isolated QA copy.
+
+No APK built. Device frame time, 1% lows, memory, heat and recording still need a real Android trace during descent, rapid district changes, camera sweeps and loot pickup. The counts above measure scheduled work and Editor rendering.
+
 ## 2026-12-26 IST — Android vehicle import during turn and fire
 
 [PR #583](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/583) head 576fb991d35eecc76a53588e7d8bf12f791bc814 on d9cc6792ded161d8f199f7a0ba10afc8a32350d0. Revalidated against 72ffe3ca5f55e289a372b12d9413502fc6f0fd11, squash merged to main f022570c8a5856c4170353420fbb4b98ac06cf12, exact tested tree cf62061fe1503f386ab0cac06f06c1ddcf1bc1d0. All 9 PR checks and branch backup passed. Admission job retried after a Mono package download timeout. All 12 main runs passed including backup. Verified all three blobs, clean selected Codespace fast-forward and gate/vehicle retests there, 2020 hydrated LFS files and zero pointers. Temporary QA copy removed.
