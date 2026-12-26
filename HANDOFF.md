@@ -1,3 +1,13 @@
+## 2026-12-26 IST — Natural forest touchdown and starter retry
+
+No game change. Unity 6000.3.26f1 headless real lobby, aircraft, canopy, on-foot swipe, iron-sight forest sweep and fire/release, WinMatch and actual Play Again. Private probes only. Across 8 fresh launches each of 16 sweeps logged 234 contacts and zero camera jumps. Editor startup exceptions prevent a clean pass.
+
+Versions #578 and #579. Three controls and three experiments with 19 extra Mono entry points for maps, HUD and audio on quiet flight frames. DrawMaps got cheaper but total cold contact varied both ways. Automatic opening also changed the landing surface. Reject that warmup. Keep the isolated 4357 ms early replay interval on the first run unexplained.
+
+Profiled #580 7dbb788dd7464c069fce92d208b836cb5a82ab83 at 60 Hz simulation, compact HUD. Flight Y 520, 1840/76 s, seed 7183 at boarding and for loot, 9257 vehicles, 5171 BR System.Random, manual canopy at 18 s from route start. Landings 0.26 m apart. Two 63-frame windows [-2,+60], no gaps. Cold and replay Editor observation p50/95/99 in ms 16.79/18.57/37.68 and 16.76/18.16/21.99. Previous QA step 0.006/0.007 ms. Raw main-thread frames marked inside Land had Mono.JIT 14.61 vs 1.00 ms. Next frame 11.94 ms cold JIT, largely motor and rig. At +31 the half-second starter retry took 5.17 vs 1.08 ms including CommitPickup 4.29 vs 0.65. Whole frame JIT 5.86 ms cold. Marker costs overlap. Do not equate profiler frame boundaries and observer intervals. Keep forced frame 7 and LoadedWarmup distinct.
+
+Main d9cc6792ded161d8f199f7a0ba10afc8a32350d0 clean selected sync, 2020 LFS hashes verified, 48 offline asset and 89 focused tests with Unity Mono, weapon loot guard and eight push checks passed. #581 altered bot and streamed cover after the profiled snapshot. Next isolate first flight transition and first hand fit, separate Editor compilation and synchronous audio reads using paired markers. No Android timings, GPU or APK.
+
 ## 2026-12-26 IST — Dense supply cover
 
 [PR #580](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/580) tested head 32f100a321d829ad11b7f4c83e6c261999fa2daf on 1c92c11465b8b3de78e9f78faa8c402cd374b4ef, squash 7dbb788dd7464c069fce92d208b836cb5a82ab83, tree 50cc6f88c06116461ef47e00073f530f976f4a16. Both blobs verified on main. Clean selected checkout fast-forward and 2,020 LFS payloads verified. Three branch, four applicable PR and all six main workflows passed. Historical gunplay branch skipped. 103 tests and two guards passed. Reran 28 tests and both guards after sync.
