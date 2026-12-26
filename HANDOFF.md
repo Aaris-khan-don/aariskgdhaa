@@ -1,3 +1,9 @@
+## 2026-12-26 IST — Shotgun damage feedback
+
+[PR #584](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/584) head cd6177041c9c973d0606c678fa23b4bbd9b5ec5f based on d9cc6792ded161d8f199f7a0ba10afc8a32350d0 merged as 72ffe3ca5f55e289a372b12d9413502fc6f0fd11. Same tree 2c2a05c4ae4462846593df068bcfb76a27e1b09d, all three blobs verified. Applicable PR workflows passed, old feature-only gate skipped, all six main workflows succeeded. Selected detached checkout fast-forwarded to merge. Status, staged, unstaged and untracked hashes preserved, all 2,020 LFS hashes checked.
+
+Unity 6000.3.26f1 AarisCombatFeelQA Play Mode seed 213 reproduced 8 dirty layout callbacks on the same live Text for 8 impacts. Now 1, same displayed 13, 303 checks passed. UnityEditor.Search startup exceptions on both sides outside gameplay. Isolated Editor HUD replay per variant and pattern, 24 warmed batches of 400 discharges, single victim median 21.48 to 3.43 microseconds per discharge, split two 23.86 to 5.74. End-of-batch presentation digests matched. Single hits and eight separate targets inconclusive. 66 Python tests, mobile diagnostics, streaming admission and bounded collider C# suites passed. No APK or phone measurements. Next correlate held-fire and camera motion on a warm device with UI, physics, network and present waits at 30/60, including thermal soak. No pending shotgun merge.
+
 ## 2026-12-26 IST — Streamed cover sight checks
 
 [PR #581](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/581) head 087b079b797a1818ff8dd1d0375c2666f6927e8a merged at d9cc6792ded161d8f199f7a0ba10afc8a32350d0 on 7dbb788dd7464c069fce92d208b836cb5a82ab83, tree 29bcbbb876c202e5992c181734960b91eb782dd2. Started at 1c92c11 and incorporated #580. All five blobs verified. Clean selected checkout fast-forwarded with all 2,020 LFS hashes verified. Six applicable PR gates, branch backup and all eight main workflows passed. Historical gunplay job skipped.
