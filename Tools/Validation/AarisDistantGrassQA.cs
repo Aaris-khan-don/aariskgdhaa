@@ -220,6 +220,68 @@ public static class AarisDistantGrassQA
             best % tile.columns + .5f, 0f, best / tile.columns + .5f) * tile.patchSize;
     }
 
+    // Without height bands the wide view takes the original eager path.
+    // Compare identical cold starts, descent, turns and a zoom on landing.
+    private static void CheckDescent(AarisDistantGrass layer, Camera eye,
+        Action<ScriptableRenderContext, Camera> submit, Action<Camera> setScope)
+    {
+        var tiles = Layers(layer);
+        var bands = Array.ConvertAll(tiles, t => t.heightBands);
+        var slots = (Array)typeof(AarisDistantGrass).GetField("slots", Hidden).GetValue(layer);
+        const int frames = 120;
+        var reference = new Vector4[frames];
+        var peak = new int[2];
+        var airborne = new int[2];
+        int visible = 0, samples = 0;
+        try
+        {
+            foreach (var tile in tiles)
+            {
+                Vector3 centre = DensestPatchCentre(tile);
+                centre.y += tile.terrain.SampleHeight(centre);
+                for (int pass = 0; pass < 2; ++pass)
+                {
+                    Array.Clear(slots, 0, slots.Length);
+                    for (int frame = 0; frame < frames; ++frame)
+                    {
+                        bool zoom = frame == frames - 1;
+                        for (int i = 0; i < tiles.Length; ++i)
+                            tiles[i].heightBands = pass == 0 && !zoom ? null : bands[i];
+                        setScope(zoom ? eye : null);
+                        eye.fieldOfView = zoom ? 16.43f : 58f;
+                        float range = zoom ? 64f : 40f;
+                        Shader.SetGlobalFloat("_AarisGrassInvRangeSq", 1f / (range * range));
+                        float height = Mathf.Max(1.7f, 160f - 1.6f * frame);
+                        eye.transform.SetPositionAndRotation(
+                            centre + new Vector3((frame - 99) * .6f, height, 0f),
+                            Quaternion.Euler(zoom ? 4f : 30f, frame * 31f, 0f));
+                        submit(default, eye);
+                        var counts = new Vector4(layer.SubmittedTufts, layer.SubmittedBatches,
+                            layer.CandidateTufts, layer.OutsideViewTufts);
+                        if (pass == 0) reference[frame] = counts;
+                        else
+                        {
+                            Check(counts.Equals(reference[frame]), "Descent changed grass coverage");
+                            visible += layer.SubmittedTufts;
+                            ++samples;
+                        }
+                        peak[pass] = Math.Max(peak[pass], layer.NearDecodedRoots);
+                        if (height > 90f) airborne[pass] += layer.NearDecodedRoots;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            for (int i = 0; i < tiles.Length; ++i) tiles[i].heightBands = bands[i];
+            setScope(null);
+        }
+        Debug.Log($"AARIS_GRASS_DESCENT samples={samples} submitted={visible} " +
+            $"eagerPeak={peak[0]} pacedPeak={peak[1]} highBefore={airborne[0]} highAfter={airborne[1]}");
+        Check(visible > 0 && peak[1] < peak[0] && airborne[1] < airborne[0],
+            "Descent did not reduce airborne and peak near-root decoding");
+    }
+
     // Replay the same slow pans with an empty scope cache and with reuse.
     // Include changes of lens and tile. The near cache stays hot in both.
     private static void CheckScopeReuse(AarisDistantGrass layer, Camera eye,
@@ -391,6 +453,7 @@ public static class AarisDistantGrassQA
                 "Island traversal did not remove at least 5% collapsed roots");
             Check(splitTufts > 0 && splitTufts <= submitted, "Fully visible split path was not exercised");
             Check(allocated == 0, "Warmed camera callback allocated managed memory");
+            CheckDescent(layer, eye, submit, setScope);
             CheckScopeReuse(layer, eye, submit, setScope, matrices.Length);
             CheckScopeMargins(layer, eye, submit);
         }

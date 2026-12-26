@@ -89,6 +89,7 @@ def fixture_source():
     assert fixture.count('/* READ_GESTURE */') == 1
     fixture = fixture.replace('/* READ_GESTURE */', braced(frame_loop, 'private static void ReadGesture()'))
     loot = (SRC / 'AarisWeaponLootWorld.cs').read_text()
+    fixture = fixture.replace('/* RETIRE_FAR_PICKUP */', braced(loot, 'private bool RetireDeferredPickup('))
     assert fixture.count('/* EMERGENCY_EQUIP */') == 1
     fixture = fixture.replace('/* EMERGENCY_EQUIP */', braced(loot, 'private void TryLastResortStarterEquip()'))
     refresh = loot.index('private const int StreamFramesPerRefresh')

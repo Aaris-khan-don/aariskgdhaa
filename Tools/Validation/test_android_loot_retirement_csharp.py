@@ -16,6 +16,23 @@ def method(signature):
     return SOURCE[start:end + 10]
 
 
+GATE = r"""
+static class AarisMobileStreamingFrameGate {
+    public enum Work { LootRetirement }
+    public static int claims, requests, timed;
+    public static bool PaceOptionalWork, busy;
+    public static bool TryClaimMeasuredWork(Work work, bool due) {
+        if (!due) throw new Exception("Expired / far visuals should make progress under pressure");
+        requests++;
+        return !busy;
+    }
+    public static long Timestamp() => 1;
+    public static void RecordMeasuredWork(Work work, long started) { timed++; }
+    public static void ReserveNativeTeardownFrame() { claims++; }
+}
+"""
+
+
 FIXTURE = r"""
 using System;
 using System.Collections.Generic;
@@ -27,10 +44,7 @@ struct Vector3 {
 }
 
 static class Time { public static int frameCount; public static float timeScale = 1f; }
-static class AarisMobileStreamingFrameGate {
-    public static int claims;
-    public static void ReserveNativeTeardownFrame() { claims++; }
-}
+__GATE__
 class AarisWeaponPickup {
     public int CandidateIndex;
     public bool IsConsumed;
@@ -112,6 +126,38 @@ class Test {
         Require(!RefreshPickups(default(Vector3), 10, false) && probes == 0 && manualPickup == null);
         Time.timeScale = 1;
     }
+    void CheckReturnDuringDelay() {
+        // A fast phone can start to miss presents long after initialization.
+        budgetAndroidLootStreaming = false;
+        AarisMobileStreamingFrameGate.PaceOptionalWork = true;
+        for (int i = 0; i < 6; i++) {
+            var p = new AarisWeaponPickup { CandidateIndex = i, position = new Vector3 { x = 80 } };
+            active.Add(p);
+            candidateVisuals[i] = p;
+        }
+        Time.frameCount = 100;
+        RefreshPickups(default(Vector3), 10f, true);
+        Require(farCount == 6 && active.Count == 6);
+        int claims = AarisMobileStreamingFrameGate.claims;
+        AarisMobileStreamingFrameGate.busy = true;
+        for (int frame = 100; frame < 130; frame++) {
+            Time.frameCount = frame;
+            Require(!RetireDeferredPickup(default(Vector3), 10f));
+            Require(farCount == 6 && active.Count == 6 && candidateVisuals[0] != null);
+        }
+        Require(AarisMobileStreamingFrameGate.claims == claims);
+        AarisMobileStreamingFrameGate.busy = false;
+        int requests = AarisMobileStreamingFrameGate.requests;
+        Require(!RetireDeferredPickup(new Vector3 { x = 11f }, 11f));
+        Require(farCount == 0 && active.Count == 6 && AarisMobileStreamingFrameGate.requests == requests);
+        RefreshPickups(default(Vector3), 12f, true);
+        for (int frame = 130; frame < 148; frame++) {
+            Time.frameCount = frame;
+            Require(RetireDeferredPickup(default(Vector3), 12f) == ((frame - 130) % 3 == 0));
+        }
+        Require(active.Count == 0 && pooled == 6 && farCount == 0);
+        Require(AarisMobileStreamingFrameGate.timed == claims + 6);
+    }
     void Run() {
         new Test().CheckSelection();
         for (int i = 1; i <= 320; i++) dropped.Add(new AarisDroppedWeapon { id = -i * 3 });
@@ -152,6 +198,7 @@ class Test {
             Require(RetireDeferredPickup(moved, 0) == (i == 26));
         }
         Require(active.Count == 1 && pooled == 3 && destroyed == 1);
+        new Test().CheckReturnDuringDelay();
     }
     public static void Main() { new Test().Run(); }
 }
@@ -195,10 +242,7 @@ class AarisWeaponPickup {
     __REBIND__
 }
 static class Time { public static float unscaledTime; }
-static class AarisMobileStreamingFrameGate {
-    public static int claims;
-    public static void ReserveNativeTeardownFrame() { claims++; }
-}
+__GATE__
 
 class IdlePool {
     __FIELDS__
@@ -238,7 +282,15 @@ class IdlePool {
         pool.TrimIdleLootVisuals(17f);
         Require(pool.idleLootVisuals.Count == 1 && destroyed == 0 && AarisMobileStreamingFrameGate.claims == 0,
             "Live idle entry consumed a teardown frame");
+        AarisMobileStreamingFrameGate.busy = true;
+        pool.nextIdlePoolTrimAt = 18.5f;
         pool.TrimIdleLootVisuals(18f);
+        Require(pool.idleLootVisuals.Count == 1 && destroyed == 0 && pool.nextIdlePoolTrimAt == 18f &&
+            !pool.idlePoolTrimPending && AarisMobileStreamingFrameGate.timed == 0,
+            "Denied expiry destroyed a model, invoked low-memory mode or lost the retry");
+        AarisMobileStreamingFrameGate.busy = false;
+        pool.TrimIdleLootVisuals(18.04f);
+        Require(AarisMobileStreamingFrameGate.timed == 1, "Admitted expiry was not timed");
         Require(pool.idleLootVisuals.Count == 0 && destroyed == 1 && AarisMobileStreamingFrameGate.claims == 1,
             "TTL expiry did not destroy and fence exactly once");
         pool.TrimIdleLootVisuals(30f); pool.DrainIdleLootVisuals();
@@ -263,6 +315,7 @@ class IdlePool {
         pool = NewPool();
         for (int i = 0; i < 4; i++) Require(pool.TryRecycleFarVisualAndroid(Pickup(), 0f), "Pool setup failed");
         Time.unscaledTime = 5f;
+        AarisMobileStreamingFrameGate.busy = true;
         pool.OnLowMemory();
         Require(pool.idlePoolTrimPending && pool.poolSuppressedUntil == 50f &&
             pool.idleLootVisuals.Count == 4 && destroyed == 0 && AarisMobileStreamingFrameGate.claims == 0,
@@ -274,6 +327,7 @@ class IdlePool {
         pool.TrimIdleLootVisuals(5f);
         Require(pool.idleLootVisuals.Count == 0 && destroyed == 4 && !pool.idlePoolTrimPending,
             "Second low-memory pass did not finish the bounded pool");
+        AarisMobileStreamingFrameGate.busy = false;
         Require(!pool.TryRecycleFarVisualAndroid(Pickup(), 49f), "Pool cooldown was shortened");
         Time.unscaledTime = 50f;
         Require(pool.TryRecycleFarVisualAndroid(Pickup(), 50f), "Pool did not recover after its original cooldown");
@@ -352,7 +406,7 @@ class LootRetirement(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir='/tmp') as temp:
             source = Path(temp) / 'Loot.cs'
             exe = source.with_suffix('.exe')
-            source.write_text(fixture.replace('__METHODS__', methods), encoding='utf-8')
+            source.write_text(fixture.replace('__GATE__', GATE).replace('__METHODS__', methods), encoding='utf-8')
             subprocess.run(['mcs', '-define:UNITY_ANDROID', '-out:' + str(exe), str(source)],
                            check=True, timeout=30)
             subprocess.run(['mono', str(exe)], check=True, timeout=30)
@@ -372,7 +426,7 @@ class LootRetirement(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir='/tmp') as temp:
             source = Path(temp) / 'IdleLoot.cs'
             exe = source.with_suffix('.exe')
-            source.write_text(fixture, encoding='utf-8')
+            source.write_text(fixture.replace('__GATE__', GATE), encoding='utf-8')
             subprocess.run(['mcs', '-define:UNITY_ANDROID', '-out:' + str(exe), str(source)],
                            check=True, timeout=30)
             subprocess.run(['mono', str(exe)], check=True, timeout=30)

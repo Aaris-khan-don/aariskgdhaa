@@ -384,8 +384,19 @@ namespace Aaris.MapReview
                 IdleLootVisual idle = idleLootVisuals[i];
                 if (!idlePoolTrimPending && idle.pickup != null &&
                     now < idle.expiresAt) continue;
+                // Timer expiry waits for a native slot. Critical OS pressure
+                // keeps its two-item drain, even while asset cleanup is busy.
+                bool ordinaryExpiry = !idlePoolTrimPending && idle.pickup != null;
+                const AarisMobileStreamingFrameGate.Work work = AarisMobileStreamingFrameGate.Work.LootRetirement;
+                if (ordinaryExpiry && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true))
+                {
+                    nextIdlePoolTrimAt = now; // Retry on the next frame, outside the 500 ms poll.
+                    return;
+                }
+                long startedAt = ordinaryExpiry ? AarisMobileStreamingFrameGate.Timestamp() : 0;
                 idleLootVisuals.RemoveAt(i);
                 DestroyIdleLootVisual(idle.pickup);
+                if (ordinaryExpiry) AarisMobileStreamingFrameGate.RecordMeasuredWork(work, startedAt);
                 destroyBudget--;
             }
             if (idleLootVisuals.Count == 0) idlePoolTrimPending = false;
@@ -1939,7 +1950,8 @@ namespace Aaris.MapReview
                     // teardown to later 330 ms polls instead of stalling a frame.
                     if (unloaded >= MaximumUnloadsPerRefresh) continue;
 #if UNITY_ANDROID && !UNITY_EDITOR
-                    if (budgetAndroidLootStreaming)
+                    // A larger phone can also enter temporary pacing mid-match.
+                    if (budgetAndroidLootStreaming || AarisMobileStreamingFrameGate.PaceOptionalWork)
                     {
                         farPickups[farCount++] = pickup;
                         unloaded++;
@@ -1990,20 +2002,28 @@ namespace Aaris.MapReview
             if (frame == lastPickupFrame || frame < nextRetirementFrame) return false;
             while (farCount > 0)
             {
-                var pickup = farPickups[--farCount];
-                farPickups[farCount] = null;
-                if (pickup == null || pickup.IsConsumed ||
-                    (pickup.transform.position - playerPosition).sqrMagnitude <= ReleaseMetres * ReleaseMetres)
+                var pickup = farPickups[farCount - 1];
+                // Recheck distance and live ownership after every denial.
+                // Discard stale entries without spending a native slot.
+                int index = pickup == null || pickup.IsConsumed ||
+                    (pickup.transform.position - playerPosition).sqrMagnitude <= ReleaseMetres * ReleaseMetres
+                    ? -1 : active.IndexOf(pickup);
+                if (index < 0)
+                {
+                    farPickups[--farCount] = null;
                     continue;
-                // A pickup may have been taken, pooled or rebound since
-                // the poll. Only a currently active, still distant model
-                // can retire. Its live record owns all ammunition and locks.
-                int index = active.IndexOf(pickup);
-                if (index < 0) continue;
+                }
+                // ReserveNativeTeardownFrame protects later callers only.
+                // Acquire admission before releasing a renderer or its record.
+                const AarisMobileStreamingFrameGate.Work work = AarisMobileStreamingFrameGate.Work.LootRetirement;
+                if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) return false;
+                long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+                farPickups[--farCount] = null;
                 RetireFarPickupAt(index, pickup, now, 0);
-                // After the last release, n+1 settles teardown and n+2
-                // can integrate a new model before another batch starts.
-                nextRetirementFrame = frame + (farCount == 0 ? 3 : 1);
+                AarisMobileStreamingFrameGate.RecordMeasuredWork(work, startedAt);
+                // On paced frames leave n+1 for teardown and n+2 for a
+                // newly freed slot to show loot in the player's current room.
+                nextRetirementFrame = frame + (farCount == 0 || AarisMobileStreamingFrameGate.PaceOptionalWork ? 3 : 1);
                 return true;
             }
             return false;
