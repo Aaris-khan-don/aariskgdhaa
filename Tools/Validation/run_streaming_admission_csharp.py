@@ -149,6 +149,8 @@ def fixture_source():
     for marker, content in {
         '/* WORLD_PRESSURE */': braced((SRC / 'AarisMobileWorldBudget.cs').read_text(),
                                       'internal struct Pressure'),
+        '/* BODY_IMPORT_STAGE */': braced(vehicles, 'private enum BodyImportStage'),
+        '/* BODY_PUMP */': braced(vehicles, 'private void PumpAuthoredBodyLoads()'),
         '/* VEHICLE_STAGE */': braced(vehicles, 'private struct StagedBody'),
         '/* VEHICLE_BUILD_WINDOW */': braced(vehicles, 'private struct VehicleBuildWindow'),
         '/* VEHICLE_PUBLISH */': braced(vehicles, 'private void PublishConvertedBody('),

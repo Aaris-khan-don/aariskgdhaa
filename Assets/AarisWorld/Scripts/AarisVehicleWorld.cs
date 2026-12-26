@@ -346,7 +346,8 @@ namespace Aaris.MapReview
         private ResourceRequest[] authoredWheelRequests;
         private GameObject[] authoredBodiesAwaitingWheels;
 #endif
-        private bool[] authoredBodyLoadingFallback;
+        private enum BodyImportStage : byte { Primary, WaitingForFallback, Fallback }
+        private BodyImportStage[] bodyImportStages;
         private bool[] authoredBodyResolved;
         private int validModels;
         private Material paletteMaterial;
@@ -835,7 +836,7 @@ namespace Aaris.MapReview
             authoredWheelRequests = new ResourceRequest[vehicleTypes.Length];
             authoredBodiesAwaitingWheels = new GameObject[vehicleTypes.Length];
 #endif
-            authoredBodyLoadingFallback = new bool[vehicleTypes.Length];
+            bodyImportStages = new BodyImportStage[vehicleTypes.Length];
             authoredBodyResolved = new bool[vehicleTypes.Length];
             int availableWeight = 0;
             for (int i = 0; i < vehicleTypes.Length; i++)
@@ -2118,16 +2119,20 @@ namespace Aaris.MapReview
 #endif
                 var request = authoredBodyRequests[i];
                 if (request == null || !request.isDone) continue;
-                var body = request.asset as GameObject;
-                if (body != null &&
-                    body.GetComponentInChildren<Renderer>(true) != null)
+                GameObject body = null;
+                if (bodyImportStages[i] != BodyImportStage.WaitingForFallback)
                 {
 #if UNITY_ANDROID && !UNITY_EDITOR
-                    // A finished async import can still spike renderer/material
-                    // binding. Defer its optional native integration to a free frame.
+                    // The completion frame and busy frames must not inspect
+                    // the asset or traverse the newly imported hierarchy.
                     if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
                         continue;
 #endif
+                    body = request.asset as GameObject;
+                }
+                if (body != null &&
+                    body.GetComponentInChildren<Renderer>(true) != null)
+                {
 #if UNITY_ANDROID && !UNITY_EDITOR
                     // Body integration owns this frame's shared native slot.
                     // Hold a finished request (and its asset reference) so the
@@ -2172,15 +2177,17 @@ namespace Aaris.MapReview
                     continue;
                 }
                 var item = vehicleTypes[i];
-                if (!authoredBodyLoadingFallback[i] &&
+                if (bodyImportStages[i] != BodyImportStage.Fallback &&
                     !string.IsNullOrEmpty(item.fallbackAuthoredModelResource))
                 {
-                    // Keep the first request until the fallback is admitted.
-                    // Otherwise a busy frame would silently lose this vehicle.
+                    // Keep the completed request as the prefetch sentinel.
+                    // Retrying its failed inspection would consume the very
+                    // slot needed to start the fallback on a paced phone.
+                    bodyImportStages[i] = BodyImportStage.WaitingForFallback;
                     var fallback = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(
                         item.fallbackAuthoredModelResource);
                     if (fallback == null) continue;
-                    authoredBodyLoadingFallback[i] = true;
+                    bodyImportStages[i] = BodyImportStage.Fallback;
                     authoredBodyRequests[i] = fallback;
                 }
                 else
@@ -2224,7 +2231,7 @@ namespace Aaris.MapReview
                 item.authoredModelResource);
             if (request == null) return false;
             authoredBodyRequests[i] = request;
-            authoredBodyLoadingFallback[i] = false;
+            bodyImportStages[i] = BodyImportStage.Primary;
             return true;
         }
 

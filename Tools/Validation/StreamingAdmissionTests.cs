@@ -8,7 +8,14 @@ using Aaris.MapReview;
 namespace UnityEngine
 {
     public class Object { }
-    public class GameObject : Object { }
+    public class Renderer : Object { }
+    public class GameObject : Object
+    {
+        public Renderer renderer;
+        public int rendererReads;
+        public T GetComponentInChildren<T>(bool includeInactive) where T : Object
+        { rendererReads++; return renderer as T; }
+    }
     public class AudioClip : Object { }
     public class TextAsset : Object { }
     public sealed class CharacterController : Object { public bool enabled, destroyed; }
@@ -19,7 +26,12 @@ namespace UnityEngine
         public bool isDone { get { reads++; return done; } set { done = value; } }
     }
     public class Mesh : Object { }
-    public sealed class ResourceRequest : AsyncOperation { public Object asset; }
+    public sealed class ResourceRequest : AsyncOperation
+    {
+        private Object value;
+        public int assetReads;
+        public Object asset { get { assetReads++; return value; } set { this.value = value; } }
+    }
     public enum RuntimeInitializeLoadType { SubsystemRegistration }
     public sealed class RuntimeInitializeOnLoadMethodAttribute : Attribute
     {
@@ -34,7 +46,7 @@ namespace UnityEngine
         public static float unscaledTime;
         public static float time => unscaledTime;
     }
-    public static class Application { public static int targetFrameRate = 30; }
+    public static class Application { public static int targetFrameRate = 30; public static bool isPlaying = true; }
     public struct RefreshRate { public double value; }
     public struct Resolution { public RefreshRate refreshRateRatio; }
     public static class Screen
@@ -1068,6 +1080,7 @@ internal static class StreamingAdmissionTests
         internal sealed class Model
         {
             internal bool useEmbeddedAuthoredWheels, convertAuthoredBodyMaterials, preserveAuthoredUrpMaterials;
+            internal string authoredWheelResource, fallbackAuthoredModelResource;
         }
         private const float LoadRadius = 105f;
         internal readonly GameObject[] safeBodyPrefabs = { new GameObject() };
@@ -1079,6 +1092,19 @@ internal static class StreamingAdmissionTests
         internal readonly ResourceRequest[] authoredBodyRequests = new ResourceRequest[1];
         internal readonly bool[] authoredBodyResolved = new bool[1];
         internal readonly Model[] vehicleTypes = new Model[1];
+        private enum BodyImportStage : byte { /* BODY_IMPORT_STAGE */ }
+        private readonly BodyImportStage[] bodyImportStages = new BodyImportStage[1];
+        private readonly ResourceRequest[] authoredWheelRequests = new ResourceRequest[1];
+        private readonly GameObject[] authoredBodiesAwaitingWheels = new GameObject[1];
+        private static bool HasEmbeddedWheelSet(GameObject body) => false;
+        private static object PrewarmBodyMaterials(int i, GameObject body) => new object();
+        private static object StartCoroutine(object job) => job;
+        private void CommitAuthoredBody(int i, GameObject body, GameObject wheel = null)
+        {
+            prefabs[i] = body;
+            if (wheel != null) wheelPrefabs[i] = wheel;
+        }
+        internal void Pump() { /* BODY_PUMP */ }
         private void PublishConvertedBody(int i, GameObject authoredBody, bool embedded)
         {
             /* VEHICLE_PUBLISH */
@@ -1279,6 +1305,106 @@ internal static class StreamingAdmissionTests
             car.failedSpawnProbes = 1;
             Check(!world.CanStageFit(car, 0, 400f, clock), "Repeated staging for a blocked bay");
             Console.WriteLine("VEHICLE_JITTER hz=" + hz + " admitted=" + admitted + " turns=" + turns);
+        }
+    }
+
+    private static void CompletedBodyAdmission()
+    {
+        // Execute the real pump and gate. Count access to native boundaries,
+        // without assuming how long a particular prefab takes to load.
+        foreach (int fps in new[] { 30, 60 })
+        {
+            Configure(targetFps: fps);
+            var world = new VehicleWait();
+            world.vehicleTypes[0] = new VehicleWait.Model();
+            var body = new GameObject { renderer = new Renderer() };
+            var primary = Load("approaching");
+            world.authoredBodyRequests[0] = primary;
+            primary.asset = body;
+            primary.isDone = true;
+            int period = 3 * fps / 10;
+            for (int frame = 2; frame <= 3 * fps; frame++)
+            {
+                Frame(frame, 1f / fps);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
+                if (frame % (fps / 5) == 0)
+                    AarisMobileStreamingFrameGate.ProtectInteraction(
+                        AarisMobileStreamingFrameGate.FrameActivity.Shot);
+                if (frame % period == 0) world.Pump();
+            }
+            Check(primary.assetReads == 0 && body.rendererReads == 0 &&
+                world.authoredBodyRequests[0] == primary, "Vehicle inspected during drag and fire");
+            for (int poll = 1; poll <= 3 && !world.authoredBodyResolved[0]; poll++)
+            {
+                Frame(3 * fps + poll * period, 1f / fps);
+                world.Pump();
+            }
+            Check(primary.assetReads == 1 && body.rendererReads == 1 && world.prefabs[0] == body,
+                "Vehicle did not resume after interaction");
+        }
+        foreach (int scenario in new[] { 0, 1, 2, 3 })
+        {
+            Configure();
+            var world = new VehicleWait();
+            var model = new VehicleWait.Model { fallbackAuthoredModelResource = "replacement" };
+            if (scenario == 3) model.authoredWheelResource = "wheel";
+            world.vehicleTypes[0] = model;
+            var body = new GameObject();
+            if (scenario != 1) body.renderer = new Renderer();
+            var primary = Load("body");
+            world.authoredBodyRequests[0] = primary;
+            world.Pump();
+            primary.asset = scenario == 2 ? null : body;
+            primary.isDone = true;
+            Frame(2);
+            world.Pump(); // Import completion fence
+            for (int frame = 3; frame <= 10; frame++)
+            {
+                Frame(frame);
+                Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Reserve busy frame");
+                world.Pump();
+            }
+            Check(primary.assetReads == 0 && body.rendererReads == 0 &&
+                world.authoredBodyRequests[0] == primary && !world.authoredBodyResolved[0],
+                "Denied body inspection: asset=" + primary.assetReads + " renderer=" + body.rendererReads);
+            Frame(11);
+            world.Pump();
+            Check(primary.assetReads == 1 && body.rendererReads == (scenario == 2 ? 0 : 1),
+                "Body must be inspected once on admission");
+            if (scenario == 0)
+            {
+                Check(world.authoredBodyResolved[0] && world.prefabs[0] == body &&
+                    world.authoredBodyRequests[0] == null && Resources.requests == 1, "Primary lost");
+                continue;
+            }
+            Check(Resources.requests == 1 && world.authoredBodyRequests[0] == primary,
+                "Body and dependent import shared a slot");
+            Frame(12);
+            Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Reserve retry frame");
+            world.Pump();
+            Check(primary.assetReads == 1 && Resources.requests == 1, "Repeated rejected primary");
+            Frame(13);
+            world.Pump();
+            Check(Resources.requests == 2 && Resources.lastPath == (scenario == 3 ? "wheel" : "replacement"),
+                "Dependent import starved or wrong path");
+            var next = Resources.last;
+            var replacement = new GameObject { renderer = new Renderer() };
+            next.asset = scenario == 2 ? null : replacement;
+            next.isDone = true;
+            Frame(14);
+            world.Pump();
+            Check(next.assetReads == 0, "Dependent import consumed on completion frame");
+            Frame(15);
+            world.Pump();
+            Frame(16);
+            world.Pump();
+            Check(next.assetReads == 1 && primary.assetReads == 1 && Resources.requests == 2 &&
+                world.authoredBodyResolved[0] && world.authoredBodyRequests[0] == null, "Request ownership");
+            Check(world.prefabs[0] == (scenario == 1 ? replacement :
+                scenario == 2 ? world.safeBodyPrefabs[0] : body), "Wrong final model");
+            if (scenario == 3) Check(world.wheelPrefabs[0] == replacement, "Lost wheel");
         }
     }
 
@@ -4165,6 +4291,7 @@ internal static class StreamingAdmissionTests
         VehicleArrivalDuringJitter();
         VehicleBuildSlices();
         TemporaryPressureExclusions();
+        CompletedBodyAdmission();
         VehicleProgress();
         RosterProgress();
         IntermittentPacing();
