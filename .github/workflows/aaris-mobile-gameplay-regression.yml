@@ -26,6 +26,9 @@ on:
       - 'Tools/Validation/StreamingAdmissionTests.cs'
       - 'Tools/Validation/*idle_audio_animation*'
       - 'Tools/Validation/IdleAudioAnimationTests.cs'
+      - 'Tools/Validation/LivingWindTests.cs'
+      - 'Tools/Validation/run_leaf_motion_csharp.py'
+      - 'Assets/Resources/SFX/forest_rustle_trees.bytes'
       - 'Tools/Validation/*diagnostic_writer*'
       - 'Tools/Validation/DiagnosticWriterTests.cs'
       - 'Tools/Validation/*android_memory_pressure*'
@@ -102,6 +105,9 @@ on:
       - 'Tools/Validation/StreamingAdmissionTests.cs'
       - 'Tools/Validation/*idle_audio_animation*'
       - 'Tools/Validation/IdleAudioAnimationTests.cs'
+      - 'Tools/Validation/LivingWindTests.cs'
+      - 'Tools/Validation/run_leaf_motion_csharp.py'
+      - 'Assets/Resources/SFX/forest_rustle_trees.bytes'
       - 'Tools/Validation/*diagnostic_writer*'
       - 'Tools/Validation/DiagnosticWriterTests.cs'
       - 'Tools/Validation/*android_memory_pressure*'
@@ -248,6 +254,7 @@ jobs:
           python Tools/Validation/run_runtime_native_work_csharp.py
           python Tools/Validation/run_enemy_cue_visibility_csharp.py
           python Tools/Validation/run_idle_audio_animation_csharp.py
+          python Tools/Validation/run_leaf_motion_csharp.py --csharp-only
           python Tools/Validation/run_diagnostic_writer_csharp.py
           python Tools/Validation/run_android_memory_pressure_csharp.py
           python Tools/Validation/run_rival_foot_probe_csharp.py
