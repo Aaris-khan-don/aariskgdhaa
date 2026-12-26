@@ -521,7 +521,20 @@ namespace Aaris.MapReview.Editor
             int nextSlot = (slot + 1) % pool.Length;
             before = hp.CurrentHealth;
             int previousHits = hits;
-            Check(gun.TryFire(camera, actor) && hits > previousHits + 1 &&
+            // Reuse a live label, as happens during rapid fire. Observe actual
+            // uGUI layout invalidations, excluding activation of the pool slot.
+            Text reused = pool[nextSlot];
+            reused.gameObject.SetActive(true);
+            reused.text = "888";
+            int layoutChanges = 0;
+            UnityEngine.Events.UnityAction countLayout = () => layoutChanges++;
+            reused.RegisterDirtyLayoutCallback(countLayout);
+            bool fired;
+            try { fired = gun.TryFire(camera, actor); }
+            finally { reused.UnregisterDirtyLayoutCallback(countLayout); }
+            report.AppendLine($"PELLET_LABEL hits={hits - previousHits} layoutChanges={layoutChanges}");
+            Check(layoutChanges == 1, "Only the final shotgun total dirties the live label layout");
+            Check(fired && hits > previousHits + 1 &&
                 (int)Read(hud, "numberIndex") == (nextSlot + 1) % pool.Length &&
                 pool[slot].text == loss.ToString(CultureInfo.InvariantCulture) &&
                 pool[nextSlot].text == Mathf.CeilToInt(before - hp.CurrentHealth - .0001f)
