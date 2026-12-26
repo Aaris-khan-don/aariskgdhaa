@@ -917,7 +917,6 @@ namespace Aaris.MapReview
             if (!ghost) root.SetActive(false);
             var visual = new GameObject("VisualRoot");
             visual.transform.SetParent(root.transform, false);
-            Material material = Material(ghost);
             var authoredModel = AuthoredPrefab();
             using var rendererLease = ListPool<Renderer>.Get(out var parts);
             if (authoredModel != null)
@@ -934,6 +933,8 @@ namespace Aaris.MapReview
                 }
                 // The OBJ contains ArcticBlue and FrostHighlight submeshes.
                 // Using one opaque material erased its authored ice contrast.
+                // Fully authored walls use neither the preview nor the solid fallback.
+                Material material = ghost ? Material(true) : null;
                 Material ice = null, frost = null;
                 if (!ghost) AuthoredFinishes(out ice, out frost);
                 art.GetComponentsInChildren(true, parts);
@@ -946,14 +947,15 @@ namespace Aaris.MapReview
                         if (ghost) { slots[i] = material; continue; }
                         bool highlight = i > 0 || (slots[i] != null &&
                             slots[i].name.IndexOf("Frost", System.StringComparison.OrdinalIgnoreCase) >= 0);
-                        slots[i] = highlight ? (frost != null ? frost : material)
-                            : (ice != null ? ice : material);
+                        Material finish = highlight ? frost : ice;
+                        slots[i] = finish != null ? finish : Material(false);
                     }
                     renderer.SetSharedMaterials(slots);
                 }
             }
             else
             {
+                Material material = Material(ghost);
                 Segment(visual.transform, "Center", Vector3.zero, Quaternion.identity,
                     new Vector3(2.55f, 2.30f, 0.37f), material);
                 Segment(visual.transform, "LeftCurve", new Vector3(-1.46f, 0f, -0.25f),

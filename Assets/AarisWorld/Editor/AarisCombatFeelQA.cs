@@ -590,6 +590,19 @@ namespace Aaris.MapReview.Editor
             gun.Configure(shotgun, 213u);
             var block = new MaterialPropertyBlock();
             var parts = ice.GetComponentsInChildren<Renderer>();
+            Material blue = Resources.Load<Material>("AarisCombat/Materials/GlooWall-ArcticBlue");
+            Material frost = Resources.Load<Material>("AarisCombat/Materials/GlooWall-FrostHighlight");
+            bool hasBlue = false, hasFrost = false;
+            foreach (var part in parts)
+            foreach (var finish in part.sharedMaterials)
+            {
+                hasBlue |= finish == blue;
+                hasFrost |= finish == frost;
+            }
+            Check(blue != null && frost != null && hasBlue && hasFrost,
+                "Deployed cover uses both original ice finishes");
+            Check((Material)art.GetField("solid", Static).GetValue(null) == null,
+                "Fully authored cover does not allocate a fallback material");
             long initialTints = AarisGlooWallHealth.DamageTintCount;
             for (int shot = 1; shot <= 2; shot++)
             {
