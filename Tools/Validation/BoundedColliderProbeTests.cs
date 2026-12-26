@@ -62,6 +62,7 @@ namespace UnityEngine
         public static float Abs(float f) => Math.Abs(f);
         public static int FloorToInt(float f) => (int)Math.Floor(f);
         public static int CeilToInt(float f) => (int)Math.Ceiling(f);
+        public static float Min(float a, float b) => Math.Min(a,b);
         public static float Max(float a, float b) => Math.Max(a,b);
     }
     public sealed class GameObject { public bool activeInHierarchy = true; }
