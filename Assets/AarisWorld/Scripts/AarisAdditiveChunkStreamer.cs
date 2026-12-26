@@ -431,7 +431,19 @@ namespace Aaris.MapReview
                         refreshFocus = false;
                     }
 #endif
-                    if (refreshFocus) stage.SetFocus(current, distance <= entrySquared);
+                    if (refreshFocus)
+                    {
+                        bool required = distance <= entrySquared;
+                        stage.SetFocus(current, required);
+#if UNITY_ANDROID && !UNITY_EDITOR
+                        // An in-flight neighbour fences all staged activation.
+                        // Finish nearby roots before borrowing that slot for
+                        // lookahead. Actual entries and distant unloads still run.
+                        if (required && !stage.Ready && stage.isActiveAndEnabled &&
+                            AarisMobileStreamingFrameGate.PaceOptionalWork)
+                            deferSpeculative = true;
+#endif
+                    }
                 }
 #endif
                 // Even beyond the exit margin, a scene awaiting an unload

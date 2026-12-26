@@ -74,7 +74,7 @@ ACTIVITY = ("Turn", "Shot", "Scope", "Physics", "AssetCleanup", "SceneIntegratio
             "Input", "Hit", "Kill", "Loot", "BotWake", "Drop")
 WORK = ("General", "SceneLoad", "SceneUnload", "VisualIn", "VisualOut", "ShaderDraw",
         "RivalRig", "RivalProxy", "RivalReceiver", "Index", "RoadVehicle", "GroundLoot",
-        "GroundSupply", "LeafPool", "VehicleRetirement", "FlightVisual")
+        "GroundSupply", "LeafPool", "VehicleRetirement", "FlightVisual", "LootRetirement")
 
 
 def slow_frames(window):

@@ -80,6 +80,23 @@ namespace Aaris.MapReview
             if (required) dueAt = Mathf.Min(dueAt, Time.unscaledTime + 0.12f);
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static bool ArrivalInProgress()
+        {
+            // Only inspect the other resident stages, never the world manifest.
+            // An old, partially activated district can run Update first and
+            // consume every VisualIn opening even after a new district loads.
+            if (stages.Count < 2 || !AarisMobileStreamingFrameGate.PaceOptionalWork) return false;
+            foreach (var pair in stages)
+            {
+                var stage = pair.Value;
+                if (stage != null && stage.insideLoadMargin && !stage.retiring &&
+                    !stage.Ready && stage.isActiveAndEnabled) return true;
+            }
+            return false;
+        }
+#endif
+
         private void Update()
         {
             if (retiring || activeRoots >= visualRoots.Length) return;
@@ -91,7 +108,7 @@ namespace Aaris.MapReview
             if (hasFocus && !insideLoadMargin &&
                 (AarisMobileStreamingFrameGate.DistrictPrefetchHeld ||
                  AarisAndroidThermalGovernor.SuspendSpeculativePrefetch ||
-                 AarisAndroidMemoryPressure.RecentPressure))
+                 AarisAndroidMemoryPressure.RecentPressure || ArrivalInProgress()))
             {
                 ActivationInterrupted = true;
                 return;

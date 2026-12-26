@@ -3324,6 +3324,82 @@ internal static class StreamingAdmissionTests
             "Subsystem reset retained manifest or parse reservation");
     }
 
+    // Actual Android retirement loop and gate. Replace only the GameObject
+    // mutation with a counter and the same teardown reservation.
+    private sealed class FarLoot
+    {
+        private const float ReleaseMetres = 69f;
+        private struct Vector3
+        {
+            public float x;
+            public float sqrMagnitude => x * x;
+            public static Vector3 operator -(Vector3 a, Vector3 b) => new Vector3 { x = a.x - b.x };
+        }
+        private sealed class Pickup
+        {
+            public bool IsConsumed => false;
+            public Pickup transform => this;
+            public Vector3 position = new Vector3 { x = 90f };
+        }
+        private readonly Pickup[] farPickups = new Pickup[6];
+        private readonly List<Pickup> active = new List<Pickup>();
+        private int farCount, lastPickupFrame = -1, nextRetirementFrame;
+        internal int Released => farPickups.Length - active.Count;
+        internal FarLoot()
+        {
+            while (farCount < farPickups.Length) active.Add(farPickups[farCount++] = new Pickup());
+        }
+        private void RetireFarPickupAt(int i, Pickup pickup, float now, int unloaded)
+        {
+            Check(active[i] == pickup && unloaded == 0, "Changed loot ownership");
+            active.RemoveAt(i);
+            AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+        }
+        private bool RetireDeferredPickup(Vector3 playerPosition, float now) { /* RETIRE_FAR_PICKUP */ }
+        internal bool Step() => RetireDeferredPickup(default(Vector3), Time.unscaledTime);
+    }
+
+    private static void LootDuringDistrictEntry()
+    {
+        foreach (int ram in new[] { 4096, 8192 })
+        {
+            Configure(ram, ram == 4096 ? "Adreno 610" : "Adreno 730");
+            var loot = new FarLoot();
+            var district = new AsyncOperation();
+            for (int n = 1; n <= 7; n++)
+            {
+                Frame(n, 1f / 30);
+                if (ram == 8192) AarisMobileStreamingFrameGate.MarkSeverePressure();
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                if (n == 1) AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(district);
+                if (n == 4) district.isDone = true;
+                if (n == 5) AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(4);
+                if (n == 6) AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Shot, 0);
+                if (n == 7) Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, true), "Arrival did not get a quiet frame");
+                loot.Step();
+            }
+            Console.WriteLine("LOOT during district, physics, shot and arrival ram={0} released={1}", ram, loot.Released);
+            Check(loot.Released == 0, "A distant pickup retired on an occupied frame");
+            int previous = -1;
+            for (int n = 8; n <= 160 && loot.Released < 6; n++)
+            {
+                Frame(n, .07f);
+                if (ram == 8192) AarisMobileStreamingFrameGate.MarkSeverePressure();
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                AarisMobileStreamingFrameGate.ObserveFrameTiming(65, 70);
+                bool released = loot.Step();
+                Check(!loot.Step(), "Duplicate retirement");
+                if (!released) continue;
+                Check(n > previous + 1 && !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+                    "Teardown did not own its slot and settle frame");
+                previous = n;
+            }
+            Check(loot.Released == 6, "Sustained overload stranded or dropped the queue");
+        }
+    }
+
     private static void LootTeardownFence()
     {
         Configure(6144, "Adreno 610");
@@ -4264,6 +4340,7 @@ internal static class StreamingAdmissionTests
             "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
         DisplayModeSwitch();
+        LootDuringDistrictEntry();
         SpeculativeStallSpacing();
         TimedWorkAttribution();
         ExpensiveNativeWork();

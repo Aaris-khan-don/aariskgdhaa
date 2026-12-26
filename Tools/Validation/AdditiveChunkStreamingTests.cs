@@ -165,7 +165,7 @@ namespace Aaris.MapReview
         internal static AarisChunkVisualStage current;
         internal static bool TryGet(int handle, out AarisChunkVisualStage stage)
         { stage = current; return current != null; }
-        internal bool Ready = true, IsRetiring, ActivationInterrupted;
+        internal bool Ready = true, IsRetiring, ActivationInterrupted, isActiveAndEnabled = true;
         internal int steps, cancellations, remainingRoots = 2;
         internal bool holdRetirement;
         internal void SetFocus(Vector3 position, bool required)
@@ -859,6 +859,33 @@ internal static class AdditiveChunkStreamingTests
     }
 
 #if UNITY_6000_0_OR_NEWER
+    private static void CheckArrivalBeforePrefetch(bool cross, bool disabled)
+    {
+        ResetScene();
+        var camera = new Camera();
+        camera.transform.forward = new Vector3 { x = 1f };
+        var target = new Transform { component = new AarisThirdPersonPlayer { AimCamera = camera } };
+        const string next = "Assets/CellEast.unity";
+        var manager = MakeMultiple(target,
+            new AarisAdditiveChunkStreamer.Chunk { scenePath = Path, center = new Vector2(0, 0),
+                halfExtents = new Vector2(32, 32) },
+            new AarisAdditiveChunkStreamer.Chunk { scenePath = next, center = new Vector2(155, 0),
+                halfExtents = new Vector2(40, 40) });
+        Frame(manager, target, 1f, 0f);
+        var stage = AarisChunkVisualStage.current =
+            new AarisChunkVisualStage { Ready = false, isActiveAndEnabled = !disabled };
+        SceneManager.Finish();
+        Frame(manager, target, 1.1f, 0f);
+        Frame(manager, target, 1.5f, 0f);
+        Check(SceneManager.loadCount == (disabled ? 2 : 1), "prefetch conflicted with arrival or was stranded");
+        if (disabled) return;
+        stage.Ready = !cross;
+        Frame(manager, target, 1.8f, cross ? 30f : 0f);
+        Check(SceneManager.loadCount == 2 && SceneManager.pendingPath == next &&
+            AarisMobileStreamingFrameGate.requiredClaims == (cross ? 2 : 1),
+            "actual entry or subsequent camera warmup did not resume");
+    }
+
     private static void CheckCameraPressure()
     {
         ResetScene();
@@ -1157,6 +1184,9 @@ internal static class AdditiveChunkStreamingTests
         CheckStagedLoadTiming(false, interrupted: true);
 #endif
 #if UNITY_ANDROID && !UNITY_EDITOR && UNITY_6000_0_OR_NEWER
+        CheckArrivalBeforePrefetch(false, false);
+        CheckArrivalBeforePrefetch(true, false);
+        CheckArrivalBeforePrefetch(false, true);
         CheckCameraPressure();
         foreach (int hz in new[] { 30, 45, 60, 90, 120 })
         {

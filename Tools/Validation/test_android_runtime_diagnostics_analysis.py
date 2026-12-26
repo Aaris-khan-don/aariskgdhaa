@@ -59,6 +59,14 @@ class RuntimeDiagnosticEvidence(unittest.TestCase):
         self.assertTrue(all(v is None for v in values[2:]))
         self.assertNotIn("private input", json.dumps(result))
 
+    def test_loot_retirement_keeps_existing_streaming_bits(self):
+        window = dict(frames=30, slowActivityOnly=0, slowStreamingOnly=1, slowBoth=0,
+                      slowUnmarked=0, slowestFrameInInterval=8, slowestActivityMask=0,
+                      slowestStreamingMask=(1 << 11) | (1 << 15) | (1 << 16))
+        sample = report({"reason": "sample", "interval": window})["intervals"]["recent"][0]
+        self.assertEqual(sample["slowFrames"]["slowestStreaming"],
+                         ["GroundLoot", "FlightVisual", "LootRetirement"])
+
     def test_streaming_policy_and_counters_require_valid_evidence(self):
         empty = report({"reason": "sample"})["optional_streaming"]
         self.assertTrue(all(value is None for value in empty.values()))

@@ -8,7 +8,11 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public class MonoBehaviour { public readonly GameObject gameObject = new GameObject("stage"); }
+    public class MonoBehaviour
+    {
+        public readonly GameObject gameObject = new GameObject("stage");
+        public bool isActiveAndEnabled = true;
+    }
     public class DisallowMultipleComponent : Attribute { }
     public class DefaultExecutionOrder : Attribute { public DefaultExecutionOrder(int order) { } }
     public class SerializeField : Attribute { }
@@ -58,9 +62,15 @@ namespace Aaris.MapReview
     internal static class AarisMobileStreamingFrameGate
     {
         public enum Work { VisualIn, VisualOut }
-        public static bool allow, DistrictPrefetchHeld;
+        public static bool allow, DistrictPrefetchHeld, PaceOptionalWork = true, singleSlot;
         public static int requests;
-        public static bool TryClaimMeasuredWork(Work work, bool due) { requests++; return allow; }
+        public static bool TryClaimMeasuredWork(Work work, bool due)
+        {
+            requests++;
+            if (!allow) return false;
+            if (singleSlot) allow = false;
+            return true;
+        }
         public static long Timestamp() => 1;
         public static void RecordMeasuredWork(Work work, long start) { }
     }
@@ -83,9 +93,10 @@ public static class ChunkVisualStageBudgetTests
     {
         if (!condition) throw new Exception(message);
     }
-    private static AarisChunkVisualStage CreateStage(out GameObject[] roots, out Action update)
+    private static AarisChunkVisualStage CreateStage(out GameObject[] roots, out Action update, int handle = 0)
     {
         var stage = new AarisChunkVisualStage();
+        stage.gameObject.scene = new Scene { handle = handle };
         roots = new GameObject[11];
         for (int i = 0; i < roots.Length; i++)
         {
@@ -105,6 +116,46 @@ public static class ChunkVisualStageBudgetTests
         Time.unscaledTime = 0f;
     }
 #if UNITY_ANDROID && !UNITY_EDITOR
+    private static void CheckArrivalPriority()
+    {
+        var early = CreateStage(out var background, out var warm, 1);
+        var arrival = CreateStage(out var nearby, out var enter, 2);
+        early.SetFocus(default(Vector3), false);
+        arrival.SetFocus(new Vector3 { x = 10 }, true);
+        // The older district gets Update first, long past the prefetch deadline.
+        Time.unscaledTime = 2f;
+        AarisMobileStreamingFrameGate.singleSlot = true;
+        int before = AarisMobileStreamingFrameGate.requests;
+        for (int i = 0; i < nearby.Length; i++)
+        {
+            AarisMobileStreamingFrameGate.allow = true;
+            warm();
+            enter();
+        }
+        AarisMobileStreamingFrameGate.singleSlot = false;
+        AarisMobileStreamingFrameGate.allow = true;
+        Console.WriteLine("arrival requests={0} required active={1} background active={2}",
+            AarisMobileStreamingFrameGate.requests - before,
+            Array.FindAll(nearby, r => r.activeSelf).Length, Array.FindAll(background, r => r.activeSelf).Length);
+        Require(arrival.Ready && !background[0].activeSelf && early.ActivationInterrupted &&
+            AarisMobileStreamingFrameGate.requests - before == nearby.Length,
+            "a speculative neighbour competed for the single arrival slot");
+        warm();
+        Require(background[0].activeSelf, "completed district kept the slot");
+        arrival.BeginRetirement();
+        Require(!arrival.PrepareForUnload(), "retire one root");
+        warm();
+        Require(background[1].activeSelf, "retiring district held up the neighbouring stage");
+        arrival.SetFocus(default(Vector3), true);
+        warm();
+        Require(!background[2].activeSelf, "return did not restore priority");
+        arrival.isActiveAndEnabled = false;
+        warm();
+        Require(background[2].activeSelf, "disabled stage stranded the neighbour");
+        DestroyStage(arrival);
+        DestroyStage(early);
+    }
+
     private static void CheckPressure(bool thermal, bool enter)
     {
         var stage = CreateStage(out var roots, out var update);
@@ -219,6 +270,7 @@ public static class ChunkVisualStageBudgetTests
 #if UNITY_ANDROID && !UNITY_EDITOR
         DestroyStage(stage);
         AarisMobileStreamingFrameGate.DistrictPrefetchHeld = false;
+        CheckArrivalPriority();
         foreach (bool thermal in new[] { false, true })
             foreach (bool enter in new[] { false, true })
                 CheckPressure(thermal, enter);

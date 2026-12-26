@@ -81,6 +81,7 @@ namespace Aaris.MapReview
         public int ScopeSkipped { get; private set; }
         public int ScopeDecodedRoots { get; private set; }
         public int ScopeReusedRoots { get; private set; }
+        public int NearDecodedRoots { get; private set; }
         public int CandidateTufts { get; private set; }
         public int BulkSplitTufts { get; private set; }
         public int OutsideViewTufts { get; private set; }
@@ -164,7 +165,7 @@ namespace Aaris.MapReview
         {
 #if UNITY_EDITOR
             ScopeCandidates = ScopeSkipped = 0;
-            ScopeDecodedRoots = ScopeReusedRoots = 0;
+            NearDecodedRoots = ScopeDecodedRoots = ScopeReusedRoots = 0;
             CandidateTufts = BulkSplitTufts = OutsideViewTufts = 0;
 #endif
             SubmittedTufts = SubmittedBatches = 0;
@@ -189,6 +190,9 @@ namespace Aaris.MapReview
             draw.camera = camera;
             if (range > Outer) unchecked { ++scopePass; }
             visibleCount = 0;
+            // Warm the remaining corners of the near square gradually for
+            // a future zoom. Share this allowance across all four tiles.
+            int sparePatches = 2;
             for (int i = 0; i < tiles.Length; ++i)
             {
                 ref Tile tile = ref tiles[i];
@@ -196,6 +200,8 @@ namespace Aaris.MapReview
                 Vector3 origin = tile.terrain.transform.position;
                 Vector3 local = eye - origin;
                 float step = tile.patchSize;
+                float warmReach = range + step * .5f;
+                float heightUnit = tile.height * (256f / 65535f);
                 int cx = Mathf.FloorToInt(local.x / step), cz = Mathf.FloorToInt(local.z / step);
                 int nearRadius = NearRadius(step);
                 int radius = range > Outer ? Mathf.CeilToInt(range / step) + 1 : nearRadius;
@@ -237,9 +243,31 @@ namespace Aaris.MapReview
                         int start = slot * PatchCapacity;
                         if (cell.tile != i + 1 || cell.patch != patch)
                         {
+                            // During descent the tile maximum can be hundreds
+                            // of metres above this patch. Read two baked bytes
+                            // before expanding up to 64 matrices. Never evict a
+                            // resident slot for a patch we are skipping.
+                            if (range == Outer && tile.heightBands != null &&
+                                patch * 2 + 1 < tile.heightBands.Length)
+                            {
+                                float high = (tile.heightBands[patch * 2 + 1] + 1) * heightUnit;
+                                if (local.y > high + warmReach) continue;
+                                float low = tile.heightBands[patch * 2] * heightUnit;
+                                Vector3 centre = new Vector3((x + .5f) * step,
+                                    (low + high) * .5f, (z + .5f) * step);
+                                if (!ScopeRootsInRange(centre - local, step * .5f,
+                                    (high - low) * .5f, warmReach * warmReach))
+                                {
+                                    if (sparePatches == 0) continue;
+                                    sparePatches--;
+                                }
+                            }
                             cell.tile = i + 1;
                             cell.patch = patch;
                             cell.count = (end - first) / RootBytes;
+#if UNITY_EDITOR
+                            NearDecodedRoots += cell.count;
+#endif
                             Fill(ref cell, start, in tile, first, end, origin + new Vector3(x * step, 0f, z * step));
                         }
                         AppendPatch(in cell, start, eye, inverseRangeSq, checkFrustum: true);
