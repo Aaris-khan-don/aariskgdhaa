@@ -1074,6 +1074,44 @@ namespace Aaris.MapReview.Editor
             fire.OnPointerUp(confirm);
             Check(!actions.FireHeld && gun.Magazine == afterConfirmation,
                 "Aim handoff cannot keep Fire held or spend extra rounds");
+
+            // Replay two aim contacts in one Play Mode tick. The dedicated
+            // look thumb pans horizontally with a slight opposing wobble.
+            // Alternate missing and duplicate uGUI callbacks on both buttons.
+            foreach (var button in new[] { fire, left })
+            {
+                LateFrame();
+                Set(motor, "lookFinger", 49);
+                Set(motor, "fireDragFrame", -1);
+                var contact = Finger(50);
+                contact.position = new Vector2(300f, 180f);
+                button.OnPointerDown(contact);
+                int magazine = gun.Magazine;
+                float rise = Mathf.Max(360, Screen.height) * .10f;
+                foreach (float dy in new[] { rise, -rise })
+                {
+                    float yaw = (float)Read(motor, "yaw"), pitch = (float)Read(motor, "pitch");
+                    float forwardY = motor.AimCamera.transform.forward.y;
+                    contact.position += new Vector2(1f, dy);
+                    if (dy < 0f) button.OnDrag(contact);
+                    var sample = new Touch { fingerId = contact.pointerId, phase = TouchPhase.Moved,
+                        position = contact.position, deltaPosition = Vector2.zero };
+                    Call(button, "ReconcileFireMotion", sample);
+                    button.OnDrag(contact);
+                    Call(motor, "ApplyTouchLook", new Vector2(8f, -Mathf.Sign(dy)));
+                    Call(motor, "ApplyTouchLook", Vector2.zero);
+                    Vector2 turn = AarisThirdPersonPlayer.SwipeDegrees(new Vector2(8f, dy), Screen.height);
+                    Check(actions.FireHeld && Mathf.Abs((float)Read(motor, "yaw") - yaw - turn.x) < .001f &&
+                        Mathf.Abs((float)Read(motor, "pitch") - pitch + turn.y) < .001f,
+                        button.name + " applies the pan and vertical correction exactly once, dy=" + dy);
+                    Call(motor, "LateUpdate");
+                    Check((motor.AimCamera.transform.forward.y - forwardY) * dy > 0f &&
+                        gun.Magazine == magazine - 1, button.name + " follows the correction during fire");
+                }
+                button.OnPointerUp(contact);
+                Set(motor, "lookFinger", -1);
+                Check(!actions.FireHeld, button.name + " releases after vertical reversal");
+            }
         }
 
         private static void VerifyConfirmedDamageNumbers(AarisCombatFeedbackHUD hud,

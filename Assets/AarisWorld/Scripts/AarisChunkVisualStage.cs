@@ -107,6 +107,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (hasFocus && !insideLoadMargin &&
                 (AarisMobileStreamingFrameGate.DistrictPrefetchHeld ||
+                 AarisMobileStreamingFrameGate.ViewChanging ||
                  AarisAndroidThermalGovernor.SuspendSpeculativePrefetch ||
                  AarisAndroidMemoryPressure.RecentPressure || ArrivalInProgress()))
             {

@@ -67,7 +67,8 @@ namespace Aaris.MapReview
                 move = player.Flight.MoveFingerId;
                 look = player.Flight.LookFingerId;
             }
-            float lookMotion = 0f, fireMotion = 0f, wallMotion = 0f, fallbackMotion = 0f;
+            Vector2 lookTravel = default, fireTravel = default;
+            float wallMotion = 0f, fallbackMotion = 0f;
             for (int i = 0; i < count; i++)
             {
                 Touch touch = AarisHudButton.FrameTouch(i);
@@ -117,18 +118,24 @@ namespace Aaris.MapReview
                     if (!lift) travel = touch.position - origin;
                     else if (!AarisThirdPersonPlayer.TryFinishLook(touch, origin, out travel)) continue;
                     if (wall) wallMotion = travel.sqrMagnitude;
-                    else if (fire) fireMotion = Mathf.Max(fireMotion, travel.sqrMagnitude);
-                    else lookMotion = travel.sqrMagnitude;
+                    else if (fire)
+                    {
+                        // Either button may deliver the first real drag. One
+                        // conservative preview is enough, never stack them.
+                        if (travel.sqrMagnitude > fireTravel.sqrMagnitude) fireTravel = travel;
+                    }
+                    else lookTravel = travel;
                 }
             }
-            // Match the motor's free look, Fire and cover priority after seeing
-            // every finger. A resting trigger leaves the wall free to aim.
-            float motion = lookMotion > 0f ? lookMotion : fireMotion >= .0001f ? fireMotion : wallMotion;
-            motion = Mathf.Max(motion, fallbackMotion);
+            // Preview both axes before the first streamer runs. A small
+            // horizontal correction must not hide a large vertical swipe.
+            if (fireTravel.sqrMagnitude < .0001f) fireTravel = default;
+            float aim = AarisThirdPersonPlayer.ResolveAimDrag(lookTravel, fireTravel).sqrMagnitude;
+            float motion = Mathf.Max(aim > 0f ? aim : wallMotion, fallbackMotion);
             if (motion >= threshold)
                 AarisMobileStreamingFrameGate.ProtectInteraction(
                     AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
-            else if (motion >= 4f)
+            else if (motion >= 4f || aim >= 1f)
                 AarisMobileStreamingFrameGate.MarkActivity(
                     AarisMobileStreamingFrameGate.FrameActivity.Turn);
         }

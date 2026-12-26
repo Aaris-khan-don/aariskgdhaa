@@ -280,12 +280,34 @@ namespace Aaris.MapReview
             stalePointers.Clear();
             foreach (var contact in heldPointers)
             {
-                if (!IsPointerPhysicallyHeld(contact.Key, contact.Value))
+                if (dragAim && kind == AarisBattleHUD.Action.Fire && contact.Key >= 0)
+                {
+                    if (!TryGetHeldTouch(contact.Key, contact.Value, out Touch touch))
+                        stalePointers.Add(contact.Key);
+                    else if (touch.phase == TouchPhase.Moved)
+                        ReconcileFireMotion(touch);
+                }
+                else if (!IsPointerPhysicallyHeld(contact.Key, contact.Value))
                     stalePointers.Add(contact.Key);
             }
             for (int i = 0; i < stalePointers.Count; i++)
                 ReleasePointer(stalePointers[i], true);
             stalePointers.Clear();
+        }
+
+        // Use the native sample already inspected to validate the hold.
+        // OnDrag normally consumed it. If uGUI skipped a packet, take only
+        // the unconsumed distance before the motor places the shot camera.
+        private void ReconcileFireMotion(Touch touch)
+        {
+            int id = touch.fingerId;
+            if (id == aimPointerId && aimPositionKnown && owner != null)
+            {
+                Vector2 travel = AarisThirdPersonPlayer.MoveLook(touch, ref lastAimPosition);
+                if (travel.sqrMagnitude > 0f) owner.ForwardLookDelta(travel, id);
+            }
+            else if (waitingFirePositions != null && waitingFirePositions.ContainsKey(id))
+                waitingFirePositions[id] = touch.position;
         }
 
         // Only use this after identifying StandaloneInputModule. Other UI
@@ -294,14 +316,22 @@ namespace Aaris.MapReview
         {
             if (pointerId == PointerInputModule.kMouseLeftId)
                 return Input.GetMouseButton(0);
+            return TryGetHeldTouch(pointerId, pressedFrame, out _);
+        }
 
+        private static bool TryGetHeldTouch(int pointerId, int pressedFrame, out Touch sample)
+        {
             int count = Input.touchCount;
             for (int i = 0; i < count; i++)
             {
                 Touch touch = FrameTouch(i);
                 if (touch.fingerId == pointerId && ContinuesPress(touch.phase, pressedFrame, Time.frameCount))
+                {
+                    sample = touch;
                     return true;
+                }
             }
+            sample = default;
             return false;
         }
 

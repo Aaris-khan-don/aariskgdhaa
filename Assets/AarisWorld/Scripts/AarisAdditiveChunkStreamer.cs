@@ -510,7 +510,8 @@ namespace Aaris.MapReview
             // On slow frames reserve the remaining speculative slot for
             // travel. Camera pans alone must not queue a new district.
             considerView &= !AarisAndroidThermalGovernor.ModerateThermalPressure &&
-                            !AarisMobileStreamingFrameGate.LimitViewPrefetch && !deferSpeculative;
+                            !AarisMobileStreamingFrameGate.LimitViewPrefetch &&
+                            !AarisMobileStreamingFrameGate.ViewChanging && !deferSpeculative;
 #endif
             // The original load condition ALWAYS required the *actual* player
             // to be inside exitMargin, even when prefetch projected farther.

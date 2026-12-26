@@ -568,7 +568,7 @@ def check() -> None:
     assert "owner.ForwardLookDelta(eventData.delta);" not in button
     # Claw controls: holding Jump and Fire simultaneously must NEVER add
     # two camera drags. The Fire thumb is allowed to aim; the Jump thumb
-    # only requests a buffered jump. An independent look finger still wins.
+    # only requests a buffered jump. Resolve one displacement per look axis.
     jump_drag = button.split("public void OnDrag(PointerEventData eventData)", 1)[1].split(
         "public void OnPointerUp(", 1)[0]
     assert "if (kind == AarisBattleHUD.Action.Fire)" in jump_drag
@@ -586,6 +586,11 @@ def check() -> None:
     assert "if (lookFinger >= 0) pendingFireDrag += pixels;" in forwarded
     assert forwarded.index("if (fireDragOwned && fireDragPointer != pointerId) return;") < forwarded.index("Look(pixels);")
     assert "Look(pixels);" in forwarded
+    assert "travel = ResolveAimDrag(travel, pendingFireDrag);" in forwarded
+    assert "ApplyTouchLook(freeLook);" in motor
+    assert "TryGetHeldTouch(contact.Key, contact.Value, out Touch touch)" in button
+    assert "else if (touch.phase == TouchPhase.Moved)" in button
+    assert "AarisThirdPersonPlayer.MoveLook(touch, ref lastAimPosition)" in button
     assert "standaloneInputModule" not in hud  # Do not rely on arbitrary user-provided code.
     # Disabling the HUD releases held fire/jump and clears the singleton.
     # Re-enabling the same Canvas must restore pointer capture and refresh

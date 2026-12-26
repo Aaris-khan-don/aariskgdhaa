@@ -653,8 +653,18 @@ namespace Aaris.MapReview
                 minLookPitch, maxLookPitch);
             pendingOrbitPitch += pitch - previousPitch;
         }
-        // EventSystem runs before this motor. If a separate look thumb is
-        // resting, use the fire drag after reconciling this frame's touches.
+        // A horizontal pan (or a one-pixel wobble) must not swallow a
+        // vertical correction on Fire. Pick one displacement per axis,
+        // favouring the dedicated look finger on ties. Never add two turns.
+        internal static Vector2 ResolveAimDrag(Vector2 look, Vector2 fire)
+        {
+            if (Mathf.Abs(fire.x) > Mathf.Abs(look.x)) look.x = fire.x;
+            if (Mathf.Abs(fire.y) > Mathf.Abs(look.y)) look.y = fire.y;
+            return look;
+        }
+
+        // EventSystem runs before this motor. Wait for this frame's look
+        // sample only when there is another camera finger to reconcile.
         public void ForwardLookDelta(Vector2 pixels) => ForwardLookDelta(pixels, int.MinValue);
         internal void ForwardLookDelta(Vector2 pixels, int pointerId)
         {
@@ -693,10 +703,27 @@ namespace Aaris.MapReview
 
         internal void ClearCoverDrag() => coverDragFrame = -1;
 
+        private void ApplyTouchLook(Vector2 travel)
+        {
+            int frame = Time.frameCount;
+            if (fireDragFrame == frame)
+            {
+                travel = ResolveAimDrag(travel, pendingFireDrag);
+                pendingFireDrag = Vector2.zero;
+            }
+            if (coverDragFrame == frame)
+            {
+                if (travel.sqrMagnitude == 0f && fireDragFrame != frame)
+                    travel = pendingCoverDrag;
+                ClearCoverDrag();
+            }
+            if (travel.sqrMagnitude > 0f) Look(travel);
+        }
+
         private void ReadInput()
         {
             Layout();
-            bool freeLookMoved = false;
+            Vector2 freeLook = Vector2.zero;
             if (AarisTacticalAwareness.BlocksPlayerInput(transform))
             {
                 lastMouse = Input.mousePosition;
@@ -719,8 +746,7 @@ namespace Aaris.MapReview
                     if (lookFinger >= 0 && finger.fingerId == lookFinger &&
                         TryFinishLook(finger, lastLookPosition, out Vector2 finalDelta))
                     {
-                        Look(finalDelta);
-                        freeLookMoved = true;
+                        freeLook = finalDelta;
                     }
                     // A new contact reusing a lost finger ID must pass HUD
                     // capture again instead of inheriting the old gesture.
@@ -774,11 +800,7 @@ namespace Aaris.MapReview
                 else if (lookFinger == t.fingerId && t.phase == TouchPhase.Moved)
                 {
                     Vector2 travel = MoveLook(t, ref lastLookPosition);
-                    if (travel.sqrMagnitude > 0f)
-                    {
-                        Look(travel);
-                        freeLookMoved = true;
-                    }
+                    freeLook = travel;
                 }
             }
             if (touchCount == 0)
@@ -796,15 +818,7 @@ namespace Aaris.MapReview
                 if (Input.GetMouseButton(1)) Look(mouse - lastMouse);
                 lastMouse = mouse;
             }
-            if (!freeLookMoved && fireDragFrame == Time.frameCount &&
-                pendingFireDrag.sqrMagnitude > 0f)
-                Look(pendingFireDrag);
-            if (coverDragFrame == Time.frameCount)
-            {
-                if (!freeLookMoved && fireDragFrame != Time.frameCount && pendingCoverDrag.sqrMagnitude > 0f)
-                    Look(pendingCoverDrag);
-                ClearCoverDrag();
-            }
+            ApplyTouchLook(freeLook);
             if (Input.GetKeyDown(KeyCode.Space)) RequestJump();
             // TrySetStance alone cancels auto-run after a successful low-stance change.
             // Rejected transitions (e.g. prone while airborne) preserve sprint intent.

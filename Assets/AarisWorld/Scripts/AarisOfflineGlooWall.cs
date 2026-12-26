@@ -194,7 +194,9 @@ namespace Aaris.MapReview
         internal void DragAim(Vector2 delta, int pointerId)
         {
             if (!aiming || motor == null) return;
-            if (sharingFire) motor.QueueCoverDrag(delta);
+            // A separate look thumb always outranks cover on both axes.
+            // Only an actual trigger may share a turn with that thumb.
+            if (sharingFire || motor.LookFingerId >= 0) motor.QueueCoverDrag(delta);
             else motor.ForwardLookDelta(delta, pointerId);
         }
 
@@ -205,7 +207,7 @@ namespace Aaris.MapReview
 
         public void CancelAim()
         {
-            if (sharingFire && motor != null) motor.ClearCoverDrag();
+            if (motor != null) motor.ClearCoverDrag();
             sharingFire = false;
             releaseAfterLook = false;
             aiming = false;

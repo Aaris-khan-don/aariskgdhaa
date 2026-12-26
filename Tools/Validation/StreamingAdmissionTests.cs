@@ -71,7 +71,7 @@ namespace UnityEngine
         public int MoveFingerId = -1, LookFingerId = -1;
         public Vector2 LastLookPosition;
         public AarisOfflineDrop Flight;
-        /* FINISH_LOOK */
+        /* AIM_METHODS */
         public bool isActiveAndEnabled = true;
     }
     public sealed class AarisOfflineDrop
@@ -125,6 +125,7 @@ namespace UnityEngine
     }
     public static class Mathf
     {
+        public static float Abs(float a) => Math.Abs(a);
         public static float Max(float a, float b) => Math.Max(a, b);
         public static float Min(float a, float b) => Math.Min(a, b);
     }
@@ -2038,6 +2039,88 @@ internal static class StreamingAdmissionTests
             AarisBattleHUD.fireOrigin = default;
             AarisOfflineTacticalHUD.wallDrag = -1;
             AarisOfflineTacticalHUD.wallOrigin = default;
+        }
+        AarisBattleHUD.InputPlayer = null;
+        Input.touches = Array.Empty<Touch>();
+    }
+
+    private static void CombinedFirePan()
+    {
+        foreach (bool reverse in new[] { false, true })
+        foreach (float sign in new[] { -1f, 1f })
+        foreach (var phase in new[] { TouchPhase.Moved, TouchPhase.Ended })
+        {
+            Configure();
+            var start = new Vector2 { x = 900, y = 350 };
+            var look = new Touch { fingerId = 2, phase = TouchPhase.Moved,
+                position = new Vector2 { x = start.x + 17, y = start.y - sign } };
+            var fire = new Touch { fingerId = 3, phase = phase,
+                position = new Vector2 { x = start.x - 1, y = start.y + 17 * sign } };
+            var combined = AarisThirdPersonPlayer.ResolveAimDrag(look.position - start, fire.position - start);
+            Check(combined.x == 17 && combined.y == 17 * sign, "Lost independent aim axes");
+            var tie = AarisThirdPersonPlayer.ResolveAimDrag(combined, new Vector2 { x = -17, y = 17 * sign });
+            Check(tie.x == 17 && tie.y == combined.y, "Duplicate drag doubled or reversed aim");
+            AarisBattleHUD.InputPlayer = new AarisThirdPersonPlayer { LookFingerId = 2, LastLookPosition = start };
+            AarisBattleHUD.fireDrag = 3;
+            AarisBattleHUD.fireOrigin = start;
+            Frame(10);
+            Input.touches = reverse ? new[] { look, fire } : new[] { fire, look };
+            Input.reads = 0;
+            ReadGesture();
+            // At 720p neither 17-pixel component reaches 23.04 px alone.
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame && Input.reads == 2,
+                "Combined aim did not reserve the early frame");
+            Frame(11);
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Merged aim lost its recovery frame");
+        }
+        AarisBattleHUD.InputPlayer = null;
+        AarisBattleHUD.fireDrag = -1;
+        AarisBattleHUD.fireOrigin = default;
+        Input.touches = Array.Empty<Touch>();
+    }
+
+    private static void SlowAimStreaming()
+    {
+        foreach (int hz in new[] { 30, 60 })
+        {
+            Configure(targetFps: hz);
+            int changes = 0, last = -1;
+            AarisBattleHUD.InputPlayer = new AarisThirdPersonPlayer { LookFingerId = 2 };
+            Input.touches = new[] { new Touch { fingerId = 2, phase = TouchPhase.Moved } };
+            for (int i = 0; i < 60; i++)
+            {
+                Frame(i + 10, 1f / hz);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                AarisBattleHUD.InputPlayer.LastLookPosition = new Vector2 { x = 750, y = i };
+                Input.touches[0].position = new Vector2 { x = 750, y = i + 1 };
+                ReadGesture();
+                Check(AarisMobileStreamingFrameGate.ViewChanging &&
+                    !AarisMobileStreamingFrameGate.TryClaimUnusedAssetCleanupFrame(),
+                    "Proactive cleanup took a fine aim frame");
+                var kind = changes % 2 == 0 ? AarisMobileStreamingFrameGate.Work.VisualIn :
+                    AarisMobileStreamingFrameGate.Work.VisualOut;
+                if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(kind, true))
+                {
+                    Check(i > last + 1 || last < 0, "Reversal stacked root changes on consecutive frames");
+                    last = i;
+                    changes++;
+                }
+                else
+                {
+                    Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
+                        "Aim pacing held an actual district entry");
+                }
+            }
+            Check(changes == 30, "Near roots must keep progressing during fine aim");
+            Frame(70, 1f / hz);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(!AarisMobileStreamingFrameGate.TryClaimUnusedAssetCleanupFrame() &&
+                AarisMobileStreamingFrameGate.TryClaimSceneRetirement(), "Lost post-turn retirement");
+            Frame(71, 1f / hz);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(!AarisMobileStreamingFrameGate.ViewChanging &&
+                AarisMobileStreamingFrameGate.TryClaimUnusedAssetCleanupFrame(), "Stale pan held cleanup");
+            Console.WriteLine("SLOW_AIM hz=" + hz + " frames=60 rootChanges=" + changes);
         }
         AarisBattleHUD.InputPlayer = null;
         Input.touches = Array.Empty<Touch>();
@@ -4349,6 +4432,8 @@ internal static class StreamingAdmissionTests
         StickTiming();
         ButtonDragTiming();
         OwnedSwipeTiming();
+        CombinedFirePan();
+        SlowAimStreaming();
         WallDragTiming();
         RoomStreamDuringTurn();
         foreach (int ram in new[] { 2048, 4096 })

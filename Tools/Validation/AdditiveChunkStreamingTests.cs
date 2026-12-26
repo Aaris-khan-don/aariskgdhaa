@@ -223,7 +223,7 @@ namespace Aaris.MapReview
         internal static int requiredClaims;
         internal static int physicsClaims, teardownClaims, trackedSceneLoads;
         internal static int retiredSceneNotifications;
-        internal static bool LimitViewPrefetch, DistrictPrefetchHeld;
+        internal static bool LimitViewPrefetch, DistrictPrefetchHeld, ViewChanging;
         internal static bool allowOptionalBuild = true;
         internal static bool DistrictTurnOpening;
         internal static bool allowRequiredLoad = true, allowRetirement = true;
@@ -319,6 +319,7 @@ internal static class AdditiveChunkStreamingTests
         AarisMobileStreamingFrameGate.retiredSceneNotifications = 0;
         AarisMobileStreamingFrameGate.measuredWork = 0;
         AarisMobileStreamingFrameGate.LimitViewPrefetch = false;
+        AarisMobileStreamingFrameGate.ViewChanging = false;
         AarisMobileStreamingFrameGate.DistrictPrefetchHeld = false;
         AarisMobileStreamingFrameGate.allowOptionalBuild = true;
         AarisMobileStreamingFrameGate.allowRequiredLoad = true;
@@ -618,6 +619,20 @@ internal static class AdditiveChunkStreamingTests
         Frame(manager, target, 1f, 0f);
         Frame(manager, target, 1.3f, 50f);
         Check(SceneManager.loadCount == 1, "frame misses delayed required nearby detail");
+
+        foreach (float step in new[] { 0f, 9f, 50f })
+        {
+            ResetScene();
+            manager = MakeMultiple(target, east);
+            AarisMobileStreamingFrameGate.ViewChanging = true;
+            Frame(manager, target, 1f, 0f);
+            Frame(manager, target, 1.3f, 0f);
+            Check(SceneManager.loadCount == 0, "Last rendered heading started IO during a swipe");
+            if (step == 0f) AarisMobileStreamingFrameGate.ViewChanging = false;
+            Frame(manager, target, 1.6f, step);
+            Check(SceneManager.loadCount == 1 && SceneManager.pendingPath == eastPath,
+                "Gesture delayed a settled view, travel prediction or actual arrival");
+        }
 #endif
         Check(AarisChunkStreamingPolicy.IntersectsViewCone(0f, 0f, 1f, 0f, .6f, 120f, 90f, 20f, 25f),
             "a chunk edge can meet the view even when its centre is outside");

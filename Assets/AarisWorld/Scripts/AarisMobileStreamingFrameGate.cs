@@ -100,6 +100,10 @@ namespace Aaris.MapReview
         // quality increases without reserving the frame against due pickups.
         internal static bool CameraTurning => timingFrame == Time.frameCount &&
             (activity & FrameActivity.Turn) != 0;
+        // A streaming poll sees the last rendered camera. Give it one
+        // settled sample after the drag, including gaps between packets.
+        internal static bool ViewChanging => timingFrame == Time.frameCount &&
+            ((activity | priorActivity) & FrameActivity.Turn) != 0;
         internal static FrameActivity PreviousFrameActivity => priorActivity;
         internal static int PreviousFrameWorkMask => priorWorkMask;
 
@@ -1622,6 +1626,9 @@ namespace Aaris.MapReview
         internal static bool TryClaimUnusedAssetCleanupFrame()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
+            // Only proactive reclamation comes here. Keep it off the aim
+            // frame and the first frame presenting the new direction.
+            if (ViewChanging) return false;
             return TryClaimNonessentialDiagnosticFrame();
 #else
             return true;
@@ -1670,6 +1677,12 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (Time.frameCount == turnProgressFrame && !urgentScene && !due) return false;
+            // Slow turns leave room for required work. Overdue detail roots
+            // can otherwise toggle on *every* frame, including on a reversal
+            // from retirement to activation. Share the gap across both paths.
+            const int visualChanges = (1 << (int)Work.VisualIn) | (1 << (int)Work.VisualOut);
+            if ((work == Work.VisualIn || work == Work.VisualOut) &&
+                (priorWorkMask & visualChanges) != 0 && CameraTurning) return false;
             NoteMeasuredBudgetRequest(work, urgentScene || due);
             if (IsEssentialJsonParseFrame()) return false;
             if (IsEssentialRigFrame())

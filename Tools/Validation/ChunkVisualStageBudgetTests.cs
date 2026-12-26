@@ -62,7 +62,7 @@ namespace Aaris.MapReview
     internal static class AarisMobileStreamingFrameGate
     {
         public enum Work { VisualIn, VisualOut }
-        public static bool allow, DistrictPrefetchHeld, PaceOptionalWork = true, singleSlot;
+        public static bool allow, DistrictPrefetchHeld, ViewChanging, PaceOptionalWork = true, singleSlot;
         public static int requests;
         public static bool TryClaimMeasuredWork(Work work, bool due)
         {
@@ -271,6 +271,19 @@ public static class ChunkVisualStageBudgetTests
         DestroyStage(stage);
         AarisMobileStreamingFrameGate.DistrictPrefetchHeld = false;
         CheckArrivalPriority();
+        var panning = CreateStage(out var details, out var tick);
+        panning.SetFocus(default(Vector3), false);
+        AarisMobileStreamingFrameGate.ViewChanging = true;
+        Time.unscaledTime = 3f;
+        int attempts = AarisMobileStreamingFrameGate.requests;
+        for (int frame = 0; frame < 60; frame++) tick();
+        Require(AarisMobileStreamingFrameGate.requests == attempts && panning.ActivationInterrupted &&
+            !details[0].activeSelf, "expired distant visuals consumed a turn");
+        panning.SetFocus(default(Vector3), true);
+        tick();
+        Require(details[0].activeSelf, "turn held up required detail");
+        AarisMobileStreamingFrameGate.ViewChanging = false;
+        DestroyStage(panning);
         foreach (bool thermal in new[] { false, true })
             foreach (bool enter in new[] { false, true })
                 CheckPressure(thermal, enter);

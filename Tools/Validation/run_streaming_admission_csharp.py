@@ -80,9 +80,13 @@ def fixture_source():
     assert fixture.count('/* GPU_POLICY */') == 1
     frame_loop = (SRC / 'AarisMobileFrameLoop.cs').read_text()
     player = (SRC / 'AarisThirdPersonPlayer.cs').read_text()
-    finish = 'internal static bool TryFinishLook(Touch sample, Vector2 previous, out Vector2 delta)'
-    assert fixture.count('/* FINISH_LOOK */') == 1
-    fixture = fixture.replace('/* FINISH_LOOK */', finish + ' {' + braced(player, finish) + '}')
+    aim = (
+        'internal static bool TryFinishLook(Touch sample, Vector2 previous, out Vector2 delta)',
+        'internal static Vector2 ResolveAimDrag(Vector2 look, Vector2 fire)',
+    )
+    assert fixture.count('/* AIM_METHODS */') == 1
+    fixture = fixture.replace('/* AIM_METHODS */', '\n'.join(
+        signature + ' {' + braced(player, signature) + '}' for signature in aim))
     hud = (SRC / 'AarisHudButton.cs').read_text()
     samples = hud.index('private static readonly Touch[] frameTouches')
     fixture = fixture.replace('/* FRAME_TOUCH */', hud[samples:hud.index('internal static bool ContinuesPress(', samples)])
