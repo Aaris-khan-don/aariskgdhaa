@@ -1602,28 +1602,28 @@ namespace Aaris.MapReview
             float distance = to.magnitude;
             if (distance < 0.001f) return true;
             Ray ray = new Ray(from, to / distance);
-            int count;
-            RaycastHit[] hits;
-            if (recheckOverflow)
+            int count = Physics.RaycastNonAlloc(ray, medicalSightHits, distance,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            // A speculative HUD cue never justifies another physics query.
+            if (count >= medicalSightHits.Length && !recheckOverflow) return false;
+            const int retainedLimit = 96;
+            if (count >= medicalSightHits.Length && medicalSightHits.Length < retainedLimit)
             {
-                // Automatic pickup can retry a blocked site every 80 ms.
-                // Retain the larger scratch buffer after the first overflow.
-                // Even a saturated second query still checks every obstacle.
-                count = AarisPhysicsHitBuffer.Raycast(ray, distance, Physics.DefaultRaycastLayers,
-                    ref medicalSightHits, 96, out hits);
-            }
-            else
-            {
-                // A speculative HUD cue never justifies a second physics query.
+                // Keep the promoted buffer for the next 80 ms poll, even if
+                // this first query already proves the path is blocked.
+                var initial = medicalSightHits;
+                medicalSightHits = new RaycastHit[retainedLimit];
+                if (SupplySightBlocked(initial, count)) return false;
                 count = Physics.RaycastNonAlloc(ray, medicalSightHits, distance,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                hits = medicalSightHits;
-                if (count >= hits.Length) return false;
             }
-            for (int i = 0; i < count; i++)
+            if (SupplySightBlocked(medicalSightHits, count)) return false;
+            if (count >= medicalSightHits.Length)
             {
-                Collider c = hits[i].collider;
-                if (c != null && !c.transform.IsChildOf(transform)) return false;
+                // An unordered result containing only self hits cannot prove clearance.
+                var all = Physics.RaycastAll(ray, distance, Physics.DefaultRaycastLayers,
+                    QueryTriggerInteraction.Ignore);
+                if (SupplySightBlocked(all, all.Length)) return false;
             }
             // The same cached authored walls remain solid while streaming
             // has their PhysX colliders disabled. This gate is shared by the
@@ -1728,22 +1728,17 @@ namespace Aaris.MapReview
             int count = Physics.OverlapBoxNonAlloc(center, halfExtents, medicalHits,
                 Quaternion.identity, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore);
-            // An exactly full NonAlloc result is not a complete physics query.
-            // Recheck rare dense settlements before rejecting a clear pickup
-            // location; preserve the normal allocation-free nearby scan.
+            // One external obstacle settles a rejection, even in a full
+            // unordered buffer. Retry only inconclusive terrain/self overlaps.
             Collider[] nearby = medicalHits;
+            if (SupplyPlacementBlocked(nearby, count)) return false;
             if (count >= medicalHits.Length)
             {
                 nearby = Physics.OverlapBox(center, halfExtents,
                     Quaternion.identity, Physics.DefaultRaycastLayers,
                     QueryTriggerInteraction.Ignore);
                 count = nearby.Length;
-            }
-            for (int i = 0; i < count; i++)
-            {
-                Collider c = nearby[i];
-                if (c != null && !(c is TerrainCollider) &&
-                    !c.transform.IsChildOf(transform)) return false;
+                if (SupplyPlacementBlocked(nearby, count)) return false;
             }
             // Resolve and validate before evicting anything. Re-evaluate the
             // actual resolved floor (which may differ from its authored point).
@@ -1802,6 +1797,27 @@ namespace Aaris.MapReview
             }
             BindMedicalVisual(site, root, spot, rotation, displaced);
             return true;
+        }
+
+        private bool SupplySightBlocked(RaycastHit[] hits, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                Collider c = hits[i].collider;
+                if (c != null && !c.transform.IsChildOf(transform)) return true;
+            }
+            return false;
+        }
+
+        private bool SupplyPlacementBlocked(Collider[] nearby, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                Collider c = nearby[i];
+                if (c != null && !(c is TerrainCollider) &&
+                    !c.transform.IsChildOf(transform)) return true;
+            }
+            return false;
         }
 
         private void BindMedicalVisual(MedicalSite site, GameObject root, Vector3 spot,
