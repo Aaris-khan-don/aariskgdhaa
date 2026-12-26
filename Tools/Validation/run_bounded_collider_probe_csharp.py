@@ -42,14 +42,19 @@ def fixture_source():
     # Stop where the visible / architectural substep path begins.
     hidden = braced(director, "private bool ResolveVirtualSupportedMove(")
     hidden = hidden[:hidden.index("int steps =")]
+    # Keep grid traversal and dispatch real. The fixture supplies known
+    # intersection distances instead of invoking Unity's native narrow phase.
+    rays = code[code.index("internal bool TryGetInactiveCoverHit("):
+                code.index("private void ProbeStreamedCover(")]
     finite = braced(code, "private static bool Finite(Vector3 value)")
-    for marker in ("/* PROBE_BODY */", "/* FINITE_BODY */", "/* PROBE_CAP */",
+    for marker in ("/* RAY_METHODS */", "/* PROBE_BODY */", "/* FINITE_BODY */", "/* PROBE_CAP */",
                    "/* SWEEP_BODY */", "/* ARCHITECTURAL_BOUNDS_BODY */",
                    "/* MOVEMENT_METHODS */", "/* HIDDEN_BODY */"):
         if tests.count(marker) != 1:
             raise ValueError(f"fixture marker mismatch: {marker}")
     return (tests.replace("/* PROBE_BODY */", body)
-                 .replace("/* SWEEP_BODY */", sweep)
+                 .replace("/* RAY_METHODS */", rays)
+            .replace("/* SWEEP_BODY */", sweep)
                  .replace("/* MOVEMENT_METHODS */", "\n".join(methods))
                  .replace("/* HIDDEN_BODY */", hidden)
                  .replace("/* ARCHITECTURAL_BOUNDS_BODY */", architecture)

@@ -928,7 +928,18 @@ namespace Aaris.MapReview
             TryGetStreamedCoverHit(ray, distance, includeActive: true, out _);
 
         private bool TryGetStreamedCoverHit(Ray ray, float distance,
-            bool includeActive, out float closest, bool checkPendingActivation = false)
+            bool includeActive, out float closest, bool checkPendingActivation = false) =>
+            QueryShotCover(ray, distance, includeActive, out closest,
+                checkPendingActivation, anyHit: includeActive);
+
+        // Sight and aim only need one blocker. Keep the inactive filter
+        // and residency shortcut identical to the physical shot path.
+        internal bool HasInactiveShotCover(Ray ray, float distance) =>
+            QueryShotCover(ray, distance, includeActive: false, out _,
+                checkPendingActivation: false, anyHit: true);
+
+        private bool QueryShotCover(Ray ray, float distance, bool includeActive,
+            out float closest, bool checkPendingActivation, bool anyHit)
         {
             closest = distance;
             if (!indexReady || !isActiveAndEnabled || distance <= 0f) return false;
@@ -956,12 +967,12 @@ namespace Aaris.MapReview
             // Visit just the rows touched in each column. Keep small queries
             // cheap and use the bounded authored scan for extreme inputs.
             if (width <= 0 || depth <= 0 || width > MaxCellsPerProbe || depth > MaxCellsPerProbe)
-                return ScanStreamedCover(ray, distance, includeActive, ref closest);
+                return ScanStreamedCover(ray, distance, includeActive, ref closest, anyHit);
             bool clipColumns = width >= 3 && depth >= 3 && width + depth <= 32 &&
                 Mathf.Abs(start.x) <= 8192f && Mathf.Abs(start.z) <= 8192f &&
                 Mathf.Abs(end.x) <= 8192f && Mathf.Abs(end.z) <= 8192f;
             if (!clipColumns && width * depth > MaxCellsPerProbe)
-                return ScanStreamedCover(ray, distance, includeActive, ref closest);
+                return ScanStreamedCover(ray, distance, includeActive, ref closest, anyHit);
             double slope = clipColumns ? ((double)end.z - start.z) / ((double)end.x - start.x) : 0d;
             int remaining = MaxCellsPerProbe;
             if (probeQuery == int.MaxValue)
@@ -984,7 +995,7 @@ namespace Aaris.MapReview
                     high = Math.Min(lastZ, Cell((float)(Math.Max(a, b) + pad)));
                     remaining -= high - low + 1;
                     if (remaining < 0)
-                        return ScanStreamedCover(ray, distance, includeActive, ref closest);
+                        return ScanStreamedCover(ray, distance, includeActive, ref closest, anyHit);
                 }
                 for (long z = low; z <= high; z++)
                 {
@@ -994,26 +1005,26 @@ namespace Aaris.MapReview
                         if (probeVisited[i] == stamp) continue;
                         probeVisited[i] = stamp;
                         ProbeStreamedCover(i, ray, includeActive, ref closest);
-                        // Active-inclusive queries only ask whether cover
-                        // exists. Disabled-only callers need the nearest hit.
-                        if (includeActive && closest < distance) return true;
+                        // Impact and blast queries still need the nearest hit.
+                        if (anyHit && closest < distance) return true;
                     }
                 }
             }
             foreach (int i in oversizedIndices)
             {
                 ProbeStreamedCover(i, ray, includeActive, ref closest);
-                if (includeActive && closest < distance) return true;
+                if (anyHit && closest < distance) return true;
             }
             return closest < distance;
         }
 
-        private bool ScanStreamedCover(Ray ray, float distance, bool includeActive, ref float closest)
+        private bool ScanStreamedCover(Ray ray, float distance, bool includeActive,
+            ref float closest, bool anyHit)
         {
             for (int i = 0; i < obstacles.Length; i++)
             {
                 ProbeStreamedCover(i, ray, includeActive, ref closest);
-                if (includeActive && closest < distance) return true;
+                if (anyHit && closest < distance) return true;
             }
             return closest < distance;
         }

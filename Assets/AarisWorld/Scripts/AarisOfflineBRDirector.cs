@@ -1659,7 +1659,7 @@ namespace Aaris.MapReview
         internal bool HasInactiveRivalShotCover(Ray ray, float distance)
         {
             return nearbyColliders != null && distance > 0f &&
-                nearbyColliders.TryGetInactiveCoverHit(ray, distance, out _);
+                nearbyColliders.HasInactiveShotCover(ray, distance);
         }
 
         // Distant math combat cannot rely on PhysX TerrainColliders: remote
@@ -2603,7 +2603,7 @@ namespace Aaris.MapReview
         private static bool StreamedCoverBlocks(Ray ray, float distance)
         {
             AarisNearbyColliders cover = activeDirector.nearbyColliders;
-            return cover != null && cover.TryGetInactiveCoverHit(ray, distance, out _);
+            return cover != null && cover.HasInactiveShotCover(ray, distance);
         }
 
         private static bool FirstMuzzleExternalHit(Ray ray, float range,
