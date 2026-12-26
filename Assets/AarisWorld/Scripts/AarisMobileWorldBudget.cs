@@ -174,15 +174,16 @@ namespace Aaris.MapReview
 
             // A single CPU timing sample may veto entry, but must not grow
             // and shrink render targets within the same overload episode.
-            internal bool LimitGroundTarget(bool cpuBusy, bool measuredGpuLoad, bool cpuOnly, bool cpuSample)
+            internal bool LimitGroundTarget(bool cpuBusy, bool measuredGpuLoad, bool cpuOnly, bool timingReady)
             {
-                // Losing a busy CPU counter does not indicate spare time.
-                if (cpuOnly && cpuSample) cpuVeto = cpuBusy;
+                // A sample report clears the paired timers. Keep the last
+                // CPU veto until fresh evidence arrives in either mode.
+                if (timingReady) cpuVeto = cpuBusy;
                 // With frame timing disabled a GPU vote never arrives. Allow
                 // the intermediate target only on sustained low throughput.
                 // A timer reset during a normal GPU report is not CPU-only mode.
-                bool timingSupportsRelief = measuredGpuLoad || (cpuOnly && cpuSample);
-                if (!cpuBusy && !(cpuOnly && cpuVeto) && (HeatLimited || (slowGroundWindows >= 4 && measuredGpuLoad) ||
+                bool timingSupportsRelief = measuredGpuLoad || (cpuOnly && timingReady);
+                if (!cpuBusy && !cpuVeto && (HeatLimited || (slowGroundWindows >= 4 && measuredGpuLoad) ||
                     ((repeatingSlow || repeatingBursts) && timingSupportsRelief) ||
                     (cpuOnly && lowThroughputWindows >= 4)))
                 {
@@ -234,6 +235,9 @@ namespace Aaris.MapReview
                 recurringWindows = slowWindows = healthyWindows = hotMissWindows = slowGroundWindows = 0;
                 groundTargetWindows = lowThroughputWindows = 0;
                 ResetSlowShares();
+                // Discard an unadmitted thermal request along with its CPU
+                // evidence. An applied target still needs normal cooldown.
+                if (!groundTargetHeld) HeatLimited = false;
                 cpuVeto = false;
                 severeHistory = severeSamples = windowsAfterResize = 0;
                 recentHitchWindows = busyHistory = lateWindows = sparseSamples = 0;

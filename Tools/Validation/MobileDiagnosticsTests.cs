@@ -25,6 +25,7 @@ static class AarisMobileStreamingFrameGate
     public enum Work { General }
     public enum FrameActivity { Turn = 1, Shot = 2, Loot = 512, BotWake = 1024 }
     public static int PreviousActivity, PreviousWork;
+    public static void ResetObservedFrameTiming() { }
     public static void ReadCompletedFrame(out int activity, out int work)
     {
         activity = PreviousActivity;
@@ -221,6 +222,17 @@ static class MobileDiagnosticsTests
         private float[] originalBillboardDistances, appliedBillboardDistances;
         private const float LandingRenderGraceSeconds = 1.5f;
         private void ApplyWorldBudget() { worldBudget = new AarisMobileWorldBudget(androidPipeline, terrains); }
+        // Native recorder and writer stand-ins for the actual Android callbacks.
+        private AarisMobileWorldBudget.FramePacing framePacing;
+        private ProfilerRecorder cpuOnlyFrameRecorder;
+        private bool resumeLandscapeWind, adaptiveRecoveryPending;
+        private int frameIndex, frameCount, timingFrameCounter, cpuOnlyTimingSamples;
+        private int slowIntervals, steadyIntervals, fixedStepsInWindow, peakFixedStepsInWindow;
+        private double cpuMainTimeTotalMs, cpuRenderTimeTotalMs;
+        private float sampleAt;
+        private const float ReportInterval = 15f;
+        private static void SetCpuOnlyFrameTimingPaused(ref ProfilerRecorder recorder, bool paused) { }
+        private void Record(string reason) { Require(reason == "pause", "Unexpected lifecycle report"); }
         /* WORLD_FRAME */
 
         private WorldFrameFixture(bool temporary = false, int samples = 1, int tileCount = 1)
@@ -1243,6 +1255,63 @@ static class MobileDiagnosticsTests
             Console.WriteLine("UNLISTED_GROUND_20FPS range=360 details=40 zoom=510 restored=850");
         }
 
+        private static void TestHotTimingBoundaries()
+        {
+            foreach (int height in new[] { 720, 1080 })
+            foreach (string boundary in new[] { "focus", "pause", "report" })
+            {
+                var f = BudgetPhone(38f, height);
+                bool report = boundary == "report";
+                f.cpuOnlyTiming = !report;
+                if (report) f.timingSamples = f.cpuLimitedSamples = 6;
+                int n = 0;
+                AarisAndroidThermalGovernor.ModerateThermalPressure = true;
+                for (int i = 0; i < 90; i++) f.Tick(++n, true, 1f / 24f, 24f);
+                Require(f.worldPressure.HeatLimited && f.androidPipeline.renderScale == .80f,
+                    "Busy CPU should veto a hot target change");
+
+                if (report)
+                {
+                    // A periodic report consumes the paired timing counters.
+                    f.timingSamples = f.cpuLimitedSamples = 0;
+                }
+                else
+                {
+                    f.frameInterval.Add(.12f);
+                    f.fixedStepsInWindow = 375;
+                    f.peakFixedStepsInWindow = 6;
+                    if (boundary == "pause")
+                    {
+                        f.OnApplicationPause(true);
+                        Require(f.fixedStepsInWindow == 375 && f.peakFixedStepsInWindow == 6,
+                            "Pause lost the outgoing physics evidence");
+                        f.OnApplicationPause(false);
+                    }
+                    else f.OnApplicationFocus(true);
+                    Require(f.frameInterval.Finish(0).frames == 0 &&
+                        f.fixedStepsInWindow == 0 && f.peakFixedStepsInWindow == 0,
+                        "Old physics burst survived " + boundary);
+                }
+                for (int i = 0; i < 14; i++) f.Tick(++n, true, 1f / 24f, 24f);
+                Require(f.androidPipeline.renderScale == .80f, "Resized without fresh timing after " + boundary);
+                if (report)
+                {
+                    f.timingSamples = f.gpuLimitedSamples = 4;
+                    f.gpuFrameTimeTotalMs = 4 * 40d;
+                }
+                else f.latestCpuOnlyFrameMs = 12f;
+                for (int i = 0; i < 75; i++) f.Tick(++n, true, 1f / 24f, 24f);
+                float target = height == 720 ? .75f : .72f;
+                Require(f.androidPipeline.renderScale == target, "Fresh relief blocked after " + boundary);
+                f.OnApplicationFocus(true);
+                f.Tick(++n);
+                Require(f.androidPipeline.renderScale == target, "Resume bounced an applied target");
+                AarisAndroidThermalGovernor.ModerateThermalPressure = false;
+                f.worldBudget.Restore();
+            }
+            Screen.height = 720;
+        }
+
         private static void TestTerrainProfile()
         {
             foreach (int height in new[] { 720, 1080 })
@@ -2138,6 +2207,7 @@ static class MobileDiagnosticsTests
             TestScopedGrassRamp();
             TestGrassTransition();
             TestSustainedGroundLoad();
+            TestHotTimingBoundaries();
             TestTerrainProfile();
             TestTreeDetail();
             TestSprintLens();

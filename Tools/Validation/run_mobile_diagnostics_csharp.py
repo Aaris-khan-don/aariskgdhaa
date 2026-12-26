@@ -42,6 +42,8 @@ def fixture_source():
     tuning = tuning[:tuning.index("#endif")]
     world_frame = "\n".join(signature + "{" + braced(runtime, signature) + "}"
                             for signature in (
+                                "private void OnApplicationFocus(bool focused)",
+                                "private void OnApplicationPause(bool paused)",
                                 "private void ObserveWorldFrame(float dt)",
                                 "private void UpdateGroundView()",
                                 "private int PreferredFoliageTile(Camera camera, int desired)",

@@ -944,7 +944,8 @@ namespace Aaris.MapReview
                 bool gpuBusy = !cpuOnlyTiming && timingSamples >= 4 && gpuLimitedSamples >= 3 &&
                     gpuLimitedSamples >= cpuLimitedSamples * 2 &&
                     gpuFrameTimeTotalMs >= timingSamples * (1000d / 30d);
-                limitedView = worldPressure.LimitGroundTarget(cpuBusy, gpuBusy, cpuOnlyTiming, cpuSample);
+                bool timingReady = cpuOnlyTiming ? cpuSample : timingSamples >= 4;
+                limitedView = worldPressure.LimitGroundTarget(cpuBusy, gpuBusy, cpuOnlyTiming, timingReady);
             }
             // Temporary profiles can still be drawing the full-size world at
             // 4x MSAA. Reuse the flight scale with one sample first. The
@@ -2024,6 +2025,9 @@ namespace Aaris.MapReview
             if (!paused)
             {
                 frameInterval.Reset(GC.CollectionCount(0));
+                // Discard only reported history. FixedUpdate ticks awaiting
+                // this Update still need to fence optional streaming.
+                peakFixedStepsInWindow = fixedStepsInWindow = 0;
                 slowIntervals = steadyIntervals = 0;
                 // Android background time and stale GPU/CPU classifications do
                 // not belong to the next post-resume render-quality window.
