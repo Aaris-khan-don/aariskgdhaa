@@ -195,13 +195,24 @@ namespace Aaris.MapReview
             int top = Mathf.Min(depth - 1, Cell(center.z + radius) - originZ);
             if (left > right || bottom > top) return 0;
 
-            int populated = 0;
+            // Adjacent cells share an endpoint. Read each offset once per
+            // row and reuse it after the populated-cell count sets the budget.
+            // The 32 m radius cap bounds this scratch to a few 16 m cells.
+            int stride = right - left + 2;
+            Span<int> offsets = stackalloc int[stride * (top - bottom + 1)];
+            int populated = 0, cursor = 0;
             for (int z = bottom; z <= top; z++)
+            {
+                int first = Offset(z * width + left);
+                offsets[cursor++] = first;
                 for (int x = left; x <= right; x++)
                 {
-                    int cell = z * width + x;
-                    if (Offset(cell) != Offset(cell + 1)) populated++;
+                    int end = Offset(z * width + x + 1);
+                    offsets[cursor++] = end;
+                    if (end != first) populated++;
+                    first = end;
                 }
+            }
             if (populated == 0) return 0;
             int checksPerCell = Mathf.Max(1, MaximumQueryRecords / populated);
             int capacity = Mathf.Min(output.Length, MaximumQueryResults);
@@ -215,18 +226,22 @@ namespace Aaris.MapReview
             for (int z = bottom; z <= top; z++)
                 for (int x = left; x <= right; x++)
                 {
-                    int cell = z * width + x, first = Offset(cell), length = Offset(cell + 1) - first;
+                    int at = (z - bottom) * stride + (x - left);
+                    int first = offsets[at], length = offsets[at + 1] - first;
+                    if (length == 0) continue;
+                    int cell = z * width + x;
                     int checks = Mathf.Min(length, checksPerCell);
                     // A stable spatial phase varies which dense-cell anchors
                     // are admitted as the listener moves without a frame RNG.
-                    uint phase = unchecked((uint)(Mathf.FloorToInt(center.x * 0.25f) * 1597) ^
+                    uint phase = checks == length ? 0u : unchecked((uint)(Mathf.FloorToInt(center.x * 0.25f) * 1597) ^
                         (uint)(Mathf.FloorToInt(center.z * 0.25f) * 3571) ^ (uint)cell);
                     for (int n = 0; n < checks; n++)
                     {
                         int relative = checks == length ? n : (int)(((long)n * length / checks + phase % (uint)length) % length);
                         int id = first + relative;
                         int root = records + id * RecordSize + 16;
-                        float dx = Float(root) - center.x, dz = Float(root + 8) - center.z;
+                        float rootX = Float(root), rootZ = Float(root + 8);
+                        float dx = rootX - center.x, dz = rootZ - center.z;
                         float score = dx * dx + dz * dz;
                         if (score > radiusSq || (found == capacity && score > scores[found - 1])) continue;
                         int insert = 0, end = found;
@@ -238,14 +253,32 @@ namespace Aaris.MapReview
                             else end = mid;
                         }
                         if (insert >= capacity) continue;
-                        for (int i = Mathf.Min(found, capacity - 1); i > insert; i--)
+                        // The bake places several anchors of one tree together.
+                        // Consecutive IDs at identical XZ rank as a single run.
+                        // A thinned cell can skip or wrap IDs, so keep it scalar.
+                        int run = 1;
+                        if (checks == length)
                         {
-                            ids[i] = ids[i - 1];
-                            scores[i] = scores[i - 1];
+                            while (n + run < checks)
+                            {
+                                int next = root + run * RecordSize;
+                                if (Float(next) != rootX || Float(next + 8) != rootZ) break;
+                                run++;
+                            }
+                            n += run - 1;
                         }
-                        ids[insert] = id;
-                        scores[insert] = score;
-                        if (found < capacity) found++;
+                        int take = Mathf.Min(run, capacity - insert);
+                        found = Mathf.Min(found + take, capacity);
+                        for (int i = found - 1; i >= insert + take; i--)
+                        {
+                            ids[i] = ids[i - take];
+                            scores[i] = scores[i - take];
+                        }
+                        for (int i = 0; i < take; i++)
+                        {
+                            ids[insert + i] = id + i;
+                            scores[insert + i] = score;
+                        }
                     }
                 }
             for (int i = 0; i < found; i++) output[i] = Decode(ids[i]);

@@ -123,6 +123,38 @@ internal static class LeafSourceIndexTests
                     Require(limited[i].id == expected[i], "truncated key order");
             }
 
+            // Far groups fill the buffer before a nearer group displaces them.
+            // Equal XZ may span distinct trees, and ties can cross a cell edge.
+            // Keep each cell below its 256 / 3 sample quota for this exhaustive oracle.
+            var grouped = new[] { 9f, 7f, 3f, 7f, -3f, 1f, 0f }
+                .SelectMany((x, i) => Enumerable.Range(0, i == 2 ? 72 : i + 2)
+                    .Select(y => new Vector3(x, y, i % 2 == 0 ? -1f : 1f))).ToArray();
+            var groups = AarisLeafSourceIndex.Read(new TextAsset(Fixture(grouped)));
+            foreach (float x in new[] { 0f, 2f, 8f })
+            {
+                var centerXZ = new Vector3(x, 0f, 0f);
+                var ordered = Enumerable.Range(0, grouped.Length).Select(id =>
+                {
+                    Require(groups.TryGet(id, out var anchor), "read group member");
+                    return anchor;
+                }).OrderBy(a => Math.Abs(a.root.x - x)).ThenBy(a => a.id).ToArray();
+                for (int cap = 1; cap <= 64; cap++)
+                {
+                    var limited = new AarisLeafSourceIndex.Source[cap];
+                    Require(groups.Query(centerXZ, 12f, limited) == cap, "group capacity");
+                    Require(limited.Select(a => a.id).SequenceEqual(ordered.Take(cap).Select(a => a.id)),
+                        "stable ID order after partial group or tail displacement");
+                }
+            }
+
+            // At 512 records the cell budget skips every second anchor.
+            // A single root must not turn the phased sample into consecutive IDs.
+            var packed = AarisLeafSourceIndex.Read(new TextAsset(Fixture(
+                Enumerable.Repeat(new Vector3(4f, 0f, 0f), 512).ToArray())));
+            Require(packed.Query(new Vector3(4f, 0f, 0f), 1f, output) == 64, "packed sample");
+            for (int i = 0; i < 64; i++)
+                Require(output[i].id == 2 * i + 1, "preserve sampled odd IDs across wrap");
+
             var roots = new Vector3[4096];
             for (int i = 0; i < roots.Length; i++) roots[i] = new Vector3((i % 64) * 0.24f, 0f, (i / 64) * 0.24f);
             byte[] dense = Fixture(roots);
