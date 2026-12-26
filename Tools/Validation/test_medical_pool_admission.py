@@ -42,7 +42,117 @@ class AdmissionCases {
 '''
 
 
+# Compile the exact production query sections. Control the order of the hits
+# so the last blocker can be deliberately hidden behind a full buffer.
+QUERY_CASES = r'''
+using System;
+class Transform {
+    public bool IsChildOf(Transform parent) => this == parent;
+}
+class Collider { public Transform transform = new Transform(); }
+class TerrainCollider : Collider {}
+struct RaycastHit { public Collider collider; }
+struct Ray {}
+struct Vector3 {}
+struct Quaternion { public static Quaternion identity; }
+enum QueryTriggerInteraction { Ignore }
+static class Physics {
+    public const int DefaultRaycastLayers = -5;
+    public static int rays, allRays, boxes, allBoxes;
+    public static RaycastHit[] sight;
+    public static Collider[] overlap;
+    public static int RaycastNonAlloc(Ray r, RaycastHit[] hits, float d, int mask, QueryTriggerInteraction mode) {
+        rays++;
+        int n = Math.Min(sight.Length, hits.Length);
+        Array.Copy(sight, hits, n);
+        return n;
+    }
+    public static RaycastHit[] RaycastAll(Ray r, float d, int mask, QueryTriggerInteraction mode) {
+        allRays++; return sight;
+    }
+    public static int OverlapBoxNonAlloc(Vector3 p, Vector3 size, Collider[] hits, Quaternion q, int mask, QueryTriggerInteraction mode) {
+        boxes++;
+        int n = Math.Min(overlap.Length, hits.Length);
+        Array.Copy(overlap, hits, n);
+        return n;
+    }
+    public static Collider[] OverlapBox(Vector3 p, Vector3 size, Quaternion q, int mask, QueryTriggerInteraction mode) {
+        allBoxes++; return overlap;
+    }
+}
+class Cases {
+    Transform transform = new Transform();
+    RaycastHit[] medicalSightHits = new RaycastHit[24];
+    Collider[] medicalHits = new Collider[20];
+    bool Sight(bool recheckOverflow) {
+        Ray ray = new Ray();
+        float distance = 2;
+        /* SIGHT */
+        return true;
+    }
+    bool Place() {
+        Vector3 center = new Vector3(), halfExtents = new Vector3();
+        /* PLACEMENT */
+        return true;
+    }
+    /* HELPERS */
+    static void Check(bool ok) { if (!ok) throw new Exception("Supply obstruction mismatch"); }
+    void Run() {
+        var self = new Collider { transform = transform };
+        var wall = new Collider();
+        var ground = new TerrainCollider();
+        Physics.sight = new RaycastHit[100];
+        Physics.overlap = new Collider[21];
+        for (int i = 0; i < 100; i++) Physics.sight[i].collider = self;
+        for (int i = 0; i < 21; i++) Physics.overlap[i] = i % 2 == 0 ? self : ground;
+        Check(!Sight(false) && medicalSightHits.Length == 24 && Physics.rays == 1);
+        Physics.sight[23].collider = wall;
+        Physics.overlap[19] = wall;
+        for (int i = 0; i < 100; i++) Check(!Sight(true) && !Place());
+        Check(medicalSightHits.Length == 96 && Physics.rays == 101 && Physics.allRays == 0);
+        Check(Physics.boxes == 100 && Physics.allBoxes == 0);
+        Physics.sight[23].collider = self;
+        Physics.overlap[19] = ground;
+        Physics.sight[99].collider = wall;
+        Physics.overlap[20] = wall;
+        Check(!Sight(true) && !Place());
+        Physics.sight[99].collider = self;
+        Physics.overlap[20] = ground;
+        Check(Sight(true) && Place());
+        Check(Physics.allRays == 2 && Physics.allBoxes == 2);
+        medicalSightHits = new RaycastHit[24];
+        Physics.sight[95].collider = wall;
+        Check(!Sight(true) && Physics.allRays == 2);
+        Array.Resize(ref Physics.sight, 24);
+        Array.Resize(ref Physics.overlap, 20);
+        Check(Sight(true) && Place() && Physics.allBoxes == 3);
+        Array.Resize(ref Physics.sight, 0);
+        Array.Resize(ref Physics.overlap, 0);
+        Check(Sight(false) && Place());
+    }
+    public static void Main() { new Cases().Run(); }
+}
+'''
+
+
 class MedicalPoolAdmission(unittest.TestCase):
+    def test_dense_supply_obstructions(self):
+        sight = SOURCE.split("private bool CanCollectMedical(", 1)[1]
+        sight = sight[sight.index("int count = Physics.RaycastNonAlloc("):
+                      sight.index("// The same cached authored walls")]
+        spawn = SOURCE.split("private bool TrySpawnMedicalCase(", 1)[1]
+        placement = spawn[spawn.index("int count = Physics.OverlapBoxNonAlloc("):
+                          spawn.index("// Resolve and validate before evicting")]
+        helpers = SOURCE[SOURCE.index("private bool SupplySightBlocked("):
+                         SOURCE.index("private void BindMedicalVisual(")]
+        harness = QUERY_CASES.replace("/* SIGHT */", sight).replace(
+            "/* PLACEMENT */", placement).replace("/* HELPERS */", helpers)
+        with tempfile.TemporaryDirectory(dir="/tmp") as name:
+            source = Path(name) / "Cases.cs"
+            source.write_text(harness)
+            subprocess.run(["mcs", str(source)], check=True, timeout=30)
+            subprocess.run(["mono", str(source.with_suffix(".exe"))], check=True, timeout=15)
+
     def test_actual_production_csharp_nearest_policy(self):
         compiler, runtime = shutil.which("mcs"), shutil.which("mono")
         if compiler is None or runtime is None:
